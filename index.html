@@ -93,7 +93,8 @@
     select { width: 100%; padding: 11px 12px; border: 1px solid var(--line); border-radius: 13px; background: #fff; color: var(--ink); }
     .choice-row select { flex: 1; min-width: 170px; }
     .breed-parents { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
-    .parent-slot { padding: 10px; border: 1px dashed var(--line); border-radius: 14px; color: var(--muted); font-size: 12px; text-align: center; }
+    .parent-slot { padding: 10px; border: 1px dashed var(--line); border-radius: 14px; color: var(--muted); font-size: 12px; text-align: center; cursor: pointer; }
+    .parent-slot:hover { border-color: var(--pink); background: #fff7fa; }
     .parent-slot.filled { border-style: solid; color: var(--ink); background: #fff7fa; }
     .event-log { max-height: 180px; overflow: auto; padding: 0 20px 20px; }
     .log-item { padding: 9px 0; border-bottom: 1px solid #f1e7dd; color: #6f6470; font-size: 12px; line-height: 1.4; }
@@ -112,6 +113,23 @@
     .modal h2 { font-size: 20px; }
     .modal p { margin-top: 9px; color: var(--muted); font-size: 13px; line-height: 1.6; }
     .modal ul { margin: 14px 0 18px; padding-left: 20px; color: #5c515c; font-size: 13px; line-height: 1.8; }
+    .modal ul.selector-list { margin: 14px 0 18px; padding: 0; display: grid; gap: 7px; max-height: 360px; overflow: auto; list-style: none; }
+    .selector-option { margin: 0; padding: 0; }
+    .selector-btn { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 13px; background: #fff; color: var(--ink); text-align: left; }
+    .selector-btn:hover:not(:disabled) { border-color: var(--pink); background: #fff7fa; }
+    .selector-btn:disabled { cursor: not-allowed; opacity: .62; }
+    .selector-main { display: flex; align-items: center; gap: 8px; min-width: 0; }
+    .selector-avatar { width: 30px; height: 30px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 10px; background: #f8eee8; font-size: 19px; }
+    .selector-name { min-width: 0; }
+    .selector-name strong, .selector-name small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .selector-name small { margin-top: 2px; color: var(--muted); font-size: 10px; }
+    .selector-reason { flex: 0 0 auto; color: var(--muted); font-size: 11px; text-align: right; }
+    .selector-btn:not(:disabled) .selector-reason { color: var(--pink-deep); font-weight: 700; }
+    .shop-tabs { display:flex; gap:7px; flex-wrap:wrap; margin: 0 20px 12px; }
+    .shop-tab { border:1px solid var(--line); background:#fff; color:var(--muted); border-radius:999px; padding:8px 12px; font-size:12px; cursor:pointer; }
+    .shop-tab.active { background:#fff0f4; border-color:var(--pink); color:var(--pink-deep); font-weight:700; }
+    .shop-panel { display:none; }
+    .shop-panel.active { display:block; }
     .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
     @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
     @media (max-width: 620px) { .app { padding: 14px; } header { align-items: flex-start; flex-direction: column; } .stats { grid-template-columns: repeat(2, 1fr); } .toolbar { grid-template-columns: 1fr; } .furniture-list { grid-template-columns: repeat(2, 1fr); } .kennel { gap: 5px; } .cell { min-height: 52px; font-size: 20px; } }
@@ -154,8 +172,12 @@
         </div>
 
         <div class="card">
-          <div class="section-head"><div><h2>设施商店</h2><p>品质越高，离线经营和照护越轻松</p></div></div>
-          <div class="furniture-list" id="furnitureList"></div>
+          <div class="section-head"><div><h2>用品商店</h2><p>分类购买猫咖和猫舍用品，逐步提升经营效率</p></div></div>
+          <div class="shop-tabs"><button class="shop-tab" data-shop-tab="cafe">猫咖用品</button><button class="shop-tab active" data-shop-tab="furniture">猫舍家具</button><button class="shop-tab" data-shop-tab="food">猫舍食物</button><button class="shop-tab" data-shop-tab="toy">猫舍玩具</button></div>
+          <div id="shopPanelCafe" class="shop-panel"><div class="furniture-list" id="cafeSupplyList"></div></div>
+          <div id="shopPanelFurniture" class="shop-panel active"><div class="furniture-list" id="furnitureList"></div></div>
+          <div id="shopPanelFood" class="shop-panel"><div id="shopFoodList" class="furniture-list"></div></div>
+          <div id="shopPanelToy" class="shop-panel"><div id="shopToyList" class="furniture-list"></div></div>
         </div>
 
         <div class="card">
@@ -187,6 +209,8 @@
               <button class="btn gold" id="playBtn">陪猫咪玩</button>
               <button class="btn" id="advanceBtn">推进 8 小时</button>
             </div>
+            <div id="foodInventory" style="margin-top:12px"></div>
+            <div style="margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:12px;background:#fff;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><select id="toySelect" style="flex:1;min-width:150px"></select><span style="font-size:12px;color:var(--muted)">剩余 <strong id="toyUsesText" style="color:var(--ink)">5</strong> 次</span><button class="btn small gold" id="buyToyBtn">购买新玩具</button></div>
           </div>
           <div class="notice" id="advice"></div>
         </div>
@@ -213,7 +237,7 @@
       <h2 id="modalTitle">猫舍报告</h2>
       <p id="modalIntro"></p>
       <ul id="modalList"></ul>
-      <div class="modal-actions"><button class="btn small" id="modalCatFeed" style="display:none">单独喂食</button><button class="btn small" id="modalCatPlay" style="display:none">单独陪玩</button><button class="btn small" id="modalChoiceA" style="display:none"></button><button class="btn small" id="modalChoiceB" style="display:none"></button><button class="btn primary" id="closeModal">收下奖励</button></div>
+      <div class="modal-actions"><select id="modalFoodSelect" style="display:none;max-width:150px"></select><button class="btn small" id="modalCatFeed" style="display:none">单独喂食</button><button class="btn small" id="modalCatPlay" style="display:none">单独陪玩</button><button class="btn small" id="modalChoiceA" style="display:none"></button><button class="btn small" id="modalChoiceB" style="display:none"></button><button class="btn primary" id="closeModal">收下奖励</button></div>
     </div>
   </div>
 
@@ -228,9 +252,9 @@
       display: { name: '咖啡桌', emoji: '☕', cost: 260, desc: '提升猫咖氛围和装修完成度', tag: '猫咖', upgrades: [0, 260, 520] }
     };
     const foodCatalog = {
-      economy: { name: '经济粮', cost: 15, health: 2, mood: 1 },
-      standard: { name: '标准粮', cost: 30, health: 6, mood: 4 },
-      premium: { name: '高级粮', cost: 60, health: 11, mood: 8 }
+      economy: { name: '经济粮', cost: 15, hunger: 30, health: 2, mood: 1, desc: '基础饱腹，价格便宜' },
+      standard: { name: '标准粮', cost: 30, hunger: 52, health: 6, mood: 4, desc: '均衡恢复，适合日常照护' },
+      premium: { name: '高级粮', cost: 60, hunger: 78, health: 11, mood: 8, desc: '高饱腹和高营养' }
     };
     const qualityCatalog = {
       1: { name: '普通', rate: 1, color: '#9b8c82' },
@@ -238,6 +262,11 @@
       3: { name: '稀有', rate: 4, color: '#b18bd0' },
       4: { name: '臻品', rate: 8, color: '#d5914a' },
       5: { name: '传说', rate: 16, color: '#e05d84' }
+    };
+    const toyCatalog = {
+      ball: { name: '逗猫球', cost: 80, uses: 5, mood: 10, desc: '基础玩具' },
+      wand: { name: '羽毛逗猫棒', cost: 150, uses: 4, mood: 16, desc: '更能提升心情' },
+      laser: { name: '激光笔', cost: 240, uses: 3, mood: 22, desc: '高强度互动' }
     };
     const initialCats = [
       { id: 1, name: '团团', bloodline: '英短系', color: '蓝', pattern: '纯色', personality: '粘人', quality: 2, adult: true, health: 88, mood: 78, hunger: 20, hygiene: 84, value: 220, inCafe: false },
@@ -247,6 +276,8 @@
     let state = loadState() || {
       coins: 1200, reputation: 0, day: 1, hours: 0, roomHygiene: 84, roomLevel: 1, cafeLevel: 1,
       facilityLevels: { litter: 1, tree: 1, bed: 1, cleaner: 1, nursery: 1, display: 1 },
+      foodInventory: { economy: 6, standard: 6, premium: 2 },
+      currentToy: { type: 'ball', uses: 5 },
       layout: { 1: 'litter', 7: 'tree', 13: 'bed', 20: 'display' }, cats: initialCats,
       logs: ['欢迎来到猫舍。先摆好设施，再安排今天的照护。'], selectedCell: null
     };
@@ -254,6 +285,9 @@
     state.cafeLevel = state.cafeLevel || 1;
     state.facilityLevels = Object.assign({ litter: 1, tree: 1, bed: 1, cleaner: 1, nursery: 1, display: 1 }, state.facilityLevels || {});
     state.logs = state.logs || [];
+    state.foodInventory = Object.assign({ economy: 6, standard: 6, premium: 2 }, state.foodInventory || {});
+    state.currentToy = state.currentToy || { type: 'ball', uses: Number.isFinite(state.toyUses) ? state.toyUses : 5 };
+    if (!toyCatalog[state.currentToy.type]) state.currentToy = { type: 'ball', uses: 5 };
     state.cats.forEach(cat => {
       cat.quality = Math.max(1, Math.min(5, Number(cat.quality || (cat.value >= 260 ? 3 : 2))));
       cat.inCafe = Boolean(cat.inCafe);
@@ -265,6 +299,8 @@
     let breedingPlan = state.breedingPlan || null;
     if (breedingPlan && breedingPlan.remainingHours <= 0) breedingPlan = null;
     let pendingChoice = null;
+    let selectorMode = null;
+    let activeShopTab = 'furniture';
 
     function clamp(value, min = 0, max = 100) { return Math.max(min, Math.min(max, Math.round(value))); }
     function countFurniture(type) { return Object.values(state.layout).filter(x => x === type).length; }
@@ -316,7 +352,8 @@
       if (breedingPlan) { cancelBreedBtn.style.display = 'block'; cancelBreedBtn.textContent = '取消繁育'; } else { cancelBreedBtn.style.display = 'none'; }
       const breedButton = document.getElementById('breedBtn');
       if (breedingPlan) { breedButton.disabled = true; breedButton.textContent = `繁育进行中 · 剩余 ${Math.ceil(breedingPlan.remainingHours)} 小时`; } else { breedButton.disabled = false; breedButton.textContent = '开始繁育 · 免费'; }
-      renderKennel(); renderFurniture(); renderCats(); renderParents(); renderCafe(); renderAdvice(stats); renderLogs(); saveState();
+      renderKennel(); renderFurniture(); renderShopTabs(); renderCats(); renderParents(); renderCafe(); renderAdvice(stats); renderLogs(); saveState();
+      renderFoodInventory(); renderToyControls();
     }
     function setMetric(name, value) { document.getElementById(`${name}Text`).textContent = `${value}`; document.getElementById(`${name}Bar`).style.width = `${value}%`; }
     function renderKennel() {
@@ -343,9 +380,9 @@
         setTimeout(() => { if (confirm(`要拆除${item.name}吗？拆除后返还 50% 金币。`)) { state.coins += Math.floor(item.cost * .5); delete state.layout[state.selectedCell]; state.selectedCell = null; addLog(`拆除了${item.name}，返还 ${money(item.cost * .5)}。`); render(); } }, 20);
       }
     }
-    function renderFurniture() {
-      const list = document.getElementById('furnitureList'); list.innerHTML = '';
-      Object.entries(furnitureCatalog).forEach(([key, item]) => {
+    function renderFurnitureCards(list, entries) {
+      list.innerHTML = '';
+      entries.forEach(([key, item]) => {
         const card = document.createElement('div'); card.className = 'furniture';
         const level = getFacilityLevel(key); const upgradeCost = getUpgradeCost(key); const placed = countFurniture(key);
         card.innerHTML = `<div class="emoji">${item.emoji}</div><h3>${item.name}</h3><p>${item.desc}</p><span class="level">等级 ${level} / 3 · 已摆放 ${placed}</span><span class="cost">摆放 ${money(getPlacementCost(key))}</span><div class="furniture-actions"><button class="btn small ${placementMode === key ? 'primary' : ''}">${placementMode === key ? '点击空白格' : '选择摆放'}</button><button class="btn small" ${level >= 3 || !placed ? 'disabled' : ''}>${level >= 3 ? '已满级' : placed ? `升级 ${money(upgradeCost)}` : '先摆放'}</button></div>`;
@@ -353,6 +390,32 @@
         buttons[0].addEventListener('click', () => { placementMode = placementMode === key ? null : key; render(); });
         buttons[1].addEventListener('click', () => upgradeFurniture(key));
         list.appendChild(card);
+      });
+      if (!entries.length) list.innerHTML = '<div class="notice">这个分类暂时没有商品。</div>';
+    }
+    function renderFurniture() {
+      const entries = Object.entries(furnitureCatalog).filter(([, item]) => item.tag !== '猫咖');
+      renderFurnitureCards(document.getElementById('furnitureList'), entries);
+      renderFurnitureCards(document.getElementById('cafeSupplyList'), Object.entries(furnitureCatalog).filter(([, item]) => item.tag === '猫咖'));
+      renderShopFood();
+      renderShopToys();
+    }
+    function renderShopFood() {
+      const list = document.getElementById('shopFoodList');
+      list.innerHTML = Object.entries(foodCatalog).map(([key, food]) => `<div class="furniture"><div class="emoji">🥣</div><h3>${food.name}</h3><p>${food.desc}，饱腹 +${food.hunger}，健康 +${food.health}，心情 +${food.mood}</p><span class="level">当前库存 ×${state.foodInventory[key] || 0}</span><span class="cost">${money(food.cost)} / 份</span><div class="furniture-actions"><button class="btn small" data-shop-buy-food="${key}">购买 1 份</button></div></div>`).join('');
+      list.querySelectorAll('[data-shop-buy-food]').forEach(button => button.addEventListener('click', () => buyFood(button.dataset.shopBuyFood)));
+    }
+    function renderShopToys() {
+      const list = document.getElementById('shopToyList');
+      list.innerHTML = Object.entries(toyCatalog).map(([key, toy]) => `<div class="furniture"><div class="emoji">🧸</div><h3>${toy.name}</h3><p>${toy.desc}，每次心情 +${toy.mood}</p><span class="level">每件可使用 ${toy.uses} 次</span><span class="cost">${money(toy.cost)} / 件</span><div class="furniture-actions"><button class="btn small" data-shop-buy-toy="${key}">购买并启用</button></div></div>`).join('');
+      list.querySelectorAll('[data-shop-buy-toy]').forEach(button => button.addEventListener('click', () => buyToy(button.dataset.shopBuyToy)));
+    }
+    function renderShopTabs() {
+      document.querySelectorAll('[data-shop-tab]').forEach(tab => {
+        const active = tab.dataset.shopTab === activeShopTab;
+        tab.classList.toggle('active', active);
+        const panel = document.getElementById(`shopPanel${tab.dataset.shopTab[0].toUpperCase()}${tab.dataset.shopTab.slice(1)}`);
+        if (panel) panel.classList.toggle('active', active);
       });
     }
     function upgradeFurniture(type) {
@@ -373,6 +436,7 @@
       for (let i = 0; i < slots; i += 1) {
         const cat = assigned[i]; const seat = document.createElement('div'); seat.className = 'cafe-seat' + (cat ? ' filled' : '');
         seat.innerHTML = cat ? `<div class="seat-cat">🐈</div><strong>${cat.name}</strong><small>${qualityCatalog[cat.quality].name} · ${qualityCatalog[cat.quality].rate} 金币/分钟</small>` : '<div class="seat-cat" style="opacity:.25">☕</div><small>空营业位</small>'; room.appendChild(seat);
+        if (!cat) { seat.style.cursor = 'pointer'; seat.title = '点击选择上岗猫咪'; seat.addEventListener('click', openCafeSelector); }
       }
       document.getElementById('cafeSlotsText').textContent = `营业位 ${assigned.length} / ${slots}`;
       document.getElementById('cafeRateText').textContent = `${cafeRate()} 金币 / 分钟`;
@@ -402,26 +466,63 @@
         const status = cat.sick ? '<span class="cat-status">生病</span>' : '';
         const locked = breedingPlan && breedingPlan.parents.includes(cat.id);
         const parentLabel = !cat.adult ? '幼猫不可繁育' : locked ? '繁育锁定中' : (parents.includes(cat.id) ? '取消父母' : '选为父母');
-        const cafeLabel = !cat.adult ? '幼猫不可上岗' : locked ? '繁育锁定中' : (cat.inCafe ? '撤下猫咖' : '上猫咖');
+        const cafeLabel = !cat.adult ? '幼猫不可上岗' : locked ? '繁育锁定中' : cat.sick ? '生病不可上岗' : (cat.inCafe ? '撤下猫咖' : '上猫咖');
         const sellLabel = cat.sick ? '先治疗' : locked ? '繁育锁定中' : '出售';
         const disabledParent = !cat.adult || locked;
-        card.innerHTML = `<div class="cat-top"><div class="cat-avatar">${cat.adult ? '🐈' : '🐾'}</div><div><h3>${cat.name}${status}</h3><p>${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality} · ${adultText}</p><div class="quality" style="color:${q.color}"><span class="quality-dots">${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}</span> ${q.name} · ${q.rate} 金币/分钟</div>${growth}</div><div class="cat-actions"><button class="btn small" ${disabledParent ? 'disabled' : ''}>${parentLabel}</button><button class="btn small" ${!cat.adult || locked ? 'disabled' : ''}>${cafeLabel}</button><button class="btn small" ${locked ? 'disabled' : ''}>${sellLabel}</button></div></div><div class="cat-bars"><div><div class="mini-label"><span>健康</span><b>${clamp(cat.health)}</b></div><div class="bar green"><i style="width:${clamp(cat.health)}%"></i></div></div><div><div class="mini-label"><span>心情</span><b>${clamp(cat.mood)}</b></div><div class="bar pink"><i style="width:${clamp(cat.mood)}%"></i></div></div><div><div class="mini-label"><span>饱腹</span><b>${clamp(100-cat.hunger)}</b></div><div class="bar yellow"><i style="width:${clamp(100-cat.hunger)}%"></i></div></div></div>`;
+        card.innerHTML = `<div class="cat-top"><div class="cat-avatar">${cat.adult ? '🐈' : '🐾'}</div><div><h3>${cat.name}${status}</h3><p>${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality} · ${adultText}</p><div class="quality" style="color:${q.color}"><span class="quality-dots">${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}</span> ${q.name} · ${q.rate} 金币/分钟</div>${growth}</div><div class="cat-actions"><button class="btn small" ${disabledParent ? 'disabled' : ''}>${parentLabel}</button><button class="btn small" ${!cat.adult || locked || cat.sick ? 'disabled' : ''}>${cafeLabel}</button><button class="btn small" ${locked ? 'disabled' : ''}>${sellLabel}</button></div></div><div class="cat-bars"><div><div class="mini-label"><span>健康</span><b>${clamp(cat.health)}</b></div><div class="bar green"><i style="width:${clamp(cat.health)}%"></i></div></div><div><div class="mini-label"><span>心情</span><b>${clamp(cat.mood)}</b></div><div class="bar pink"><i style="width:${clamp(cat.mood)}%"></i></div></div><div><div class="mini-label"><span>饱腹</span><b>${clamp(100-cat.hunger)}</b></div><div class="bar yellow"><i style="width:${clamp(100-cat.hunger)}%"></i></div></div></div>`;
         const buttons = card.querySelectorAll('button'); buttons[0].addEventListener('click', () => toggleParent(cat.id)); buttons[1].addEventListener('click', () => toggleCafe(cat.id)); buttons[2].addEventListener('click', () => cat.sick ? treatCat(cat.id) : sellCat(cat.id));
         card.addEventListener('click', e => { if (!e.target.closest('button,select')) openCatDetail(cat.id); });
         list.appendChild(card);
       });
     }
+    function getCafeUnavailableReason(cat) {
+      if (!cat.adult) return '幼猫未成年';
+      if (breedingPlan && breedingPlan.parents.includes(cat.id)) return '繁育锁定中';
+      if (cat.inCafe) return '已在猫咖营业';
+      if (cat.sick) return '生病中，先治疗';
+      return '';
+    }
+    function getParentUnavailableReason(cat, slot) {
+      if (!cat.adult) return '幼猫未成年';
+      if (breedingPlan && breedingPlan.parents.includes(cat.id)) return '繁育锁定中';
+      if (cat.inCafe) return '正在猫咖营业';
+      if (cat.sick) return '生病中，先治疗';
+      if (cat.health < 55) return `健康不足（${clamp(cat.health)}）`;
+      if (cat.mood < 45) return `心情不足（${clamp(cat.mood)}）`;
+      if (parents.some((id, index) => id === cat.id && index !== slot)) return '已选为另一位父母';
+      return '';
+    }
+    function renderCatSelector(mode, slot = 0) {
+      const list = document.getElementById('modalList'); list.className = 'selector-list';
+      const isCafe = mode === 'cafe';
+      const title = isCafe ? '选择上岗猫咪' : `选择父母位 ${slot === 0 ? 'A' : 'B'}`;
+      document.getElementById('modalTitle').textContent = title;
+      document.getElementById('modalIntro').textContent = isCafe ? '可上岗的猫咪会立即开始产生猫咖收益，灰色项目会显示暂时无法上岗的原因。' : '选择一只成年且状态良好的猫咪，灰色项目会显示暂时无法参与繁育的原因。';
+      list.innerHTML = state.cats.map(cat => {
+        const reason = isCafe ? getCafeUnavailableReason(cat) : getParentUnavailableReason(cat, slot);
+        const q = qualityCatalog[cat.quality];
+        const detail = `${cat.adult ? '成年' : '幼猫'} · ${q.name} · 健康 ${clamp(cat.health)} · 心情 ${clamp(cat.mood)}`;
+        return `<li class="selector-option"><button class="selector-btn" data-selector-cat="${cat.id}" ${reason ? 'disabled' : ''}><span class="selector-main"><span class="selector-avatar">${cat.adult ? '🐈' : '🐾'}</span><span class="selector-name"><strong>${cat.name}</strong><small>${cat.bloodline} · ${cat.color}${cat.pattern} · ${detail}</small></span></span><span class="selector-reason">${reason || (isCafe ? `上岗 · ${q.rate} 金币/分钟` : '可参与繁育')}</span></button></li>`;
+      }).join('');
+      list.querySelectorAll('[data-selector-cat]').forEach(button => button.addEventListener('click', () => isCafe ? selectCafeFromModal(Number(button.dataset.selectorCat)) : selectParentFromModal(Number(button.dataset.selectorCat), slot)));
+      document.getElementById('modalCatFeed').style.display = 'none'; document.getElementById('modalCatPlay').style.display = 'none'; document.getElementById('modalFoodSelect').style.display = 'none'; document.getElementById('modalChoiceA').style.display = 'none'; document.getElementById('modalChoiceB').style.display = 'none'; document.getElementById('closeModal').textContent = '关闭'; document.getElementById('modalOverlay').style.display = 'grid';
+    }
+    function openCafeSelector() { if (cafeCats().length >= getCafeSlots()) { toast(`猫咖当前只有 ${getCafeSlots()} 个营业位，请先扩张猫咖。`); return; } selectorMode = 'cafe'; renderCatSelector('cafe'); }
+    function openParentSelector(slot) { if (breedingPlan) { toast('当前繁育进行中，完成或取消后才能重新选择父母。'); return; } selectorMode = `parent-${slot}`; renderCatSelector('parent', slot); }
+    function selectCafeFromModal(id) { selectorMode = null; toggleCafe(id); document.getElementById('modalOverlay').style.display = 'none'; }
+    function selectParentFromModal(id, slot) { parents[slot] = id; selectorMode = null; document.getElementById('modalOverlay').style.display = 'none'; render(); }
     function openCatDetail(id) {
       const cat = state.cats.find(x => x.id === id); if (!cat) return;
       const q = qualityCatalog[cat.quality]; const locked = breedingPlan && breedingPlan.parents.includes(cat.id);
       document.getElementById('modalTitle').textContent = `${cat.name} · 猫咪详情`;
       document.getElementById('modalIntro').textContent = `${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality}`;
-      document.getElementById('modalList').innerHTML = [`品质：${q.name}（${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}）`, `健康 ${clamp(cat.health)} · 心情 ${clamp(cat.mood)} · 饱腹 ${clamp(100-cat.hunger)}`, `状态：${cat.sick ? '生病，需要治疗' : '健康'}`, `猫咖：${cat.inCafe ? '正在营业，' + q.rate + ' 金币/分钟' : '未上岗'}`, `繁育：${locked ? `进行中，剩余 ${Math.ceil(breedingPlan.remainingHours)} 小时` : '未参与'}`, cat.adult ? '成长：成年猫' : `成长：幼猫自动育幼，剩余 ${Math.ceil(cat.growthHours || 0)} 小时`].map(x => `<li>${x}</li>`).join('');
+      document.getElementById('modalList').className = ''; document.getElementById('modalList').innerHTML = [`品质：${q.name}（${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}）`, `健康 ${clamp(cat.health)} · 心情 ${clamp(cat.mood)} · 饱腹 ${clamp(100-cat.hunger)}`, `状态：${cat.sick ? '生病，需要治疗' : '健康'}`, `猫咖：${cat.inCafe ? '正在营业，' + q.rate + ' 金币/分钟' : '未上岗'}`, `繁育：${locked ? `进行中，剩余 ${Math.ceil(breedingPlan.remainingHours)} 小时` : '未参与'}`, cat.adult ? '成长：成年猫' : `成长：幼猫自动育幼，剩余 ${Math.ceil(cat.growthHours || 0)} 小时`].map(x => `<li>${x}</li>`).join('');
+      const modalFoodSelect = document.getElementById('modalFoodSelect'); modalFoodSelect.innerHTML = Object.entries(foodCatalog).map(([key, food]) => `<option value="${key}">${food.name} · 库存 ${state.foodInventory[key] || 0}</option>`).join(''); modalFoodSelect.style.display = cat.sick ? 'none' : 'inline-block';
       document.getElementById('modalCatFeed').style.display = cat.sick ? 'none' : 'inline-block'; document.getElementById('modalCatPlay').style.display = 'inline-block'; document.getElementById('modalChoiceA').style.display = 'none'; document.getElementById('modalChoiceB').style.display = 'none'; document.getElementById('closeModal').textContent = '关闭';
-      document.getElementById('modalCatFeed').onclick = () => feedOne(cat.id); document.getElementById('modalCatPlay').onclick = () => playOne(cat.id); document.getElementById('modalOverlay').style.display = 'grid';
+      document.getElementById('modalCatFeed').onclick = () => feedOne(cat.id, modalFoodSelect.value); document.getElementById('modalCatPlay').onclick = () => playOne(cat.id); document.getElementById('modalOverlay').style.display = 'grid';
     }
-    function feedOne(id) { const cat = state.cats.find(x => x.id === id); if (!cat) return; const cost = 30; if (state.coins < cost) { toast(`单独喂食需要 ${money(cost)}。`); return; } state.coins -= cost; cat.hunger = clamp(cat.hunger - 52); cat.health = clamp(cat.health + 7); cat.mood = clamp(cat.mood + 3); addLog(`单独喂食了${cat.name}，花费 ${money(cost)}。`); document.getElementById('modalOverlay').style.display = 'none'; render(); }
-    function playOne(id) { const cat = state.cats.find(x => x.id === id); if (!cat) return; cat.mood = clamp(cat.mood + 14); cat.health = clamp(cat.health + 2); addLog(`单独陪${cat.name}玩了一会儿。`); document.getElementById('modalOverlay').style.display = 'none'; render(); }
+    function feedOne(id, type) { const cat = state.cats.find(x => x.id === id); const food = foodCatalog[type]; if (!cat || !food) return; if (!state.foodInventory[type]) { toast(`没有${food.name}了，请先购买。`); return; } state.foodInventory[type] -= 1; cat.hunger = clamp(cat.hunger - food.hunger); cat.health = clamp(cat.health + food.health); cat.mood = clamp(cat.mood + food.mood); addLog(`单独给${cat.name}喂了${food.name}，恢复 ${food.hunger} 点饱腹。`); document.getElementById('modalOverlay').style.display = 'none'; render(); }
+    function playOne(id) { const cat = state.cats.find(x => x.id === id); if (!cat) return; const toy = useToyForPlay(); if (!toy) return; cat.mood = clamp(cat.mood + toy.mood); cat.health = clamp(cat.health + 2); addLog(`使用${toy.name}单独陪${cat.name}玩了一会儿。`); document.getElementById('modalOverlay').style.display = 'none'; render(); }
     function toggleParent(id) {
       const cat = state.cats.find(x => x.id === id); if (!cat.adult) { toast('幼猫需要长大后才能参与繁育。'); return; }
       if (parents.includes(id)) parents = parents.filter(x => x !== id); else if (parents.length < 2) parents.push(id); else { parents = [parents[1], id]; }
@@ -442,9 +543,10 @@
     }
     function renderParents() {
       ['parentA','parentB'].forEach((id, index) => { const el = document.getElementById(id); const cat = state.cats.find(x => x.id === parents[index]); el.className = 'parent-slot' + (cat ? ' filled' : ''); el.innerHTML = cat ? `${index === 0 ? '父母位 A' : '父母位 B'}<br><strong>${cat.name}</strong><br><small>${cat.color}${cat.pattern}</small>` : `${index === 0 ? '父母位 A' : '父母位 B'}<br>从猫咪档案选择`; });
+      ['parentA','parentB'].forEach((id, index) => { const el = document.getElementById(id); el.onclick = () => openParentSelector(index); });
       const forecast = document.getElementById('breedForecast');
       if (breedingPlan) { const [a,b] = breedingPlan.parents.map(id => state.cats.find(x => x.id === id)); forecast.textContent = a && b ? `繁育进行中：${a.name} × ${b.name}，剩余 ${Math.ceil(breedingPlan.remainingHours)} 小时。两只父母猫暂时锁定。` : '繁育进行中'; return; }
-      if (parents.length === 2) { const [a,b] = parents.map(id => state.cats.find(x => x.id === id)); const score = getStats().breeding; const success = clamp(35 + score * .6, 35, 96); const minQ = Math.max(1, Math.min(a.quality, b.quality) - 1); const maxQ = Math.min(5, Math.max(a.quality, b.quality) + (score >= 85 ? 1 : 0)); forecast.textContent = `预计继承 ${a.color} / ${b.color} 色系和 ${a.pattern} / ${b.pattern} 花纹。预计品质 ${qualityCatalog[minQ].name}～${qualityCatalog[maxQ].name}，猫咖收益 ${qualityCatalog[minQ].rate}～${qualityCatalog[maxQ].rate} 金币/分钟。环境评分 ${score}，预计成功率约 ${success}%。`; } else forecast.textContent = '选择两只成年猫后，这里会显示可继承的颜色、花纹和猫咖收益范围。';
+      if (parents.length === 2 && parents[0] && parents[1]) { const [a,b] = parents.map(id => state.cats.find(x => x.id === id)); const score = getStats().breeding; const success = clamp(35 + score * .6, 35, 96); const minQ = Math.max(1, Math.min(a.quality, b.quality) - 1); const maxQ = Math.min(5, Math.max(a.quality, b.quality) + (score >= 85 ? 1 : 0)); forecast.textContent = `预计继承 ${a.color} / ${b.color} 色系和 ${a.pattern} / ${b.pattern} 花纹。预计品质 ${qualityCatalog[minQ].name}～${qualityCatalog[maxQ].name}，猫咖收益 ${qualityCatalog[minQ].rate}～${qualityCatalog[maxQ].rate} 金币/分钟。环境评分 ${score}，预计成功率约 ${success}%。`; } else forecast.textContent = '选择两只成年猫后，这里会显示可继承的颜色、花纹和猫咖收益范围。';
     }
     function renderAdvice(stats) {
       const notes = [];
@@ -459,13 +561,30 @@
       const notice = document.getElementById('catNotice'); notice.innerHTML = stats.hygiene < 45 ? '<strong>注意</strong> 环境卫生过低，建议先清洁再安排繁育。' : '<strong>提示</strong> 猫咪状态会随时间变化，高级设施可以减少离线期间的照护压力。';
     }
     function renderLogs() { document.getElementById('eventLog').innerHTML = state.logs.map(log => `<div class="log-item">${log}</div>`).join(''); }
+    function renderFoodInventory() {
+      const box = document.getElementById('foodInventory');
+      box.innerHTML = `<div style="color:var(--muted);font-size:12px;margin-bottom:7px">我的猫粮库存</div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:7px">${Object.entries(foodCatalog).map(([key, food]) => `<div style="padding:9px;border:1px solid var(--line);border-radius:12px;background:#fff"><strong>${food.name}</strong><div style="color:var(--muted);font-size:10px;margin-top:3px">饱腹 +${food.hunger} · ${food.desc}</div><div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><b style="color:var(--pink-deep)">×${state.foodInventory[key] || 0}</b><button class="btn small" data-buy-food="${key}">${food.cost} 金币 / 份</button></div></div>`).join('')}</div>`;
+      box.querySelectorAll('[data-buy-food]').forEach(button => button.addEventListener('click', () => buyFood(button.dataset.buyFood)));
+      const foodSelect = document.getElementById('foodSelect'); const selectedFood = foodSelect.value;
+      foodSelect.innerHTML = Object.entries(foodCatalog).map(([key, food]) => `<option value="${key}">${food.name} · 饱腹 +${food.hunger} · 库存 ${state.foodInventory[key] || 0}</option>`).join('');
+      if (foodCatalog[selectedFood]) foodSelect.value = selectedFood;
+    }
+    function renderToyControls() {
+      const select = document.getElementById('toySelect'); const current = toyCatalog[state.currentToy.type];
+      select.innerHTML = Object.entries(toyCatalog).map(([key, toy]) => `<option value="${key}" ${key === state.currentToy.type ? 'selected' : ''}>${toy.name} · 心情 +${toy.mood} · ${toy.uses} 次</option>`).join('');
+      document.getElementById('toyUsesText').textContent = `${state.currentToy.uses}（${current.name}）`;
+    }
+    function buyFood(type) { const food = foodCatalog[type]; if (state.coins < food.cost) { toast('金币不够，无法购买猫粮。'); return; } state.coins -= food.cost; state.foodInventory[type] = (state.foodInventory[type] || 0) + 1; addLog(`购买了 1 份${food.name}，花费 ${money(food.cost)}。`); render(); }
+    function buyToy(type = document.getElementById('toySelect').value) { const toy = toyCatalog[type]; if (!toy) return; if (state.coins < toy.cost) { toast(`购买${toy.name}需要 ${money(toy.cost)}。`); return; } state.coins -= toy.cost; state.currentToy = { type, uses: toy.uses }; addLog(`购买了${toy.name}，可使用 ${toy.uses} 次，每次提升心情 ${toy.mood}。`); render(); }
     function feedAll() {
-      const food = foodCatalog[document.getElementById('foodSelect').value]; const cost = food.cost * state.cats.length;
-      if (state.coins < cost) { toast('金币不够，先推进时间或出售一只猫。'); return; }
-      state.coins -= cost; state.cats.forEach(cat => { cat.hunger = clamp(cat.hunger - 48); cat.health = clamp(cat.health + food.health); cat.mood = clamp(cat.mood + food.mood); }); addLog(`使用${food.name}照顾了全部猫咪，花费 ${money(cost)}。`); render();
+      const foodType = document.getElementById('foodSelect').value; const food = foodCatalog[foodType]; const count = state.cats.length;
+      if (!count) { toast('猫舍里还没有猫咪。'); return; }
+      if ((state.foodInventory[foodType] || 0) < count) { toast(`${food.name}库存不足，需要 ${count} 份，请先购买。`); return; }
+      state.foodInventory[foodType] -= count; state.cats.forEach(cat => { cat.hunger = clamp(cat.hunger - food.hunger); cat.health = clamp(cat.health + food.health); cat.mood = clamp(cat.mood + food.mood); }); addLog(`使用${food.name}照顾了全部 ${count} 只猫咪，消耗 ${count} 份库存。`); render();
     }
     function cleanRoom() { state.roomHygiene = clamp(state.roomHygiene + 34); state.cats.forEach(cat => { cat.hygiene = clamp(cat.hygiene + 22); cat.mood = clamp(cat.mood + 3); }); addLog('完成了房间清洁，猫咪的心情也变好了。'); render(); }
-    function playWithAll() { const tree = countFurniture('tree'); state.cats.forEach(cat => { cat.mood = clamp(cat.mood + 10 + tree * 2); cat.health = clamp(cat.health + 2); }); addLog('陪猫咪玩了一会儿，大家都更有精神了。'); render(); }
+    function useToyForPlay() { const toy = toyCatalog[state.currentToy.type]; if (!state.currentToy.uses || state.currentToy.uses <= 0) { toast('当前玩具次数已用完，请购买新玩具。'); return null; } state.currentToy.uses -= 1; return toy; }
+    function playWithAll() { const toy = useToyForPlay(); if (!toy) return; const tree = countFurniture('tree'); state.cats.forEach(cat => { cat.mood = clamp(cat.mood + toy.mood + tree * 2); cat.health = clamp(cat.health + 2); }); addLog(`使用${toy.name}陪猫咪玩了一会儿，玩具剩余 ${state.currentToy.uses} 次。`); render(); }
     function advanceHours(hours = 8) {
       const statsBefore = getStats(); const cafeIncome = Math.floor(cafeRate() * hours * 60); const income = cafeIncome + Math.floor(state.reputation * .1); const cleanerFactor = countFurniture('cleaner') ? Math.max(.3, .65 - getFacilityLevel('cleaner') * .08) : 1; const litterFactor = Math.max(.45, 1 - countFurniture('litter') * .08 * getFacilityPower('litter'));
       state.roomHygiene = clamp(state.roomHygiene - hours * (.55 + state.cats.length * .14) * cleanerFactor * litterFactor);
@@ -509,7 +628,7 @@
       addLog(`推进了 ${hours} 小时，猫咖营业带来 ${money(cafeIncome)}。`); events.forEach(addLog); showReport(hours, income, events, statsBefore, choiceEvent); render();
     }
     function showReport(hours, income, events, before, choiceEvent = null) {
-      const after = getStats(); document.getElementById('modalTitle').textContent = `第 ${state.day} 天猫舍报告`; document.getElementById('modalIntro').textContent = `离开 ${hours} 小时后，猫舍继续运转。你获得了经营收益，也需要留意环境状态。`;
+      const after = getStats(); document.getElementById('modalList').className = ''; document.getElementById('modalTitle').textContent = `第 ${state.day} 天猫舍报告`; document.getElementById('modalIntro').textContent = `离开 ${hours} 小时后，猫舍继续运转。你获得了经营收益，也需要留意环境状态。`;
       const items = [`猫咖营业收益：${money(income)}`, `当前猫咖效率：${cafeRate()} 金币 / 分钟`, `当前房间卫生：${after.hygiene}（离开前 ${before.hygiene}）`, `当前猫咪数量：${state.cats.length} 只`]; events.forEach(x => items.push(x)); document.getElementById('modalList').innerHTML = items.map(x => `<li>${x}</li>`).join(''); document.getElementById('modalOverlay').style.display = 'grid';
       pendingChoice = choiceEvent;
       const choiceA = document.getElementById('modalChoiceA'); const choiceB = document.getElementById('modalChoiceB');
@@ -540,8 +659,9 @@
     }
     function breed() {
       if (breedingPlan) { toast('当前已有繁育计划，请等待完成或手动取消。'); return; }
-      if (parents.length < 2) { toast('请先从猫咪档案选择两只成年猫。'); return; }
+      if (parents.length < 2 || !parents[0] || !parents[1] || parents[0] === parents[1]) { toast('请先从列表选择两只不同的成年猫。'); return; }
       const stats = getStats(); const [a,b] = parents.map(id => state.cats.find(x => x.id === id));
+      if (!a || !b) { toast('父母选择已失效，请重新选择两只猫。'); parents = []; render(); return; }
       if ([a,b].some(cat => cat.inCafe)) { toast('父母猫正在猫咖营业，请先撤下后再安排繁育。'); return; }
       if ([a,b].some(cat => cat.health < 55 || cat.mood < 45)) { toast('父母猫的健康或心情太低，先照顾一段时间吧。'); return; }
       breedingPlan = { parents: [a.id, b.id], remainingHours: getBreedingHours(), startScore: stats.breeding };
@@ -560,6 +680,7 @@
     document.getElementById('feedBtn').addEventListener('click', feedAll);
     document.getElementById('cleanBtn').addEventListener('click', cleanRoom);
     document.getElementById('playBtn').addEventListener('click', playWithAll);
+    document.getElementById('buyToyBtn').addEventListener('click', buyToy);
     document.getElementById('advanceBtn').addEventListener('click', () => advanceHours(8));
     document.getElementById('breedBtn').addEventListener('click', breed);
     document.getElementById('cancelBreedBtn').addEventListener('click', cancelBreed);
@@ -569,8 +690,9 @@
     document.getElementById('resetBtn').addEventListener('click', resetGame);
     document.getElementById('modalChoiceA').addEventListener('click', () => chooseEvent(0));
     document.getElementById('modalChoiceB').addEventListener('click', () => chooseEvent(1));
-    document.getElementById('closeModal').addEventListener('click', () => { pendingChoice = null; document.getElementById('modalChoiceA').style.display = 'none'; document.getElementById('modalChoiceB').style.display = 'none'; document.getElementById('modalCatFeed').style.display = 'none'; document.getElementById('modalCatPlay').style.display = 'none'; document.getElementById('closeModal').textContent = '收下奖励'; document.getElementById('modalOverlay').style.display = 'none'; });
-    document.getElementById('modalOverlay').addEventListener('click', e => { if (e.target.id === 'modalOverlay') { pendingChoice = null; document.getElementById('modalChoiceA').style.display = 'none'; document.getElementById('modalChoiceB').style.display = 'none'; e.currentTarget.style.display = 'none'; } });
+    document.querySelectorAll('[data-shop-tab]').forEach(tab => tab.addEventListener('click', () => { activeShopTab = tab.dataset.shopTab; renderShopTabs(); }));
+    document.getElementById('closeModal').addEventListener('click', () => { pendingChoice = null; document.getElementById('modalList').className = ''; document.getElementById('modalChoiceA').style.display = 'none'; document.getElementById('modalChoiceB').style.display = 'none'; document.getElementById('modalCatFeed').style.display = 'none'; document.getElementById('modalCatPlay').style.display = 'none'; document.getElementById('modalFoodSelect').style.display = 'none'; document.getElementById('closeModal').textContent = '收下奖励'; document.getElementById('modalOverlay').style.display = 'none'; });
+    document.getElementById('modalOverlay').addEventListener('click', e => { if (e.target.id === 'modalOverlay') { pendingChoice = null; document.getElementById('modalList').className = ''; document.getElementById('modalChoiceA').style.display = 'none'; document.getElementById('modalChoiceB').style.display = 'none'; document.getElementById('modalCatFeed').style.display = 'none'; document.getElementById('modalCatPlay').style.display = 'none'; document.getElementById('modalFoodSelect').style.display = 'none'; e.currentTarget.style.display = 'none'; } });
     render();
   </script>
 </body>
