@@ -158,7 +158,11 @@
     .encyclopedia-progress { margin-top:3px; color:var(--muted); font-size:10px; }
     .encyclopedia-items { display:grid; gap:6px; margin-top:9px; }
     .encyclopedia-item { display:flex; align-items:center; gap:7px; padding:7px 8px; border-radius:11px; background:#fff8f5; }
-    .encyclopedia-item.locked { filter:grayscale(1); opacity:.52; }
+    /* 未解锁条目保留品种名称，并以黑色剪影表示，方便玩家查看完整目录。 */
+    .encyclopedia-item.locked { background:#f0f0f0; border:1px solid #c7c7c7; color:#141414; }
+    .encyclopedia-item.locked .icon { filter:grayscale(1) brightness(0); opacity:.95; }
+    .encyclopedia-item.locked strong { color:#141414; }
+    .encyclopedia-item.locked small { color:#555; }
     .encyclopedia-item .icon { width:25px; text-align:center; font-size:18px; }
     .encyclopedia-item strong { display:block; font-size:11px; }
     .encyclopedia-item small { display:block; margin-top:2px; color:var(--muted); font-size:9px; }
@@ -179,11 +183,31 @@
     @media (max-width: 850px) { .market-grid { grid-template-columns:repeat(2, 1fr); } }
     @media (max-width: 620px) { .encyclopedia-grid { grid-template-columns:1fr; } }
     .modal-actions { display: flex; justify-content: flex-end; gap: 8px; }
+    .auth-overlay { position:fixed; inset:0; z-index:20; display:grid; place-items:center; padding:20px; background:linear-gradient(135deg,rgba(255,250,245,.98),rgba(243,237,248,.98)); }
+    .auth-card { width:min(380px,100%); padding:26px; border:1px solid var(--line); border-radius:24px; background:#fffdf9; box-shadow:0 24px 70px rgba(50,35,42,.18); }
+    .auth-card h2 { font-size:21px; }
+    .auth-card p { margin-top:8px; color:var(--muted); font-size:12px; line-height:1.6; }
+    .auth-form { display:grid; gap:9px; margin-top:18px; }
+    .auth-form input { width:100%; padding:11px 12px; border:1px solid var(--line); border-radius:13px; background:#fff; color:var(--ink); }
+    .auth-actions { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:4px; }
+    .auth-message { min-height:18px; color:var(--danger); font-size:11px; line-height:1.4; }
     @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
     @media (max-width: 620px) { .app { padding: 14px; } header { align-items: flex-start; flex-direction: column; } .stats { grid-template-columns: repeat(2, 1fr); } .toolbar { grid-template-columns: 1fr; } .furniture-list { grid-template-columns: repeat(2, 1fr); } .kennel { gap: 5px; } .cell { min-height: 52px; font-size: 20px; } }
   </style>
 </head>
 <body>
+  <div class="auth-overlay" id="authOverlay">
+    <div class="auth-card">
+      <h2>登录猫舍日记</h2>
+      <p>注册或登录后保存独立的猫咪、金币、图鉴和市场进度。当前原型使用浏览器本地账号，不连接服务器。</p>
+      <div class="auth-form">
+        <input id="authUsername" autocomplete="username" maxlength="16" placeholder="用户名（2～16 个字符）" />
+        <input id="authPassword" type="password" autocomplete="current-password" maxlength="32" placeholder="密码（至少 6 个字符）" />
+        <div id="authMessage" class="auth-message"></div>
+        <div class="auth-actions"><button class="btn primary" id="loginBtn">登录</button><button class="btn" id="registerBtn">注册</button></div>
+      </div>
+    </div>
+  </div>
   <main class="app">
     <header>
       <div class="brand">
@@ -196,6 +220,8 @@
       <div class="top-actions">
         <div class="pill">金币 <strong id="coins">0</strong></div>
         <div class="pill">声望 <strong id="reputation">0</strong></div>
+        <div class="pill" id="accountPill" style="display:none">账号 <strong id="accountName"></strong></div>
+        <button class="btn small" id="logoutBtn" style="display:none">退出登录</button>
         <button class="btn small" id="saveBtn">保存进度</button>
         <button class="btn small" id="resetBtn">重新开始</button>
       </div>
@@ -236,7 +262,7 @@
         </div>
 
         <div class="card">
-          <div class="section-head"><div><h2>猫咪图鉴</h2><p id="encyclopediaSummary">记录遇见过的血统、花色和品质</p></div></div>
+          <div class="section-head"><div><h2>猫咪图鉴</h2><p id="encyclopediaSummary">系统品种目录 · 未解锁品种以黑色显示</p></div></div>
           <div id="encyclopediaList" class="encyclopedia-grid"></div>
         </div>
 
@@ -308,6 +334,10 @@
 
   <script>
     const STORAGE_KEY = 'cat-house-prototype-v1';
+    const ACCOUNT_KEY = 'cat-house-accounts-v1';
+    const SESSION_KEY = 'cat-house-session-v1';
+    let currentAccount = '';
+    let authenticated = false;
     const furnitureCatalog = {
       litter: { name: '猫砂盆', emoji: '🧺', cost: 120, desc: '每个可舒适照顾 2 只猫', tag: '卫生', upgrades: [0, 180, 360] },
       tree: { name: '猫爬架', emoji: '🌲', cost: 180, desc: '提高活动量和心情', tag: '心情', upgrades: [0, 240, 480] },
@@ -405,6 +435,9 @@
     state.market.featured = Array.isArray(state.market.featured) ? state.market.featured : [];
     state.market.strays = Array.isArray(state.market.strays) ? state.market.strays : [];
     state.market.initialized = Boolean(state.market.initialized);
+    // Older saves may contain generated stock without the newer initialized flag.
+    // Treat that stock as an already-open market so loading a save never discards it.
+    if (!state.market.initialized && (state.market.featured.length || state.market.strays.length)) state.market.initialized = true;
     state.cats.forEach(cat => {
       cat.quality = Math.max(1, Math.min(5, Number(cat.quality || (cat.value >= 260 ? 3 : 2))));
       cat.inCafe = Boolean(cat.inCafe);
@@ -418,6 +451,33 @@
     let pendingChoice = null;
     let selectorMode = null;
     let activeShopTab = 'furniture';
+
+    function accountStorageKey(username) { return `${STORAGE_KEY}:account:${username}`; }
+    function readAccounts() { try { const value = JSON.parse(localStorage.getItem(ACCOUNT_KEY)); return value && typeof value === 'object' ? value : {}; } catch (error) { return {}; } }
+    function writeAccounts(accounts) { localStorage.setItem(ACCOUNT_KEY, JSON.stringify(accounts)); }
+    function validUsername(value) { return /^[\u4e00-\u9fffA-Za-z0-9_-]{2,16}$/u.test(String(value || '').trim()); }
+    function validPassword(value) { return String(value || '').length >= 6; }
+    function setAuthMessage(message, good = false) { const el = document.getElementById('authMessage'); if (el) { el.textContent = message; el.style.color = good ? '#3c9f61' : 'var(--danger)'; } }
+    function finishLogin(username, data) {
+      currentAccount = username; authenticated = true; state = data;
+      localStorage.setItem(SESSION_KEY, username);
+      document.getElementById('authOverlay').style.display = 'none';
+      document.getElementById('accountPill').style.display = 'inline-flex'; document.getElementById('accountName').textContent = username; document.getElementById('logoutBtn').style.display = 'inline-block';
+      render();
+    }
+    function registerAccount() {
+      const username = document.getElementById('authUsername').value.trim(); const password = document.getElementById('authPassword').value;
+      if (!validUsername(username)) { setAuthMessage('用户名需要 2～16 个字符，只能使用中文、字母、数字、下划线或短横线。'); return; }
+      if (!validPassword(password)) { setAuthMessage('密码至少需要 6 个字符。'); return; }
+      const accounts = readAccounts(); if (accounts[username]) { setAuthMessage('该用户名已经注册，请直接登录。'); return; }
+      const legacy = loadState(); accounts[username] = { password, state: legacy || createDefaultState() }; writeAccounts(accounts); finishLogin(username, accounts[username].state); addLog('账号注册成功，已建立独立存档。'); saveState();
+    }
+    function loginAccount() {
+      const username = document.getElementById('authUsername').value.trim(); const password = document.getElementById('authPassword').value; const accounts = readAccounts();
+      if (!accounts[username] || accounts[username].password !== password) { setAuthMessage('用户名或密码不正确。'); return; }
+      finishLogin(username, accounts[username].state); addLog('登录成功，已载入该账号的猫舍存档。'); saveState();
+    }
+    function logoutAccount() { saveState(); currentAccount = ''; authenticated = false; localStorage.removeItem(SESSION_KEY); location.reload(); }
     let activeCatDetailId = null;
 
     // Names are intentionally conservative so they can safely be displayed in the UI.
@@ -569,18 +629,18 @@
       const root = document.getElementById('encyclopediaList'); if (!root) return;
       rememberEncyclopedia();
       const groups = [
-        { title: '血统', field: 'bloodline', entries: encyclopediaCatalog.bloodlines },
-        { title: '毛色', field: 'color', entries: encyclopediaCatalog.colors },
-        { title: '花纹', field: 'pattern', entries: encyclopediaCatalog.patterns },
-        { title: '品质', field: 'quality', entries: encyclopediaCatalog.qualities }
+        { title: '血统', field: 'bloodlines', entries: encyclopediaCatalog.bloodlines },
+        { title: '毛色', field: 'colors', entries: encyclopediaCatalog.colors },
+        { title: '花纹', field: 'patterns', entries: encyclopediaCatalog.patterns },
+        { title: '品质', field: 'qualities', entries: encyclopediaCatalog.qualities }
       ];
       let unlocked = 0; let total = 0;
       root.innerHTML = groups.map(group => {
         const rows = group.entries.map(entry => {
           const seen = encyclopediaSeen(group.field, entry.id); total += 1; if (seen) unlocked += 1;
-          const title = seen ? entry.name : '???';
-          const desc = seen ? entry.desc : '尚未发现，继续照顾和培育猫咪';
-          return `<div class="encyclopedia-item ${seen ? '' : 'locked'}"><span class="icon">${seen ? entry.emoji : '🔒'}</span><span><strong>${title}</strong><small>${desc}</small></span></div>`;
+          const title = entry.name;
+          const desc = seen ? entry.desc : '未解锁 · 继续照顾和培育猫咪';
+          return `<div class="encyclopedia-item ${seen ? '' : 'locked'}" title="${seen ? entry.desc : '未解锁'}"><span class="icon">${entry.emoji}</span><span><strong>${title}</strong><small>${desc}</small></span></div>`;
         }).join('');
         const count = group.entries.filter(entry => encyclopediaSeen(group.field, entry.id)).length;
         return `<div class="encyclopedia-section"><h3>${group.title}</h3><div class="encyclopedia-progress">已发现 ${count} / ${group.entries.length}</div><div class="encyclopedia-items">${rows}</div></div>`;
