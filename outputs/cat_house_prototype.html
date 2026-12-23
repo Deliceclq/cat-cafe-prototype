@@ -198,9 +198,19 @@
     .dispatch-head { display:flex; align-items:flex-start; justify-content:space-between; gap:8px; }
     .dispatch-head strong { font-size:13px; }
     .dispatch-head small { display:block; margin-top:3px; color:var(--muted); font-size:10px; line-height:1.4; }
-    .dispatch-cats { display:flex; flex-wrap:wrap; gap:6px; margin:9px 0; }
-    .dispatch-cat { display:flex; align-items:center; gap:4px; padding:6px 8px; border:1px solid var(--line); border-radius:10px; background:#fffaf8; color:var(--ink); font-size:10px; }
-    .dispatch-cat input { accent-color:var(--pink); }
+    .dispatch-slots { display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px; margin:10px 0 8px; }
+    .dispatch-slot { min-height:58px; padding:8px 6px; border:1px dashed #e6c9d3; border-radius:12px; background:#fffaf8; color:var(--ink); font-size:10px; text-align:center; }
+    .dispatch-slot.filled { border-style:solid; border-color:#efb8c8; background:#fff3f6; font-weight:700; }
+    .dispatch-slot:disabled { opacity:.8; cursor:default; }
+    .dispatch-select-row { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:8px; }
+    .dispatch-select-hint { color:var(--muted); font-size:10px; }
+    .dispatch-slot small { display:block; margin-top:4px; color:var(--muted); font-size:9px; font-weight:400; }
+    .dispatch-picker { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:6px; margin:6px 0 10px; padding:8px; border:1px solid #f0dce3; border-radius:12px; background:#fffdfd; }
+    .dispatch-picker-title { grid-column:1/-1; color:var(--muted); font-size:10px; }
+    .dispatch-pick { padding:7px 8px; border:1px solid var(--line); border-radius:9px; background:#fff; color:var(--ink); font-size:10px; cursor:pointer; text-align:left; }
+    .dispatch-pick:hover { border-color:var(--pink); background:#fff0f4; }
+    .dispatch-pick.clear { color:var(--danger); }
+    .dispatch-picked { display:flex; align-items:center; justify-content:space-between; gap:8px; grid-column:1/-1; padding:5px 7px; border-radius:8px; background:#fff5f7; color:var(--ink); font-size:10px; }
     .dispatch-state { color:var(--pink-deep); font-size:11px; font-weight:700; }
     .treatment-slots, .staff-grid, .task-list { display:grid; gap:8px; padding:0 20px 20px; }
     .treatment-slot, .staff-card, .task-item { padding:11px 12px; border:1px solid var(--line); border-radius:14px; background:#fff; }
@@ -268,7 +278,7 @@
       <section class="left-column">
         <div class="card">
           <div class="section-head">
-            <div><h2>我的猫舍</h2><p>点击家具卡片后，再点击空白格进行摆放</p></div>
+            <div><h2>我的猫舍</h2><p>从“我的物品”选择已拥有的家具，再点击空白格进行摆放</p></div>
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="btn small green" id="expandBtn">扩建猫舍</button><div class="pill">第 <strong id="day">1</strong> 天</div></div>
           </div>
           <div class="stats">
@@ -290,6 +300,11 @@
           <div id="shopPanelFood" class="shop-panel"><div id="shopFoodList" class="furniture-list"></div></div>
           <div id="shopPanelToy" class="shop-panel"><div id="shopToyList" class="furniture-list"></div></div>
           <div id="shopPanelBreeding" class="shop-panel"><div id="shopBreedingList" class="furniture-list"></div></div>
+        </div>
+
+        <div class="card">
+          <div class="section-head"><div><h2>我的物品</h2><p>这里显示已拥有的家具，未摆放数量可以用于布局</p></div></div>
+          <div id="ownedFurnitureList" class="furniture-list"></div>
         </div>
 
         <div class="card">
@@ -372,7 +387,12 @@
 
         <div class="card">
           <div class="section-head"><div><h2>事件列表</h2><p>点击事件查看详情，待处理事件需要你做出选择</p></div></div>
-          <div id="pendingEvents" class="pending-events"></div><div class="event-log" id="eventLog"></div>
+          <div id="pendingEvents" class="pending-events"></div>
+        </div>
+
+        <div class="card">
+          <div class="section-head"><div><h2>经营报告</h2><p>这里记录照护、派遣、猫咖收益和其他经营变化</p></div></div>
+          <div class="event-log" id="eventLog"></div>
         </div>
       </section>
     </div>
@@ -389,7 +409,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '0.9.0';
+    const APP_VERSION = '1.0.1';
     const STORAGE_KEY = 'cat-house-prototype-v1';
     const CAFE_OFFLINE_CAP_MINUTES = 12 * 60;
     const CAFE_OFFLINE_REPORT_THRESHOLD_MINUTES = 1;
@@ -506,6 +526,7 @@
     function createDefaultState() { return {
       coins: 1200, reputation: 0, day: 1, hours: 0, roomHygiene: 84, roomLevel: 1, cafeLevel: 1,
       facilityLevels: { litter: 1, tree: 1, bed: 1, cleaner: 1, nursery: 1, display: 1 },
+      furnitureInventory: { litter: 1, tree: 1, bed: 1, cleaner: 0, nursery: 0, display: 1 },
       foodInventory: { economy: 6, standard: 6, premium: 2 },
       currentToy: { type: 'ball', uses: 5 },
       breedingInventory: { nutrition: 0, essence: 0 },
@@ -521,6 +542,7 @@
     state.roomLevel = state.roomLevel || 1;
     state.cafeLevel = state.cafeLevel || 1;
     state.facilityLevels = Object.assign({ litter: 1, tree: 1, bed: 1, cleaner: 1, nursery: 1, display: 1 }, state.facilityLevels || {});
+    state.furnitureInventory = Object.assign({ litter: 1, tree: 1, bed: 1, cleaner: 0, nursery: 0, display: 1 }, state.furnitureInventory || {});
     state.logs = state.logs || [];
     state.foodInventory = Object.assign({ economy: 6, standard: 6, premium: 2 }, state.foodInventory || {});
     state.currentToy = state.currentToy || { type: 'ball', uses: Number.isFinite(state.toyUses) ? state.toyUses : 5 };
@@ -559,6 +581,8 @@
     let activeShopTab = 'furniture';
     let activeTaskTab = 'daily';
     let dispatchSelections = {};
+    // The currently open slot in each idle dispatch line.  Slot indexes are 0..2.
+    let dispatchOpenSlots = {};
 
     function hydrateAccountState(data) {
       const base = createDefaultState();
@@ -569,10 +593,13 @@
       next.roomHygiene = Number(next.roomHygiene ?? base.roomHygiene);
       next.roomLevel = Number(next.roomLevel || base.roomLevel); next.cafeLevel = Number(next.cafeLevel || base.cafeLevel);
       next.facilityLevels = Object.assign({}, base.facilityLevels, next.facilityLevels || {});
+      const savedFurnitureInventory = next.furnitureInventory;
+      next.furnitureInventory = Object.assign({}, base.furnitureInventory, savedFurnitureInventory && typeof savedFurnitureInventory === 'object' ? savedFurnitureInventory : {});
       next.foodInventory = Object.assign({}, base.foodInventory, next.foodInventory || {});
       next.currentToy = next.currentToy && toyCatalog[next.currentToy.type] ? next.currentToy : { ...base.currentToy };
       next.breedingInventory = Object.assign({}, base.breedingInventory, next.breedingInventory || {});
       next.layout = next.layout && typeof next.layout === 'object' ? next.layout : { ...base.layout };
+      Object.keys(furnitureCatalog).forEach(type => { const placed = Object.values(next.layout).filter(item => item === type).length; next.furnitureInventory[type] = Math.max(placed, Number(next.furnitureInventory[type] || 0)); });
       next.cats = Array.isArray(next.cats) && next.cats.length ? next.cats : base.cats.map(cat => ({ ...cat }));
       next.logs = Array.isArray(next.logs) ? next.logs : [...base.logs];
       next.encyclopedia = Object.assign({ bloodlines: [], colors: [], patterns: [], qualities: [] }, next.encyclopedia || {});
@@ -612,7 +639,7 @@
     function setAuthMessage(message, good = false) { const el = document.getElementById('authMessage'); if (el) { el.textContent = message; el.style.color = good ? '#3c9f61' : 'var(--danger)'; } }
     function finishLogin(username, data) {
       currentAccount = username; authenticated = true; state = hydrateAccountState(data);
-      breedingPlan = state.breedingPlan || null; parents = []; placementMode = null; pendingChoice = null; pendingCafeCatId = null; dispatchSelections = {};
+      breedingPlan = state.breedingPlan || null; parents = []; placementMode = null; pendingChoice = null; pendingCafeCatId = null; dispatchSelections = {}; dispatchOpenSlots = {};
       localStorage.setItem(SESSION_KEY, username);
       document.getElementById('authOverlay').style.display = 'none';
       document.getElementById('accountPill').style.display = 'inline-flex'; document.getElementById('accountName').textContent = username; document.getElementById('logoutBtn').style.display = 'inline-block';
@@ -693,6 +720,8 @@
       });
     }
     function countFurniture(type) { return Object.values(state.layout).filter(x => x === type).length; }
+    function getOwnedFurniture(type) { return Math.max(countFurniture(type), Number(state.furnitureInventory?.[type] || 0)); }
+    function getUnplacedFurniture(type) { return Math.max(0, getOwnedFurniture(type) - countFurniture(type)); }
     function getFacilityLevel(type) { return Math.max(1, Math.min(3, Number(state.facilityLevels[type] || 1))); }
     function getFacilityPower(type) { return [1, 1.22, 1.48][getFacilityLevel(type) - 1]; }
     function getUpgradeCost(type) { const level = getFacilityLevel(type); return furnitureCatalog[type].upgrades[level] || 0; }
@@ -863,7 +892,7 @@
       document.getElementById('day').textContent = state.day;
       setMetric('hygiene', stats.hygiene); setMetric('mood', stats.mood); setMetric('space', stats.space); setMetric('health', stats.health); setMetric('breed', stats.breeding);
       document.getElementById('capacityText').textContent = `猫舍 Lv.${state.roomLevel} · 舒适容量 ${Math.floor(stats.capacity)} · 当前 ${state.cats.length} 只`;
-      document.getElementById('placementHint').textContent = placementMode ? `当前模式：摆放 ${furnitureCatalog[placementMode].name}，花费 ${money(getPlacementCost(placementMode))}` : '当前模式：查看布局';
+      document.getElementById('placementHint').textContent = placementMode ? `当前模式：摆放 ${furnitureCatalog[placementMode].name}（已拥有）` : '当前模式：查看布局';
       const expandBtn = document.getElementById('expandBtn');
       if (state.roomLevel >= 3) { expandBtn.textContent = '猫舍已满级'; expandBtn.disabled = true; } else { expandBtn.disabled = false; expandBtn.textContent = `扩建猫舍 · ${money(getExpansionCost())}`; }
       const cancelBreedBtn = document.getElementById('cancelBreedBtn');
@@ -890,35 +919,40 @@
       if (placementMode) {
         if (state.layout[index]) { toast('这个位置已经有设施了，先点击家具格查看并拆除。'); return; }
         const item = furnitureCatalog[placementMode];
-        const cost = getPlacementCost(placementMode);
-        if (state.coins < cost) { toast('金币不够，先通过展示、卖猫或推进时间获得收入。'); return; }
-        settleCafeIncome();
-        state.coins -= cost; state.layout[index] = placementMode; progressTask('buy', 1); addLog(`购买并摆放了${item.name} Lv.${getFacilityLevel(placementMode)}，花费 ${money(cost)}。`); placementMode = null; state.selectedCell = index; render(); return;
+        if (getUnplacedFurniture(placementMode) <= 0) { toast(`你还没有未摆放的${item.name}，请先去商店购买。`); placementMode = null; render(); return; }
+        state.layout[index] = placementMode; placementMode = null; state.selectedCell = index; addLog(`摆放了已拥有的${item.name}。`); render(); return;
       }
       state.selectedCell = state.selectedCell === index ? null : index; render();
       if (state.selectedCell !== null && state.layout[state.selectedCell]) {
         const item = furnitureCatalog[state.layout[state.selectedCell]];
         const selectedCell = state.selectedCell;
-        setTimeout(() => { if (confirm(`要拆除${item.name}吗？拆除后返还 50% 金币。`)) { settleCafeIncome(); state.coins += Math.floor(item.cost * .5); delete state.layout[selectedCell]; state.selectedCell = null; addLog(`拆除了${item.name}，返还 ${money(item.cost * .5)}。`); render(); } }, 20);
+        setTimeout(() => { if (confirm(`要收回${item.name}吗？收回后会回到“我的物品”，不会返还金币。`)) { delete state.layout[selectedCell]; state.selectedCell = null; addLog(`收回了${item.name}，现在可以在“我的物品”重新摆放。`); render(); } }, 20);
       }
     }
-    function renderFurnitureCards(list, entries) {
+    function renderFurnitureCards(list, entries, ownedOnly = false) {
       list.innerHTML = '';
       entries.forEach(([key, item]) => {
         const card = document.createElement('div'); card.className = 'furniture';
         const level = getFacilityLevel(key); const upgradeCost = getUpgradeCost(key); const placed = countFurniture(key);
-        card.innerHTML = `<div class="emoji">${item.emoji}</div><h3>${item.name}</h3><p>${item.desc}</p><span class="level">等级 ${level} / 3 · 已摆放 ${placed}</span><span class="cost">摆放 ${money(getPlacementCost(key))}</span><div class="furniture-actions"><button class="btn small ${placementMode === key ? 'primary' : ''}">${placementMode === key ? '点击空白格' : '选择摆放'}</button><button class="btn small" ${level >= 3 || !placed ? 'disabled' : ''}>${level >= 3 ? '已满级' : placed ? `升级 ${money(upgradeCost)}` : '先摆放'}</button></div>`;
+        const owned = getOwnedFurniture(key); const unplaced = getUnplacedFurniture(key);
+        if (ownedOnly && owned <= 0) return;
+        const upgradeButton = `<button class="btn small" ${level >= 3 || !placed ? 'disabled' : ''}>${level >= 3 ? '已满级' : placed ? `升级 ${money(upgradeCost)}` : '先摆放'}</button>`;
+        card.innerHTML = `<div class="emoji">${item.emoji}</div><h3>${item.name}</h3><p>${item.desc}</p><span class="level">已拥有 ×${owned} · 已摆放 ${placed} · 可摆放 ${unplaced}</span>${ownedOnly ? '<span class="cost">来自我的物品</span>' : `<span class="cost">${money(item.cost)} / 件</span>`}<div class="furniture-actions">${ownedOnly ? `<button class="btn small ${placementMode === key ? 'primary' : ''}" ${unplaced <= 0 ? 'disabled' : ''}>${unplaced <= 0 ? '已全部摆放' : placementMode === key ? '点击空白格' : '选择摆放'}</button>${upgradeButton}` : `<button class="btn small primary" data-buy-furniture="${key}">购买 1 件</button>`}</div>`;
         const buttons = card.querySelectorAll('button');
-        buttons[0].addEventListener('click', () => { placementMode = placementMode === key ? null : key; render(); });
-        buttons[1].addEventListener('click', () => upgradeFurniture(key));
+        if (ownedOnly) buttons[0].addEventListener('click', () => { placementMode = placementMode === key ? null : key; render(); });
+        else buttons[0].addEventListener('click', () => buyFurniture(key));
+        if (buttons[1]) buttons[1].addEventListener('click', () => upgradeFurniture(key));
         list.appendChild(card);
       });
-      if (!entries.length) list.innerHTML = '<div class="notice">这个分类暂时没有商品。</div>';
+      if (!list.children.length) list.innerHTML = `<div class="notice">${ownedOnly ? '还没有未摆放的家具，先去商店购买。' : '这个分类暂时没有商品。'}</div>`;
     }
+    function buyFurniture(type) { const item = furnitureCatalog[type]; if (!item) return; if (state.coins < item.cost) { toast(`购买${item.name}需要 ${money(item.cost)}。`); return; } settleCafeIncome(); state.coins -= item.cost; state.furnitureInventory[type] = getOwnedFurniture(type) + 1; progressTask('buy', 1); addLog(`购买了 1 件${item.name}，已放入“我的物品”。`); render(); }
     function renderFurniture() {
       const entries = Object.entries(furnitureCatalog).filter(([, item]) => item.tag !== '猫咖');
       renderFurnitureCards(document.getElementById('furnitureList'), entries);
       renderFurnitureCards(document.getElementById('cafeSupplyList'), Object.entries(furnitureCatalog).filter(([, item]) => item.tag === '猫咖'));
+      renderFurnitureCards(document.getElementById('ownedFurnitureList'), Object.entries(furnitureCatalog), true);
+      document.querySelectorAll('[data-buy-furniture]').forEach(button => button.addEventListener('click', () => buyFurniture(button.dataset.buyFurniture)));
       renderShopFood();
       renderShopToys();
       renderShopBreeding();
@@ -1141,35 +1175,71 @@
     }
     function getDispatchLine(id) { ensureDispatchState(); return state.dispatch.lines.find(item => item.id === id) || null; }
     function getDispatchForCat(id) { ensureDispatchState(); const line = state.dispatch.lines.find(item => item.catIds?.includes(id) && item.remainingHours > 0); if (line) return line; return (state.events || []).find(event => event.status === 'active' && event.type === 'exhibition' && event.dispatchCatId === id) ? { label: '展会雇佣', remainingHours: (state.events || []).find(event => event.status === 'active' && event.type === 'exhibition' && event.dispatchCatId === id).remainingHours } : null; }
+    function getDispatchRewardScale(count) {
+      return count >= 3 ? 1 : count === 2 ? .75 : .5;
+    }
+    function scaleDispatchReward(reward, count) {
+      const factor = getDispatchRewardScale(count);
+      const scaled = { coins: reward.coins ? Math.floor(reward.coins * factor) : 0, reputation: reward.reputation ? Math.max(1, Math.floor(reward.reputation * factor)) : 0 };
+      if (reward.food) scaled.food = Object.fromEntries(Object.entries(reward.food).map(([key, value]) => [key, Math.max(1, Math.floor(value * factor))]));
+      if (reward.breeding) scaled.breeding = Object.fromEntries(Object.entries(reward.breeding).map(([key, value]) => [key, Math.max(1, Math.floor(value * factor))]));
+      if (reward.toy) scaled.toy = Math.max(1, Math.floor(reward.toy * factor));
+      return scaled;
+    }
     function renderDispatch() {
       const root = document.getElementById('dispatchList'); if (!root) return; ensureDispatchState();
       root.innerHTML = state.dispatch.lines.map(line => {
         const active = line.remainingHours > 0; const completed = !active && line.completed && !line.claimed;
-        const assigned = line.catIds || []; const selected = active || completed ? assigned : (dispatchSelections[line.id] || []); const cats = state.cats.filter(cat => !cat.inCafe && !cat.sick && !getTreatmentForCat(cat.id) && !cat.dispatchLine && cat.adult);
-        const checkboxes = cats.map(cat => `<label class="dispatch-cat"><input type="checkbox" data-dispatch-line="${line.id}" data-dispatch-cat="${cat.id}" ${selected.includes(cat.id) ? 'checked' : ''} ${active || completed ? 'disabled' : ''}>${cat.name}</label>`).join('');
-        const rewardText = formatDispatchReward(line.reward);
-        const stateText = active ? `进行中 · 剩余 ${Math.ceil(line.remainingHours)} 小时 · 已派遣 ${assigned.length}/3` : completed ? '任务完成，可领取奖励' : `已选择 ${selected.length}/3 · 手动选择成年猫 · 奖励 ${rewardText}`;
-        return `<div class="dispatch-card"><div class="dispatch-head"><div><strong>${line.label}</strong><small>${line.desc} 时长 ${line.hours} 小时</small></div><span class="dispatch-state">${stateText}</span></div>${active || completed ? '' : `<div class="dispatch-cats">${checkboxes || '<small>暂无可派遣的成年猫</small>'}</div>`}<div style="display:flex;justify-content:flex-end;gap:6px;margin-top:8px">${active ? '' : completed ? `<button class="btn small primary" data-claim-dispatch="${line.id}">领取奖励</button>` : `<button class="btn small primary" data-start-dispatch="${line.id}">开始派遣</button>`}</div></div>`;
+        const assigned = Array.isArray(line.catIds) ? line.catIds.slice(0, 3) : [];
+        const selected = active || completed ? assigned : (Array.isArray(dispatchSelections[line.id]) ? dispatchSelections[line.id].slice(0, 3) : []);
+        const cats = state.cats.filter(cat => !cat.inCafe && !cat.sick && !getTreatmentForCat(cat.id) && !cat.dispatchLine && cat.adult);
+        const pickerOpen = !active && !completed && dispatchOpenSlots[line.id] === 1;
+        const slots = [0, 1, 2].map(index => {
+          const catId = Number(selected[index]); const cat = state.cats.find(item => item.id === catId);
+          return cat ? `<div class="dispatch-slot filled">🐈 ${cat.name}<small>已选第 ${index + 1} 位</small></div>` : `<div class="dispatch-slot">空位 ${index + 1}<small>等待选择</small></div>`;
+        }).join('');
+        const available = cats.filter(cat => !selected.some(id => Number(id) === cat.id));
+        const selectedRows = selected.map((catId, index) => {
+          const cat = state.cats.find(item => item.id === Number(catId));
+          return cat ? `<div class="dispatch-picked"><span>${index + 1}. 🐈 ${cat.name}</span><button class="btn small" data-dispatch-clear-line="${line.id}" data-dispatch-clear-index="${index}">移除</button></div>` : '';
+        }).join('');
+        const options = available.map(cat => `<button class="dispatch-pick" data-dispatch-pick-line="${line.id}" data-dispatch-pick-cat="${cat.id}">🐈 ${cat.name}<small>${cat.bloodline} · ${cat.color}${cat.pattern}</small></button>`).join('');
+        const picker = pickerOpen ? `<div class="dispatch-picker"><div class="dispatch-picker-title">点击猫咪加入派遣名单，可选择 1～3 只</div>${selectedRows || '<small class="dispatch-picker-title">尚未选择猫咪</small>'}${options || '<small class="dispatch-picker-title">暂无更多可派遣的成年猫</small>'}</div>` : '';
+        const chosenCount = selected.filter(Boolean).length;
+        const previewReward = scaleDispatchReward(line.reward, chosenCount || 1);
+        const rewardText = completed ? formatDispatchReward(line.rewardEarned || scaleDispatchReward(line.reward, assigned.length || 1)) : formatDispatchReward(previewReward);
+        const stateText = active ? `进行中 · 剩余 ${Math.ceil(line.remainingHours)} 小时 · 已派遣 ${assigned.length}/3` : completed ? `任务完成 · ${assigned.length} 只猫 · 可领取 ${rewardText}` : `已选择 ${chosenCount}/3 · 预计奖励 ${chosenCount ? rewardText : '选择猫咪后计算'}`;
+        const action = active ? '' : completed ? `<button class="btn small primary" data-claim-dispatch="${line.id}">领取奖励</button>` : `<button class="btn small" data-dispatch-open="${line.id}">${pickerOpen ? '收起选择列表' : '选择猫咪（可选 1～3 只）'}</button><button class="btn small primary" data-start-dispatch="${line.id}" ${chosenCount < 1 ? 'disabled' : ''}>开始派遣</button>`;
+        return `<div class="dispatch-card"><div class="dispatch-head"><div><strong>${line.label}</strong><small>${line.desc} 时长 ${line.hours} 小时</small></div><span class="dispatch-state">${stateText}</span></div><div class="dispatch-slots">${slots}</div>${picker}<div class="dispatch-select-row">${!active && !completed ? '<span class="dispatch-select-hint">空位仅展示已选猫咪，请使用右侧按钮选择</span>' : '<span></span>'}<div style="display:flex;justify-content:flex-end;gap:6px">${action}</div></div></div>`;
       }).join('');
-      root.querySelectorAll('input[data-dispatch-line]').forEach(input => input.addEventListener('change', () => {
-        const lineId = input.dataset.dispatchLine;
-        const selected = [...root.querySelectorAll(`input[data-dispatch-line="${lineId}"]:checked`)].map(item => Number(item.dataset.dispatchCat));
-        if (selected.length > 3) { input.checked = false; toast('每条派遣线最多选择 3 只猫。'); return; }
-        dispatchSelections[lineId] = selected;
-        renderDispatch();
+      root.querySelectorAll('[data-dispatch-open]').forEach(button => button.addEventListener('click', () => {
+        const id = button.dataset.dispatchOpen; dispatchOpenSlots[id] = dispatchOpenSlots[id] === 1 ? 0 : 1; renderDispatch();
+      }));
+      root.querySelectorAll('[data-dispatch-pick-line]').forEach(button => button.addEventListener('click', () => {
+        const lineId = button.dataset.dispatchPickLine; const catId = Number(button.dataset.dispatchPickCat);
+        const line = getDispatchLine(lineId); if (!line || line.remainingHours > 0) return;
+        const selected = Array.isArray(dispatchSelections[lineId]) ? dispatchSelections[lineId].filter(Boolean).map(Number) : [];
+        if (selected.includes(catId)) return;
+        if (selected.length >= 3) { toast('每条派遣线最多选择 3 只猫。'); return; }
+        selected.push(catId); dispatchSelections[lineId] = selected; renderDispatch();
+      }));
+      root.querySelectorAll('[data-dispatch-clear-line]').forEach(button => button.addEventListener('click', () => {
+        const lineId = button.dataset.dispatchClearLine; const index = Number(button.dataset.dispatchClearIndex); const selected = Array.isArray(dispatchSelections[lineId]) ? dispatchSelections[lineId].filter(Boolean) : [];
+        selected.splice(index, 1); dispatchSelections[lineId] = selected; renderDispatch();
       }));
       root.querySelectorAll('[data-start-dispatch]').forEach(button => button.addEventListener('click', () => startDispatch(button.dataset.startDispatch)));
       root.querySelectorAll('[data-claim-dispatch]').forEach(button => button.addEventListener('click', () => claimDispatch(button.dataset.claimDispatch)));
     }
     function formatDispatchReward(reward) { const parts=[]; if(reward.coins) parts.push(money(reward.coins)); if(reward.reputation) parts.push(`${reward.reputation} 声望`); Object.entries(reward.food||{}).forEach(([key,value])=>parts.push(`${foodCatalog[key].name}×${value}`)); if(reward.toy) parts.push(`玩具×${reward.toy}`); Object.entries(reward.breeding||{}).forEach(([key,value])=>parts.push(`${breedingCatalog[key].name}×${value}`)); return parts.join(' · '); }
     function startDispatch(id) {
-      const line = getDispatchLine(id); if (!line || line.remainingHours > 0) return; const selected = Array.isArray(dispatchSelections[id]) ? dispatchSelections[id].slice() : [];
-      if (!selected.length || selected.length > 3) { toast('每条派遣线需要选择 1～3 只成年猫。'); return; }
+      const line = getDispatchLine(id); if (!line || line.remainingHours > 0) return;
+      const selected = (Array.isArray(dispatchSelections[id]) ? dispatchSelections[id] : []).filter(catId => Number.isFinite(Number(catId))).map(Number).slice(0, 3);
+      if (!selected.length || selected.length > 3 || new Set(selected).size !== selected.length) { toast('每条派遣线需要选择 1～3 只成年猫。'); return; }
       const cats = selected.map(catId => state.cats.find(cat => cat.id === catId)).filter(Boolean); if (cats.length !== selected.length || cats.some(cat => !cat.adult || cat.sick || cat.inCafe || cat.dispatchLine || getTreatmentForCat(cat.id))) { toast('所选猫咪当前无法派遣，请重新选择。'); render(); return; }
-      line.catIds = selected; line.remainingHours = line.hours; line.completed = false; line.claimed = false; delete dispatchSelections[id]; cats.forEach(cat => { cat.dispatchLine = id; }); addLog(`${line.label}已出发，派遣 ${selected.length} 只猫，预计 ${line.hours} 小时后完成。`); render();
+      line.catIds = selected; line.assignedCount = selected.length; line.rewardEarned = scaleDispatchReward(line.reward, selected.length); line.remainingHours = line.hours; line.completed = false; line.claimed = false; delete dispatchSelections[id]; delete dispatchOpenSlots[id]; cats.forEach(cat => { cat.dispatchLine = id; }); addLog(`${line.label}已出发，派遣 ${selected.length} 只猫，收益按人数系数 ${getDispatchRewardScale(selected.length) * 100}% 计算，预计 ${line.hours} 小时后完成。`); render();
     }
     function advanceDispatch(hours) { ensureDispatchState(); state.dispatch.lines.forEach(line => { if (line.remainingHours > 0) { line.remainingHours = Math.max(0, line.remainingHours - hours); if (line.remainingHours <= 0) { line.completed = true; line.catIds.forEach(id => { const cat = state.cats.find(item => item.id === id); if (cat) cat.dispatchLine = null; }); addLog(`${line.label}已完成，可以领取派遣奖励。`); } } }); }
-    function claimDispatch(id) { const line = getDispatchLine(id); if (!line || !line.completed || line.claimed) return; const reward=line.reward; state.coins += reward.coins || 0; state.reputation += reward.reputation || 0; Object.entries(reward.food||{}).forEach(([key,value])=>{ state.foodInventory[key]=(state.foodInventory[key]||0)+value; }); if(reward.toy) state.currentToy={ type:'ball', uses: toyCatalog.ball.uses }; Object.entries(reward.breeding||{}).forEach(([key,value])=>{ state.breedingInventory[key]=(state.breedingInventory[key]||0)+value; }); line.claimed=true; line.completed=false; line.catIds=[]; delete dispatchSelections[id]; addLog(`领取了${line.label}奖励：${formatDispatchReward(reward)}。`); render(); }
+    function claimDispatch(id) { const line = getDispatchLine(id); if (!line || !line.completed || line.claimed) return; const reward=line.rewardEarned || scaleDispatchReward(line.reward, line.assignedCount || line.catIds?.length || 1); state.coins += reward.coins || 0; state.reputation += reward.reputation || 0; Object.entries(reward.food||{}).forEach(([key,value])=>{ state.foodInventory[key]=(state.foodInventory[key]||0)+value; }); if(reward.toy) state.currentToy={ type:'ball', uses: toyCatalog.ball.uses }; Object.entries(reward.breeding||{}).forEach(([key,value])=>{ state.breedingInventory[key]=(state.breedingInventory[key]||0)+value; }); line.claimed=true; line.completed=false; line.catIds=[]; line.assignedCount=0; line.rewardEarned=null; delete dispatchSelections[id]; delete dispatchOpenSlots[id]; addLog(`领取了${line.label}奖励：${formatDispatchReward(reward)}。`); render(); }
     function getTreatmentForCat(id) { return state.treatmentRoom?.treatments?.find(item => item.catId === id) || null; }
     function getTreatmentCost(cat) { return 80 + Math.max(0, (Number(cat.quality || 1) - 1) * 15); }
     function sendCatToTreatment(id) {
@@ -1412,12 +1482,11 @@
       document.getElementById('modalOverlay').style.display = 'grid';
     }
     function showReport(hours, cafeIncome, reputationIncome, events, before, choiceEvent = null) {
-      const after = getStats(); document.getElementById('modalList').className = ''; document.getElementById('modalTitle').textContent = `第 ${state.day} 天猫舍报告`; document.getElementById('modalIntro').textContent = `离开 ${hours} 小时后，猫舍继续运转。你获得了经营收益，也需要留意环境状态。`;
-      const items = [`猫咖新增待收取收益：${money(cafeIncome)}`, `声望额外金币：${money(reputationIncome)}`, `当前待收取猫咖金币：${money(state.cafePending)}`, `当前猫咖效率：${formatCafeRate(cafeRate())} 金币 / 分钟`, `当前房间卫生：${after.hygiene}（离开前 ${before.hygiene}）`, `当前猫咪数量：${state.cats.length} 只`]; events.forEach(x => items.push(x)); document.getElementById('modalList').innerHTML = items.map(x => `<li>${x}</li>`).join(''); document.getElementById('modalOverlay').style.display = 'grid';
-      document.getElementById('modalCatFeed').style.display = 'none'; document.getElementById('modalCatPlay').style.display = 'none'; document.getElementById('modalCatRename').style.display = 'none'; document.getElementById('modalCatTreat').style.display = 'none'; document.getElementById('modalFoodSelect').style.display = 'none'; document.getElementById('modalToySelect').style.display = 'none'; document.getElementById('catProgressPreview').style.display = 'none'; document.getElementById('closeModal').textContent = '收下奖励';
-      pendingChoice = choiceEvent;
-      const choiceA = document.getElementById('modalChoiceA'); const choiceB = document.getElementById('modalChoiceB');
-      if (choiceEvent) { choiceA.style.display = 'inline-block'; choiceB.style.display = 'inline-block'; choiceA.textContent = choiceEvent.options[0].label; choiceB.textContent = choiceEvent.options[1].label; } else { choiceA.style.display = 'none'; choiceB.style.display = 'none'; }
+      const after = getStats(); document.getElementById('modalList').className = ''; document.getElementById('modalTitle').textContent = `第 ${state.day} 天猫舍报告`; document.getElementById('modalIntro').textContent = `离开 ${hours} 小时后，猫舍继续运转。事件已单独记录在“事件列表”中，请关闭报告后处理。`;
+      const items = [`猫咖新增待收取收益：${money(cafeIncome)}`, `声望额外金币：${money(reputationIncome)}`, `当前待收取猫咖金币：${money(state.cafePending)}`, `当前猫咖效率：${formatCafeRate(cafeRate())} 金币 / 分钟`, `当前房间卫生：${after.hygiene}（离开前 ${before.hygiene}）`, `当前猫咪数量：${state.cats.length} 只`]; document.getElementById('modalList').innerHTML = items.map(x => `<li>${x}</li>`).join(''); document.getElementById('modalOverlay').style.display = 'grid';
+      document.getElementById('modalCatFeed').style.display = 'none'; document.getElementById('modalCatPlay').style.display = 'none'; document.getElementById('modalCatRename').style.display = 'none'; document.getElementById('modalCatTreat').style.display = 'none'; document.getElementById('modalFoodSelect').style.display = 'none'; document.getElementById('modalToySelect').style.display = 'none'; document.getElementById('catProgressPreview').style.display = 'none'; document.getElementById('closeModal').textContent = '知道了';
+      pendingChoice = null;
+      document.getElementById('modalChoiceA').style.display = 'none'; document.getElementById('modalChoiceB').style.display = 'none';
     }
     function createRandomEvent() {
       const best = state.cats.slice().sort((a,b) => (b.value + b.mood) - (a.value + a.mood))[0];
@@ -1553,7 +1622,7 @@
       accounts[currentAccount].state = createDefaultState();
       writeAccounts(accounts);
       state = hydrateAccountState(accounts[currentAccount].state);
-      breedingPlan = null; parents = []; placementMode = null; dispatchSelections = {};
+      breedingPlan = null; parents = []; placementMode = null; dispatchSelections = {}; dispatchOpenSlots = {};
       addLog('已重置当前账号的猫舍进度。'); saveState(); render();
     }
     document.getElementById('feedBtn').addEventListener('click', feedAll);
