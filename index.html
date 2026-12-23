@@ -80,6 +80,8 @@
     .cat-avatar { width: 42px; height: 42px; display: grid; place-items: center; border-radius: 14px; background: #f8eee8; font-size: 25px; }
     .cat-top h3 { font-size: 14px; }
     .cat-top p { margin-top: 2px; color: var(--muted); font-size: 11px; }
+    .cat-growth { margin-top: 4px; color: #8d7180; font-size: 11px; }
+    .cat-status { display: inline-block; margin-left: 5px; padding: 2px 6px; border-radius: 999px; background: #fde4e4; color: #b34d59; font-size: 10px; font-weight: 700; }
     .cat-actions { margin-left: auto; display: flex; gap: 6px; }
     .cat-bars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
     .mini-label { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; }
@@ -252,7 +254,13 @@
     state.cafeLevel = state.cafeLevel || 1;
     state.facilityLevels = Object.assign({ litter: 1, tree: 1, bed: 1, cleaner: 1, nursery: 1, display: 1 }, state.facilityLevels || {});
     state.logs = state.logs || [];
-    state.cats.forEach(cat => { cat.quality = Math.max(1, Math.min(5, Number(cat.quality || (cat.value >= 260 ? 3 : 2)))); cat.inCafe = Boolean(cat.inCafe); });
+    state.cats.forEach(cat => {
+      cat.quality = Math.max(1, Math.min(5, Number(cat.quality || (cat.value >= 260 ? 3 : 2))));
+      cat.inCafe = Boolean(cat.inCafe);
+      cat.growthHours = Number(cat.growthHours || (cat.adult ? 0 : 24));
+      cat.training = cat.training || (cat.adult ? '' : 'health');
+      cat.sick = Boolean(cat.sick);
+    });
     let placementMode = null;
     let parents = [];
     let pendingChoice = null;
@@ -268,7 +276,10 @@
     function getCafeSlots() { return [0, 2, 4, 6][state.cafeLevel] || 6; }
     function getCafeExpansionCost() { return [0, 800, 1800, 3600][state.cafeLevel] || 0; }
     function cafeCats() { return state.cats.filter(cat => cat.inCafe); }
-    function cafeRate() { return cafeCats().reduce((sum, cat) => sum + qualityCatalog[cat.quality].rate, 0); }
+    function cafeRate() { return cafeCats().reduce((sum, cat) => sum + qualityCatalog[cat.quality].rate * (cat.sick ? .5 : 1), 0); }
+    function nurseryCats() { return state.cats.filter(cat => !cat.adult); }
+    function getTrainingLabel(type) { return ({ health: '健康成长', friendly: '亲人性格', quality: '品质培养' }[type] || '健康成长'); }
+    function getTrainingBonus(type) { return ({ health: { health: 8, mood: 2 }, friendly: { health: 3, mood: 8 }, quality: { health: 2, mood: 3, quality: 1 } }[type] || { health: 4, mood: 3 }); }
     function average(key) { return state.cats.length ? state.cats.reduce((sum, cat) => sum + cat[key], 0) / state.cats.length : 0; }
     function getStats() {
       const litter = countFurniture('litter');
@@ -382,14 +393,29 @@
         const card = document.createElement('div'); card.className = 'cat' + (parents[0] === cat.id ? ' selected-a' : parents[1] === cat.id ? ' selected-b' : '');
         const adultText = cat.adult ? '成年' : `幼猫 · ${cat.age || 0} 天`;
         const q = qualityCatalog[cat.quality];
-        card.innerHTML = `<div class="cat-top"><div class="cat-avatar">${cat.adult ? '🐈' : '🐾'}</div><div><h3>${cat.name}</h3><p>${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality} · ${adultText}</p><div class="quality" style="color:${q.color}"><span class="quality-dots">${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}</span> ${q.name} · ${q.rate} 金币/分钟</div></div><div class="cat-actions"><button class="btn small">${parents.includes(cat.id) ? '取消父母' : '选为父母'}</button><button class="btn small">${cat.inCafe ? '撤下猫咖' : '上猫咖'}</button><button class="btn small">出售</button></div></div><div class="cat-bars"><div><div class="mini-label"><span>健康</span><b>${clamp(cat.health)}</b></div><div class="bar green"><i style="width:${clamp(cat.health)}%"></i></div></div><div><div class="mini-label"><span>心情</span><b>${clamp(cat.mood)}</b></div><div class="bar pink"><i style="width:${clamp(cat.mood)}%"></i></div></div><div><div class="mini-label"><span>饱腹</span><b>${clamp(100-cat.hunger)}</b></div><div class="bar yellow"><i style="width:${clamp(100-cat.hunger)}%"></i></div></div></div>`;
-        const buttons = card.querySelectorAll('button'); buttons[0].addEventListener('click', () => toggleParent(cat.id)); buttons[1].addEventListener('click', () => toggleCafe(cat.id)); buttons[2].addEventListener('click', () => sellCat(cat.id)); list.appendChild(card);
+        const growth = cat.adult ? '' : `<div class="cat-growth">育幼方向：${getTrainingLabel(cat.training)} · 剩余 ${Math.max(0, Math.ceil(cat.growthHours || 0))} 小时</div><select class="training-select" aria-label="${cat.name}育幼方向"><option value="health" ${cat.training === 'health' ? 'selected' : ''}>健康成长</option><option value="friendly" ${cat.training === 'friendly' ? 'selected' : ''}>亲人性格</option><option value="quality" ${cat.training === 'quality' ? 'selected' : ''}>品质培养</option></select>`;
+        const status = cat.sick ? '<span class="cat-status">生病</span>' : '';
+        const parentLabel = !cat.adult ? '幼猫不可繁育' : (parents.includes(cat.id) ? '取消父母' : '选为父母');
+        const cafeLabel = !cat.adult ? '幼猫不可上岗' : (cat.inCafe ? '撤下猫咖' : '上猫咖');
+        const sellLabel = cat.sick ? '先治疗' : '出售';
+        card.innerHTML = `<div class="cat-top"><div class="cat-avatar">${cat.adult ? '🐈' : '🐾'}</div><div><h3>${cat.name}${status}</h3><p>${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality} · ${adultText}</p><div class="quality" style="color:${q.color}"><span class="quality-dots">${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}</span> ${q.name} · ${q.rate} 金币/分钟</div>${growth}</div><div class="cat-actions"><button class="btn small" ${!cat.adult ? 'disabled' : ''}>${parentLabel}</button><button class="btn small" ${!cat.adult ? 'disabled' : ''}>${cafeLabel}</button><button class="btn small">${sellLabel}</button></div></div><div class="cat-bars"><div><div class="mini-label"><span>健康</span><b>${clamp(cat.health)}</b></div><div class="bar green"><i style="width:${clamp(cat.health)}%"></i></div></div><div><div class="mini-label"><span>心情</span><b>${clamp(cat.mood)}</b></div><div class="bar pink"><i style="width:${clamp(cat.mood)}%"></i></div></div><div><div class="mini-label"><span>饱腹</span><b>${clamp(100-cat.hunger)}</b></div><div class="bar yellow"><i style="width:${clamp(100-cat.hunger)}%"></i></div></div></div>`;
+        const buttons = card.querySelectorAll('button'); buttons[0].addEventListener('click', () => toggleParent(cat.id)); buttons[1].addEventListener('click', () => toggleCafe(cat.id)); buttons[2].addEventListener('click', () => cat.sick ? treatCat(cat.id) : sellCat(cat.id)); const selector = card.querySelector('.training-select'); if (selector) selector.addEventListener('change', e => setTraining(cat.id, e.target.value)); list.appendChild(card);
       });
     }
     function toggleParent(id) {
       const cat = state.cats.find(x => x.id === id); if (!cat.adult) { toast('幼猫需要长大后才能参与繁育。'); return; }
       if (parents.includes(id)) parents = parents.filter(x => x !== id); else if (parents.length < 2) parents.push(id); else { parents = [parents[1], id]; }
       render();
+    }
+    function setTraining(id, type) {
+      const cat = state.cats.find(x => x.id === id); if (!cat || cat.adult) return;
+      cat.training = type; addLog(`${cat.name}的育幼方向调整为${getTrainingLabel(type)}。`); render();
+    }
+    function treatCat(id) {
+      const cat = state.cats.find(x => x.id === id); if (!cat || !cat.sick) return;
+      const cost = 80;
+      if (state.coins < cost) { toast(`治疗需要 ${money(cost)}。`); return; }
+      state.coins -= cost; cat.sick = false; cat.health = clamp(cat.health + 18); cat.mood = clamp(cat.mood + 5); addLog(`${cat.name}接受治疗后恢复健康，花费 ${money(cost)}。`); render();
     }
     function sellCat(id) {
       if (parents.includes(id)) { toast('这只猫正在繁育计划中，请先取消父母选择。'); return; }
@@ -409,6 +435,8 @@
       if (stats.space < 70) notes.push('当前房间偏拥挤，建议增加猫窝、育幼箱或扩建');
       if (stats.hygiene < 55) notes.push('环境较脏，生病和繁育失败风险上升');
       if (stats.tree === 0) notes.push('增加猫爬架可以提升活泼猫的心情');
+      if (nurseryCats().length) notes.push(`有 ${nurseryCats().length} 只幼猫在育幼，点击幼猫卡片可以选择培养方向`);
+      if (state.cats.some(cat => cat.sick)) notes.push('有猫咪生病了，点击“先治疗”可花费金币恢复');
       if (!notes.length) notes.push('猫舍状态良好，可以安排繁育或推进时间收取经营收益');
       document.getElementById('advice').innerHTML = `<strong>经营建议</strong>　${notes.join(' · ')}`;
       const notice = document.getElementById('catNotice'); notice.innerHTML = stats.hygiene < 45 ? '<strong>注意</strong> 环境卫生过低，建议先清洁再安排繁育。' : '<strong>提示</strong> 猫咪状态会随时间变化，高级设施可以减少离线期间的照护压力。';
@@ -424,7 +452,27 @@
     function advanceHours(hours = 8) {
       const statsBefore = getStats(); const cafeIncome = Math.floor(cafeRate() * hours * 60); const income = cafeIncome + Math.floor(state.reputation * .1); const cleanerFactor = countFurniture('cleaner') ? Math.max(.3, .65 - getFacilityLevel('cleaner') * .08) : 1; const litterFactor = Math.max(.45, 1 - countFurniture('litter') * .08 * getFacilityPower('litter'));
       state.roomHygiene = clamp(state.roomHygiene - hours * (.55 + state.cats.length * .14) * cleanerFactor * litterFactor);
-      state.cats.forEach(cat => { cat.hunger = clamp(cat.hunger + hours * 2.1); cat.mood = clamp(cat.mood - hours * (cat.inCafe ? .28 : .45) + countFurniture('bed') * .2 * getFacilityPower('bed')); cat.hygiene = clamp(state.roomHygiene + countFurniture('litter') * 4 * getFacilityPower('litter')); if (cat.hunger > 80) cat.health = clamp(cat.health - 4); if (state.roomHygiene < 45) cat.health = clamp(cat.health - 3); if (!cat.adult) { cat.age = (cat.age || 0) + hours / 6; if (cat.age >= 3) { cat.adult = true; cat.value += 50; addLog(`${cat.name}长大了，可以参与繁育。`); } } });
+      state.cats.forEach(cat => {
+        cat.hunger = clamp(cat.hunger + hours * 2.1);
+        cat.mood = clamp(cat.mood - hours * (cat.inCafe ? .28 : .45) + countFurniture('bed') * .2 * getFacilityPower('bed'));
+        cat.hygiene = clamp(state.roomHygiene + countFurniture('litter') * 4 * getFacilityPower('litter'));
+        if (cat.hunger > 80) cat.health = clamp(cat.health - 4);
+        if (state.roomHygiene < 45) cat.health = clamp(cat.health - 3);
+        if (state.roomHygiene < 35 && Math.random() < .28) cat.sick = true;
+        if (!cat.adult) {
+          const nurseryBoost = countFurniture('nursery') ? 1 + .35 * getFacilityPower('nursery') : .75;
+          cat.growthHours = Math.max(0, (cat.growthHours || 24) - hours * nurseryBoost);
+          cat.age = Math.max(0, 3 - cat.growthHours / 8);
+          const bonus = getTrainingBonus(cat.training);
+          cat.health = clamp(cat.health + (bonus.health || 0) * hours / 24);
+          cat.mood = clamp(cat.mood + (bonus.mood || 0) * hours / 24);
+          if ((bonus.quality || 0) && cat.growthHours <= 0) cat.quality = Math.min(5, cat.quality + bonus.quality);
+          if (cat.growthHours <= 0) {
+            cat.adult = true; cat.age = 3; cat.value += 50 + cat.quality * 25;
+            addLog(`${cat.name}完成育幼，成为成年猫。培养方向：${getTrainingLabel(cat.training)}。`);
+          }
+        }
+      });
       state.coins += income; state.hours += hours; state.day = 1 + Math.floor(state.hours / 24);
       const events = []; let choiceEvent = null;
       if (state.roomHygiene < 42 && Math.random() < .55) { const sick = state.cats[Math.floor(Math.random() * state.cats.length)]; sick.health = clamp(sick.health - 10); sick.mood = clamp(sick.mood - 8); events.push(`${sick.name}因为环境脏乱出现轻微不适，健康下降。`); }
