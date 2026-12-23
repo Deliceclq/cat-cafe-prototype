@@ -125,6 +125,19 @@
     .selector-name small { margin-top: 2px; color: var(--muted); font-size: 10px; }
     .selector-reason { flex: 0 0 auto; color: var(--muted); font-size: 11px; text-align: right; }
     .selector-btn:not(:disabled) .selector-reason { color: var(--pink-deep); font-weight: 700; }
+    .cat-preview { display: grid; gap: 12px; margin: 12px 0 16px; padding: 12px; border: 1px solid var(--line); border-radius: 15px; background: #fffaf8; }
+    .cat-preview-section { display: grid; gap: 7px; }
+    .cat-preview-title { color: var(--ink); font-size: 12px; font-weight: 700; }
+    .preview-row { display: grid; grid-template-columns: 38px 1fr auto; align-items: center; gap: 8px; }
+    .preview-label { color: var(--muted); font-size: 11px; }
+    .preview-track { position: relative; height: 9px; overflow: hidden; border-radius: 999px; background: #eee5df; }
+    .preview-current, .preview-gain { position: absolute; top: 0; bottom: 0; border-radius: inherit; }
+    .preview-current { left: 0; background: var(--pink); }
+    .preview-current.hunger { background: var(--yellow); }
+    .preview-gain { background: #55b979; opacity: .95; }
+    .preview-values { min-width: 82px; color: var(--ink); font-size: 11px; text-align: right; }
+    .preview-values em { color: #3c9f61; font-style: normal; font-weight: 700; }
+    .preview-empty { color: var(--muted); font-size: 11px; }
     .shop-tabs { display:flex; gap:7px; flex-wrap:wrap; margin: 0 20px 12px; }
     .shop-tab { border:1px solid var(--line); background:#fff; color:var(--muted); border-radius:999px; padding:8px 12px; font-size:12px; cursor:pointer; }
     .shop-tab.active { background:#fff0f4; border-color:var(--pink); color:var(--pink-deep); font-weight:700; }
@@ -237,7 +250,8 @@
       <h2 id="modalTitle">猫舍报告</h2>
       <p id="modalIntro"></p>
       <ul id="modalList"></ul>
-      <div class="modal-actions"><select id="modalFoodSelect" style="display:none;max-width:150px"></select><button class="btn small" id="modalCatFeed" style="display:none">单独喂食</button><button class="btn small" id="modalCatPlay" style="display:none">单独陪玩</button><button class="btn small" id="modalChoiceA" style="display:none"></button><button class="btn small" id="modalChoiceB" style="display:none"></button><button class="btn primary" id="closeModal">收下奖励</button></div>
+      <div id="catProgressPreview" class="cat-preview" style="display:none"></div>
+      <div class="modal-actions"><select id="modalFoodSelect" style="display:none;max-width:150px"></select><button class="btn small" id="modalCatFeed" style="display:none">单独喂食</button><select id="modalToySelect" style="display:none;max-width:150px"></select><button class="btn small" id="modalCatPlay" style="display:none">单独陪玩</button><button class="btn small" id="modalChoiceA" style="display:none"></button><button class="btn small" id="modalChoiceB" style="display:none"></button><button class="btn primary" id="closeModal">收下奖励</button></div>
     </div>
   </div>
 
@@ -301,6 +315,22 @@
     let pendingChoice = null;
     let selectorMode = null;
     let activeShopTab = 'furniture';
+
+    function previewProgressRow(label, current, after, tone = '') {
+      const now = clamp(current); const target = clamp(after); const gain = Math.max(0, target - now);
+      return `<div class="preview-row"><span class="preview-label">${label}</span><div class="preview-track"><i class="preview-current ${tone}" style="width:${now}%"></i>${gain ? `<i class="preview-gain" style="left:${now}%;width:${gain}%"></i>` : ''}</div><span class="preview-values">${now} → ${target}${gain ? ` <em>+${gain}</em>` : ''}</span></div>`;
+    }
+    function renderCatProgressPreview(cat) {
+      const box = document.getElementById('catProgressPreview'); if (!cat || !box) return;
+      const foodSelect = document.getElementById('modalFoodSelect'); const toySelect = document.getElementById('modalToySelect');
+      const foodKey = foodSelect.value; const food = foodSelect.style.display === 'none' ? null : foodCatalog[foodKey];
+      const toyKey = toySelect.value; const toy = toyCatalog[toyKey];
+      const satiety = clamp(100 - cat.hunger); const mood = clamp(cat.mood);
+      const foodText = food ? `<div class="cat-preview-section"><div class="cat-preview-title">喂食 ${food.name} 后预览</div>${previewProgressRow('饱腹', satiety, satiety + food.hunger, 'hunger')}${previewProgressRow('心情', mood, mood + food.mood)}</div>` : '';
+      const toyText = toy && document.getElementById('modalToySelect').style.display !== 'none' ? `<div class="cat-preview-section"><div class="cat-preview-title">陪玩 ${toy.name} 后预览</div>${previewProgressRow('饱腹', satiety, satiety, 'hunger')}${previewProgressRow('心情', mood, mood + toy.mood)}</div>` : '';
+      box.innerHTML = `<div class="preview-empty">当前值 → 使用一次后的值，绿色部分表示本次增长</div>${foodText}${toyText}`;
+      box.style.display = food || toy ? 'grid' : 'none';
+    }
 
     function clamp(value, min = 0, max = 100) { return Math.max(min, Math.min(max, Math.round(value))); }
     function countFurniture(type) { return Object.values(state.layout).filter(x => x === type).length; }
@@ -505,7 +535,7 @@
         return `<li class="selector-option"><button class="selector-btn" data-selector-cat="${cat.id}" ${reason ? 'disabled' : ''}><span class="selector-main"><span class="selector-avatar">${cat.adult ? '🐈' : '🐾'}</span><span class="selector-name"><strong>${cat.name}</strong><small>${cat.bloodline} · ${cat.color}${cat.pattern} · ${detail}</small></span></span><span class="selector-reason">${reason || (isCafe ? `上岗 · ${q.rate} 金币/分钟` : '可参与繁育')}</span></button></li>`;
       }).join('');
       list.querySelectorAll('[data-selector-cat]').forEach(button => button.addEventListener('click', () => isCafe ? selectCafeFromModal(Number(button.dataset.selectorCat)) : selectParentFromModal(Number(button.dataset.selectorCat), slot)));
-      document.getElementById('modalCatFeed').style.display = 'none'; document.getElementById('modalCatPlay').style.display = 'none'; document.getElementById('modalFoodSelect').style.display = 'none'; document.getElementById('modalChoiceA').style.display = 'none'; document.getElementById('modalChoiceB').style.display = 'none'; document.getElementById('closeModal').textContent = '关闭'; document.getElementById('modalOverlay').style.display = 'grid';
+      document.getElementById('modalCatFeed').style.display = 'none'; document.getElementById('modalCatPlay').style.display = 'none'; document.getElementById('modalFoodSelect').style.display = 'none'; document.getElementById('modalToySelect').style.display = 'none'; document.getElementById('catProgressPreview').style.display = 'none'; document.getElementById('modalChoiceA').style.display = 'none'; document.getElementById('modalChoiceB').style.display = 'none'; document.getElementById('closeModal').textContent = '关闭'; document.getElementById('modalOverlay').style.display = 'grid';
     }
     function openCafeSelector() { if (cafeCats().length >= getCafeSlots()) { toast(`猫咖当前只有 ${getCafeSlots()} 个营业位，请先扩张猫咖。`); return; } selectorMode = 'cafe'; renderCatSelector('cafe'); }
     function openParentSelector(slot) { if (breedingPlan) { toast('当前繁育进行中，完成或取消后才能重新选择父母。'); return; } selectorMode = `parent-${slot}`; renderCatSelector('parent', slot); }
@@ -518,11 +548,13 @@
       document.getElementById('modalIntro').textContent = `${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality}`;
       document.getElementById('modalList').className = ''; document.getElementById('modalList').innerHTML = [`品质：${q.name}（${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}）`, `健康 ${clamp(cat.health)} · 心情 ${clamp(cat.mood)} · 饱腹 ${clamp(100-cat.hunger)}`, `状态：${cat.sick ? '生病，需要治疗' : '健康'}`, `猫咖：${cat.inCafe ? '正在营业，' + q.rate + ' 金币/分钟' : '未上岗'}`, `繁育：${locked ? `进行中，剩余 ${Math.ceil(breedingPlan.remainingHours)} 小时` : '未参与'}`, cat.adult ? '成长：成年猫' : `成长：幼猫自动育幼，剩余 ${Math.ceil(cat.growthHours || 0)} 小时`].map(x => `<li>${x}</li>`).join('');
       const modalFoodSelect = document.getElementById('modalFoodSelect'); modalFoodSelect.innerHTML = Object.entries(foodCatalog).map(([key, food]) => `<option value="${key}">${food.name} · 库存 ${state.foodInventory[key] || 0}</option>`).join(''); modalFoodSelect.style.display = cat.sick ? 'none' : 'inline-block';
-      document.getElementById('modalCatFeed').style.display = cat.sick ? 'none' : 'inline-block'; document.getElementById('modalCatPlay').style.display = 'inline-block'; document.getElementById('modalChoiceA').style.display = 'none'; document.getElementById('modalChoiceB').style.display = 'none'; document.getElementById('closeModal').textContent = '关闭';
-      document.getElementById('modalCatFeed').onclick = () => feedOne(cat.id, modalFoodSelect.value); document.getElementById('modalCatPlay').onclick = () => playOne(cat.id); document.getElementById('modalOverlay').style.display = 'grid';
+      const modalToySelect = document.getElementById('modalToySelect'); const activeToy = toyCatalog[state.currentToy.type]; modalToySelect.innerHTML = activeToy ? `<option value="${state.currentToy.type}">${activeToy.name} · 心情 +${activeToy.mood} · 剩余 ${state.currentToy.uses} 次</option>` : ''; modalToySelect.style.display = activeToy ? 'inline-block' : 'none';
+      document.getElementById('modalCatFeed').style.display = cat.sick ? 'none' : 'inline-block'; document.getElementById('modalCatPlay').style.display = activeToy ? 'inline-block' : 'none'; document.getElementById('modalChoiceA').style.display = 'none'; document.getElementById('modalChoiceB').style.display = 'none'; document.getElementById('closeModal').textContent = '关闭';
+      modalFoodSelect.onchange = () => renderCatProgressPreview(cat); modalToySelect.onchange = () => renderCatProgressPreview(cat); renderCatProgressPreview(cat);
+      document.getElementById('modalCatFeed').onclick = () => feedOne(cat.id, modalFoodSelect.value); document.getElementById('modalCatPlay').onclick = () => playOne(cat.id, modalToySelect.value); document.getElementById('modalOverlay').style.display = 'grid';
     }
     function feedOne(id, type) { const cat = state.cats.find(x => x.id === id); const food = foodCatalog[type]; if (!cat || !food) return; if (!state.foodInventory[type]) { toast(`没有${food.name}了，请先购买。`); return; } state.foodInventory[type] -= 1; cat.hunger = clamp(cat.hunger - food.hunger); cat.health = clamp(cat.health + food.health); cat.mood = clamp(cat.mood + food.mood); addLog(`单独给${cat.name}喂了${food.name}，恢复 ${food.hunger} 点饱腹。`); document.getElementById('modalOverlay').style.display = 'none'; render(); }
-    function playOne(id) { const cat = state.cats.find(x => x.id === id); if (!cat) return; const toy = useToyForPlay(); if (!toy) return; cat.mood = clamp(cat.mood + toy.mood); cat.health = clamp(cat.health + 2); addLog(`使用${toy.name}单独陪${cat.name}玩了一会儿。`); document.getElementById('modalOverlay').style.display = 'none'; render(); }
+    function playOne(id, type = state.currentToy.type) { const cat = state.cats.find(x => x.id === id); const toy = toyCatalog[type]; if (!cat || !toy) return; if (state.currentToy.type !== type || state.currentToy.uses <= 0) { toast(`请先购买并启用${toy.name}，再进行陪玩。`); return; } const usedToy = useToyForPlay(); if (!usedToy) return; cat.mood = clamp(cat.mood + usedToy.mood); cat.health = clamp(cat.health + 2); addLog(`使用${usedToy.name}单独陪${cat.name}玩了一会儿。`); document.getElementById('modalOverlay').style.display = 'none'; render(); }
     function toggleParent(id) {
       const cat = state.cats.find(x => x.id === id); if (!cat.adult) { toast('幼猫需要长大后才能参与繁育。'); return; }
       if (parents.includes(id)) parents = parents.filter(x => x !== id); else if (parents.length < 2) parents.push(id); else { parents = [parents[1], id]; }
@@ -691,8 +723,8 @@
     document.getElementById('modalChoiceA').addEventListener('click', () => chooseEvent(0));
     document.getElementById('modalChoiceB').addEventListener('click', () => chooseEvent(1));
     document.querySelectorAll('[data-shop-tab]').forEach(tab => tab.addEventListener('click', () => { activeShopTab = tab.dataset.shopTab; renderShopTabs(); }));
-    document.getElementById('closeModal').addEventListener('click', () => { pendingChoice = null; document.getElementById('modalList').className = ''; document.getElementById('modalChoiceA').style.display = 'none'; document.getElementById('modalChoiceB').style.display = 'none'; document.getElementById('modalCatFeed').style.display = 'none'; document.getElementById('modalCatPlay').style.display = 'none'; document.getElementById('modalFoodSelect').style.display = 'none'; document.getElementById('closeModal').textContent = '收下奖励'; document.getElementById('modalOverlay').style.display = 'none'; });
-    document.getElementById('modalOverlay').addEventListener('click', e => { if (e.target.id === 'modalOverlay') { pendingChoice = null; document.getElementById('modalList').className = ''; document.getElementById('modalChoiceA').style.display = 'none'; document.getElementById('modalChoiceB').style.display = 'none'; document.getElementById('modalCatFeed').style.display = 'none'; document.getElementById('modalCatPlay').style.display = 'none'; document.getElementById('modalFoodSelect').style.display = 'none'; e.currentTarget.style.display = 'none'; } });
+    document.getElementById('closeModal').addEventListener('click', () => { pendingChoice = null; document.getElementById('modalList').className = ''; document.getElementById('modalChoiceA').style.display = 'none'; document.getElementById('modalChoiceB').style.display = 'none'; document.getElementById('modalCatFeed').style.display = 'none'; document.getElementById('modalCatPlay').style.display = 'none'; document.getElementById('modalFoodSelect').style.display = 'none'; document.getElementById('modalToySelect').style.display = 'none'; document.getElementById('catProgressPreview').style.display = 'none'; document.getElementById('closeModal').textContent = '收下奖励'; document.getElementById('modalOverlay').style.display = 'none'; });
+    document.getElementById('modalOverlay').addEventListener('click', e => { if (e.target.id === 'modalOverlay') { pendingChoice = null; document.getElementById('modalList').className = ''; document.getElementById('modalChoiceA').style.display = 'none'; document.getElementById('modalChoiceB').style.display = 'none'; document.getElementById('modalCatFeed').style.display = 'none'; document.getElementById('modalCatPlay').style.display = 'none'; document.getElementById('modalFoodSelect').style.display = 'none'; document.getElementById('modalToySelect').style.display = 'none'; document.getElementById('catProgressPreview').style.display = 'none'; e.currentTarget.style.display = 'none'; } });
     render();
   </script>
 </body>
