@@ -380,10 +380,29 @@
   </div>
 
   <script>
+    const APP_VERSION = '0.6.0';
     const STORAGE_KEY = 'cat-house-prototype-v1';
     const ACCOUNT_KEY = 'cat-house-accounts-v1';
     const SESSION_KEY = 'cat-house-session-v1';
     const ACCOUNT_MIGRATION_KEY = 'cat-house-accounts-migrated-v1';
+    const VERSION_KEY = 'cat-house-app-version-v1';
+    const cacheWasReset = (() => {
+      const storedVersion = localStorage.getItem(VERSION_KEY);
+      if (!storedVersion) {
+        localStorage.setItem(VERSION_KEY, APP_VERSION);
+        return false;
+      }
+      if (storedVersion === APP_VERSION) return false;
+      const accountPrefix = `${STORAGE_KEY}:account:`;
+      const keysToRemove = [STORAGE_KEY, ACCOUNT_KEY, SESSION_KEY, ACCOUNT_MIGRATION_KEY];
+      for (let index = 0; index < localStorage.length; index += 1) {
+        const key = localStorage.key(index);
+        if (key && key.startsWith(accountPrefix)) keysToRemove.push(key);
+      }
+      [...new Set(keysToRemove)].forEach(key => localStorage.removeItem(key));
+      localStorage.setItem(VERSION_KEY, APP_VERSION);
+      return true;
+    })();
     let currentAccount = '';
     let authenticated = false;
     const furnitureCatalog = {
@@ -1351,7 +1370,10 @@
     function closeModal() { pendingChoice = null; selectorMode = null; activeCatDetailId = null; document.getElementById('modalList').className = ''; document.getElementById('modalChoiceA').style.display = 'none'; document.getElementById('modalChoiceB').style.display = 'none'; document.getElementById('modalCatFeed').style.display = 'none'; document.getElementById('modalCatPlay').style.display = 'none'; document.getElementById('modalCatRename').style.display = 'none'; document.getElementById('modalFoodSelect').style.display = 'none'; document.getElementById('modalToySelect').style.display = 'none'; document.getElementById('catProgressPreview').style.display = 'none'; document.getElementById('closeModal').textContent = '收下奖励'; document.getElementById('modalOverlay').style.display = 'none'; }
     document.getElementById('closeModal').addEventListener('click', closeModal);
     document.getElementById('modalOverlay').addEventListener('click', e => { if (e.target.id === 'modalOverlay') closeModal(); });
-    if (!restoreSession()) { document.getElementById('authOverlay').style.display = 'grid'; }
+    if (!restoreSession()) {
+      document.getElementById('authOverlay').style.display = 'grid';
+      if (cacheWasReset) setAuthMessage(`游戏已更新到 ${APP_VERSION}，旧版本地缓存已清理，请重新注册或登录。`);
+    }
     else { document.getElementById('authOverlay').style.display = 'none'; }
     window.addEventListener('beforeunload', saveState);
     setInterval(() => { if (!authenticated) return; settleCafeIncome(); renderCafe(); saveState(); }, 1000);
