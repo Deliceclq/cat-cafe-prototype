@@ -103,6 +103,14 @@
     .pending-event-meta { color: var(--muted); font-size: 10px; white-space: nowrap; }
     .pending-event-actions { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
     .pending-event-actions .btn { flex: 1; min-width: 120px; }
+    .event-status { color:var(--muted); font-size:10px; white-space:nowrap; }
+    .event-status.pending { color:#b36d2e; font-weight:700; }
+    .event-status.active { color:#8c5fbd; font-weight:700; }
+    .event-status.resolved { color:#4a9460; }
+    .event-status { color:var(--muted); font-size:10px; white-space:nowrap; }
+    .event-status.pending { color:#b36d2e; font-weight:700; }
+    .event-status.active { color:#8c5fbd; font-weight:700; }
+    .event-status.resolved { color:#4a9460; }
     .event-log { max-height: 180px; overflow: auto; padding: 0 20px 20px; }
     .log-item { padding: 9px 0; border-bottom: 1px solid #f1e7dd; color: #6f6470; font-size: 12px; line-height: 1.4; }
     .log-item time { display: block; margin-bottom: 2px; color: #b09ba2; font-size: 10px; }
@@ -363,7 +371,7 @@
         </div>
 
         <div class="card">
-          <div class="section-head"><div><h2>猫舍记录</h2><p>上线时先看看昨晚发生了什么</p></div></div>
+          <div class="section-head"><div><h2>事件列表</h2><p>点击事件查看详情，待处理事件需要你做出选择</p></div></div>
           <div id="pendingEvents" class="pending-events"></div><div class="event-log" id="eventLog"></div>
         </div>
       </section>
@@ -381,7 +389,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '0.6.0';
+    const APP_VERSION = '0.9.0';
     const STORAGE_KEY = 'cat-house-prototype-v1';
     const CAFE_OFFLINE_CAP_MINUTES = 12 * 60;
     const CAFE_OFFLINE_REPORT_THRESHOLD_MINUTES = 1;
@@ -466,9 +474,9 @@
       essence: { name: '快速繁育精华', cost: 360, hours: 8, desc: '减少 8 小时繁育时间' }
     };
     const initialCats = [
-      { id: 1, name: '团团', bloodline: '英短系', color: '蓝', pattern: '纯色', personality: '粘人', quality: 2, adult: true, health: 88, mood: 78, hunger: 20, hygiene: 84, value: 220, inCafe: false },
-      { id: 2, name: '金豆', bloodline: '英短系', color: '金', pattern: '渐层', personality: '活泼', quality: 3, adult: true, health: 82, mood: 72, hunger: 26, hygiene: 84, value: 260, inCafe: false },
-      { id: 3, name: '奶泡', bloodline: '重点色系', color: '奶油', pattern: '重点色', personality: '胆小', quality: 2, adult: true, health: 86, mood: 68, hunger: 22, hygiene: 84, value: 245, inCafe: false }
+      { id: 1, name: '团团', bloodline: '英短系', color: '蓝', pattern: '纯色', personality: '粘人', quality: 2, bond: 12, bondMilestones: [], adult: true, health: 88, mood: 78, hunger: 20, hygiene: 84, value: 220, inCafe: false },
+      { id: 2, name: '金豆', bloodline: '英短系', color: '金', pattern: '渐层', personality: '活泼', quality: 3, bond: 12, bondMilestones: [], adult: true, health: 82, mood: 72, hunger: 26, hygiene: 84, value: 260, inCafe: false },
+      { id: 3, name: '奶泡', bloodline: '重点色系', color: '奶油', pattern: '重点色', personality: '胆小', quality: 2, bond: 12, bondMilestones: [], adult: true, health: 86, mood: 68, hunger: 22, hygiene: 84, value: 245, inCafe: false }
     ];
     const marketBloodlines = [
       { bloodline: '英短系', colors: ['蓝', '金', '银'], patterns: ['纯色', '渐层'] },
@@ -505,9 +513,9 @@
       treatmentRoom: { capacity: 3, treatments: [] },
       dispatch: { lines: [] },
       staff: { cleaner: 0, caretaker: 0, cashier: 0, wageHours: 0, caretakerProgress: 0 },
-      tasks: { daily: { period: 0, items: [] }, weekly: { period: 0, items: [] } },
+      tasks: { daily: { period: 0, items: [] }, weekly: { period: 0, items: [] } }, breedingCount: 0,
       layout: { 1: 'litter', 7: 'tree', 13: 'bed', 20: 'display' }, cats: initialCats.map(cat => ({ ...cat })),
-      logs: ['欢迎来到猫舍。先摆好设施，再安排今天的照护。'], selectedCell: null
+      logs: ['欢迎来到猫舍。先摆好设施，再安排今天的照护。'], events: [], selectedCell: null
     }; }
     let state = createDefaultState();
     state.roomLevel = state.roomLevel || 1;
@@ -524,6 +532,9 @@
       state.cafePending = Number(state.cafePending || 0);
       state.cafeBonusSlots = Math.max(0, Math.min(CAFE_BONUS_SLOT_CAP, Math.floor(Number(state.cafeBonusSlots) || 0)));
     state.pendingEvents = Array.isArray(state.pendingEvents) ? state.pendingEvents.filter(event => event && event.type && event.summary && Array.isArray(event.options)) : [];
+    state.events = Array.isArray(state.events) ? state.events : [];
+    state.pendingEvents.forEach(event => { if (!state.events.some(item => item.id === event.id)) state.events.push(event); });
+    state.events.forEach(event => { event.status = event.status || (state.pendingEvents.some(item => item.id === event.id) ? 'pending' : 'resolved'); event.options = Array.isArray(event.options) ? event.options : []; });
     state.market = state.market && typeof state.market === 'object' ? state.market : { day: 0, featured: [], strays: [], initialized: false };
     state.market.featured = Array.isArray(state.market.featured) ? state.market.featured : [];
     state.market.strays = Array.isArray(state.market.strays) ? state.market.strays : [];
@@ -535,6 +546,8 @@
       cat.quality = Math.max(1, Math.min(5, Number(cat.quality || (cat.value >= 260 ? 3 : 2))));
       cat.inCafe = Boolean(cat.inCafe);
       cat.growthHours = Number(cat.growthHours || (cat.adult ? 0 : 24));
+      cat.bond = clamp(cat.bond ?? 12);
+      cat.bondMilestones = Array.isArray(cat.bondMilestones) ? cat.bondMilestones.map(Number) : [];
       cat.sick = Boolean(cat.sick);
     });
     let placementMode = null;
@@ -545,6 +558,7 @@
     let selectorMode = null;
     let activeShopTab = 'furniture';
     let activeTaskTab = 'daily';
+    let dispatchSelections = {};
 
     function hydrateAccountState(data) {
       const base = createDefaultState();
@@ -565,6 +579,9 @@
       Object.keys(next.encyclopedia).forEach(key => { next.encyclopedia[key] = Array.isArray(next.encyclopedia[key]) ? next.encyclopedia[key].map(String) : []; });
       next.cafeLastCollectedAt = Number(next.cafeLastCollectedAt || Date.now()); next.cafePending = Number(next.cafePending || 0); next.cafeBonusSlots = Math.max(0, Math.min(CAFE_BONUS_SLOT_CAP, Math.floor(Number(next.cafeBonusSlots) || 0)));
       next.pendingEvents = Array.isArray(next.pendingEvents) ? next.pendingEvents : [];
+      next.events = Array.isArray(next.events) ? next.events : [];
+      next.pendingEvents.forEach(event => { if (!next.events.some(item => item.id === event.id)) next.events.push(event); });
+      next.events.forEach(event => { event.status = event.status || (next.pendingEvents.some(item => item.id === event.id) ? 'pending' : 'resolved'); event.options = Array.isArray(event.options) ? event.options : []; });
       next.dispatch = next.dispatch && typeof next.dispatch === 'object' ? next.dispatch : { lines: [] };
       next.dispatch.lines = Array.isArray(next.dispatch.lines) ? next.dispatch.lines : [];
       next.treatmentRoom = next.treatmentRoom && typeof next.treatmentRoom === 'object' ? next.treatmentRoom : { capacity: 3, treatments: [] };
@@ -573,6 +590,7 @@
       next.staff = Object.assign({ cleaner: 0, caretaker: 0, cashier: 0, wageHours: 0, caretakerProgress: 0 }, next.staff || {});
       next.staff.cleaner = Math.max(0, Math.min(1, Number(next.staff.cleaner || 0))); next.staff.caretaker = Math.max(0, Math.min(1, Number(next.staff.caretaker || 0))); next.staff.cashier = Math.max(0, Math.min(1, Number(next.staff.cashier || 0))); next.staff.wageHours = Number(next.staff.wageHours || 0); next.staff.caretakerProgress = Number(next.staff.caretakerProgress || 0);
       next.tasks = next.tasks && typeof next.tasks === 'object' ? next.tasks : { daily: { period: 0, items: [] }, weekly: { period: 0, items: [] } };
+      next.breedingCount = Math.max(0, Number(next.breedingCount || 0));
       ['daily','weekly'].forEach(kind => { next.tasks[kind] = next.tasks[kind] && typeof next.tasks[kind] === 'object' ? next.tasks[kind] : { period: 0, items: [] }; next.tasks[kind].items = Array.isArray(next.tasks[kind].items) ? next.tasks[kind].items : []; });
       next.market = next.market && typeof next.market === 'object' ? next.market : { day: 0, featured: [], strays: [], initialized: false };
       next.market.featured = Array.isArray(next.market.featured) ? next.market.featured : [];
@@ -581,7 +599,7 @@
       next.dispatch.lines.forEach(line => { line.catIds = Array.isArray(line.catIds) ? line.catIds.map(Number) : []; line.remainingHours = Number(line.remainingHours || 0); line.completed = Boolean(line.completed); line.claimed = Boolean(line.claimed); });
       next.cats.forEach(cat => {
         cat.quality = Math.max(1, Math.min(5, Number(cat.quality || (cat.value >= 260 ? 3 : 2))));
-        cat.inCafe = Boolean(cat.inCafe); cat.growthHours = Number(cat.growthHours || (cat.adult ? 0 : 24)); cat.sick = Boolean(cat.sick); cat.sickSinceHours = cat.sick ? Number(cat.sickSinceHours ?? 0) : null; cat.dispatchLine = cat.dispatchLine || null;
+        cat.inCafe = Boolean(cat.inCafe); cat.growthHours = Number(cat.growthHours || (cat.adult ? 0 : 24)); cat.bond = clamp(cat.bond ?? 12); cat.bondMilestones = Array.isArray(cat.bondMilestones) ? cat.bondMilestones.map(Number) : []; cat.sick = Boolean(cat.sick); cat.sickSinceHours = cat.sick ? Number(cat.sickSinceHours ?? 0) : null; cat.dispatchLine = cat.dispatchLine || null;
         cat.name = sanitizeCatName(cat.name);
       });
       return next;
@@ -594,7 +612,7 @@
     function setAuthMessage(message, good = false) { const el = document.getElementById('authMessage'); if (el) { el.textContent = message; el.style.color = good ? '#3c9f61' : 'var(--danger)'; } }
     function finishLogin(username, data) {
       currentAccount = username; authenticated = true; state = hydrateAccountState(data);
-      breedingPlan = state.breedingPlan || null; parents = []; placementMode = null; pendingChoice = null; pendingCafeCatId = null;
+      breedingPlan = state.breedingPlan || null; parents = []; placementMode = null; pendingChoice = null; pendingCafeCatId = null; dispatchSelections = {};
       localStorage.setItem(SESSION_KEY, username);
       document.getElementById('authOverlay').style.display = 'none';
       document.getElementById('accountPill').style.display = 'inline-flex'; document.getElementById('accountName').textContent = username; document.getElementById('logoutBtn').style.display = 'inline-block';
@@ -660,6 +678,20 @@
     }
 
     function clamp(value, min = 0, max = 100) { return Math.max(min, Math.min(max, Math.round(value))); }
+    function getBondLevel(value) { const bond = clamp(value); return bond >= 90 ? '灵魂伙伴' : bond >= 60 ? '亲密伙伴' : bond >= 25 ? '熟悉朋友' : '初次相识'; }
+    function addBond(cat, amount) {
+      if (!cat || !amount) return;
+      cat.bond = clamp((cat.bond ?? 0) + amount);
+      if (!Array.isArray(cat.bondMilestones)) cat.bondMilestones = [];
+      [25, 60, 90].forEach(threshold => {
+        if (cat.bond >= threshold && !cat.bondMilestones.includes(threshold)) {
+          cat.bondMilestones.push(threshold);
+          const reward = threshold === 90 ? 3 : threshold === 60 ? 2 : 1;
+          state.reputation += reward;
+          addLog(`${cat.name}和你的关系变得更亲密了，达到“${getBondLevel(threshold)}”，获得 ${reward} 点声望。`);
+        }
+      });
+    }
     function countFurniture(type) { return Object.values(state.layout).filter(x => x === type).length; }
     function getFacilityLevel(type) { return Math.max(1, Math.min(3, Number(state.facilityLevels[type] || 1))); }
     function getFacilityPower(type) { return [1, 1.22, 1.48][getFacilityLevel(type) - 1]; }
@@ -669,14 +701,14 @@
     function getExpansionCost() { return [0, 900, 1800][state.roomLevel] || 0; }
     function getCafeSlots() { return ([0, 2, 4, 6][state.cafeLevel] || 6) + state.cafeBonusSlots; }
     function getCafeExpansionCost() { return [0, 800, 1800, 3600][state.cafeLevel] || 0; }
-    function getBreedingHours() { return 24; }
+    function getBreedingHours() { return state.breedingCount < 1 ? 8 : 24; }
     function getCleaningCost() { return 25 + state.roomLevel * 20 + state.cats.length * 12; }
     function cafeCats() { return state.cats.filter(cat => cat.inCafe); }
     function getCafeAtmosphereMultiplier() { return 1 + countFurniture('display') * .06 * getFacilityPower('display'); }
     function getCafeCatMultiplier(cat) {
       const health = Math.max(0, Math.min(100, Number(cat.health) || 0));
       const mood = Math.max(0, Math.min(100, Number(cat.mood) || 0));
-      return (.85 + health / 100 * .1 + mood / 100 * .1) * (cat.sick ? .5 : 1);
+      return (.85 + health / 100 * .1 + mood / 100 * .1) * (cat.sick ? .5 : 1) * (1 + clamp(cat.bond ?? 0) * .001);
     }
     function cafeRate() {
       const baseRate = cafeCats().reduce((sum, cat) => sum + qualityCatalog[cat.quality].rate * getCafeCatMultiplier(cat), 0);
@@ -730,8 +762,8 @@
       const space = clamp(100 - crowdPenalty);
       const mood = clamp(average('mood') + tree * 6 * getFacilityPower('tree') + beds * 2 * getFacilityPower('bed') - Math.max(0, state.cats.length - capacity) * 8);
       const health = clamp(average('health'));
-      const breeding = clamp(health * .3 + mood * .2 + hygiene * .2 + space * .15 + average('hygiene') * .15);
-      return { hygiene, space, mood, health, breeding, capacity, litter, beds, nursery, cleaner, tree };
+      const breeding = clamp(health * .3 + mood * .2 + hygiene * .2 + space * .15 + average('hygiene') * .15 + average('bond') * .08);
+      return { hygiene, space, mood, health, breeding, bond: clamp(average('bond')), capacity, litter, beds, nursery, cleaner, tree };
     }
     function addLog(text) {
       const stamp = `第 ${state.day} 天 · ${String(state.hours % 24).padStart(2, '0')}:00`;
@@ -748,7 +780,7 @@
       return {
         id: `market-${stray ? 'stray' : 'featured'}-${state.day}-${index}-${Math.floor(Math.random() * 1e6)}`,
         name, bloodline: profile.bloodline, color: randomItem(profile.colors), pattern: randomItem(profile.patterns), personality: randomItem(marketPersonalities),
-        quality, adult: true, health: stray ? 35 + Math.floor(Math.random() * 21) : 78 + Math.floor(Math.random() * 19), mood: stray ? 25 + Math.floor(Math.random() * 21) : 68 + Math.floor(Math.random() * 26), hunger: stray ? 55 + Math.floor(Math.random() * 31) : 12 + Math.floor(Math.random() * 25), hygiene: stray ? 25 + Math.floor(Math.random() * 21) : 76 + Math.floor(Math.random() * 20), value: baseValue, inCafe: false, sick: stray && Math.random() < .35,
+        quality, adult: true, health: stray ? 35 + Math.floor(Math.random() * 21) : 78 + Math.floor(Math.random() * 19), mood: stray ? 25 + Math.floor(Math.random() * 21) : 68 + Math.floor(Math.random() * 26), hunger: stray ? 55 + Math.floor(Math.random() * 31) : 12 + Math.floor(Math.random() * 25), hygiene: stray ? 25 + Math.floor(Math.random() * 21) : 76 + Math.floor(Math.random() * 20), value: baseValue, bond: stray ? 4 : 8, bondMilestones: [], inCafe: false, sick: stray && Math.random() < .35,
         price: stray ? 0 : Math.floor(baseValue * (1.15 + quality * .12))
       };
     }
@@ -984,7 +1016,7 @@
         const cafeLabel = !cat.adult ? '幼猫不可上岗' : dispatch ? '派遣中' : locked ? '繁育锁定中' : cat.sick ? '生病不可上岗' : (cat.inCafe ? '撤下猫咖' : '上猫咖');
         const sellLabel = cat.sick ? (treatment ? '治疗中' : '送入治疗室') : dispatch ? '派遣中' : locked ? '繁育锁定中' : '出售';
         const disabledParent = !cat.adult || locked || Boolean(dispatch);
-        card.innerHTML = `<div class="cat-top"><div class="cat-avatar">${cat.adult ? '🐈' : '🐾'}</div><div><h3>${cat.name}${status}${dispatch ? '<span class="cat-status">派遣中</span>' : ''}</h3><p>${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality} · ${adultText}</p><div class="quality" style="color:${q.color}"><span class="quality-dots">${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}</span> ${q.name} · ${q.rate} 金币/分钟</div>${growth}</div><div class="cat-actions"><button class="btn small" ${disabledParent ? 'disabled' : ''}>${parentLabel}</button><button class="btn small" ${!cat.adult || locked || cat.sick || Boolean(dispatch) ? 'disabled' : ''}>${cafeLabel}</button><button class="btn small" ${locked || dispatch || (cat.sick && Boolean(treatment)) ? 'disabled' : ''}>${sellLabel}</button></div></div><div class="cat-bars"><div><div class="mini-label"><span>健康</span><b>${clamp(cat.health)}</b></div><div class="bar green"><i style="width:${clamp(cat.health)}%"></i></div></div><div><div class="mini-label"><span>心情</span><b>${clamp(cat.mood)}</b></div><div class="bar pink"><i style="width:${clamp(cat.mood)}%"></i></div></div><div><div class="mini-label"><span>饱腹</span><b>${clamp(100-cat.hunger)}</b></div><div class="bar yellow"><i style="width:${clamp(100-cat.hunger)}%"></i></div></div></div>`;
+        card.innerHTML = `<div class="cat-top"><div class="cat-avatar">${cat.adult ? '🐈' : '🐾'}</div><div><h3>${cat.name}${status}${dispatch ? '<span class="cat-status">派遣中</span>' : ''}</h3><p>${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality} · ${adultText}</p><div class="quality" style="color:${q.color}"><span class="quality-dots">${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}</span> ${q.name} · ${q.rate} 金币/分钟</div>${growth}</div><div class="cat-actions"><button class="btn small" ${disabledParent ? 'disabled' : ''}>${parentLabel}</button><button class="btn small" ${!cat.adult || locked || cat.sick || Boolean(dispatch) ? 'disabled' : ''}>${cafeLabel}</button><button class="btn small" ${locked || dispatch || (cat.sick && Boolean(treatment)) ? 'disabled' : ''}>${sellLabel}</button></div></div><div class="cat-bars"><div><div class="mini-label"><span>健康</span><b>${clamp(cat.health)}</b></div><div class="bar green"><i style="width:${clamp(cat.health)}%"></i></div></div><div><div class="mini-label"><span>心情</span><b>${clamp(cat.mood)}</b></div><div class="bar pink"><i style="width:${clamp(cat.mood)}%"></i></div></div><div><div class="mini-label"><span>饱腹</span><b>${clamp(100-cat.hunger)}</b></div><div class="bar yellow"><i style="width:${clamp(100-cat.hunger)}%"></i></div></div><div><div class="mini-label"><span>亲密度</span><b>${clamp(cat.bond ?? 0)}</b></div><div class="bar pink"><i style="width:${clamp(cat.bond ?? 0)}%"></i></div></div></div>`;
         const buttons = card.querySelectorAll('button'); buttons[0].addEventListener('click', () => toggleParent(cat.id)); buttons[1].addEventListener('click', () => toggleCafe(cat.id)); buttons[2].addEventListener('click', () => cat.sick ? sendCatToTreatment(cat.id) : sellCat(cat.id));
         card.addEventListener('click', e => { if (!e.target.closest('button,select')) openCatDetail(cat.id); });
         list.appendChild(card);
@@ -1069,7 +1101,7 @@
       const q = qualityCatalog[cat.quality]; const locked = breedingPlan && breedingPlan.parents.includes(cat.id); const dispatch = getDispatchForCat(cat.id);
       document.getElementById('modalTitle').textContent = `${cat.name} · 猫咪详情`;
       document.getElementById('modalIntro').textContent = `${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality}`;
-      document.getElementById('modalList').className = ''; document.getElementById('modalList').innerHTML = [`品质：${q.name}（${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}）`, `健康 ${clamp(cat.health)} · 心情 ${clamp(cat.mood)} · 饱腹 ${clamp(100-cat.hunger)}`, `状态：${cat.sick ? (getTreatmentForCat(cat.id) ? `治疗中，剩余 ${Math.ceil(getTreatmentForCat(cat.id).remainingHours)} 小时` : '生病，等待送入治疗室') : '健康'}`, `猫咖：${cat.inCafe ? '正在营业，' + q.rate + ' 金币/分钟' : '未上岗'}`, `派遣：${dispatch ? `${getDispatchLine(dispatch).label}，剩余 ${Math.ceil(getDispatchLine(dispatch).remainingHours)} 小时` : '未派遣'}`, `繁育：${locked ? `进行中，剩余 ${Math.ceil(breedingPlan.remainingHours)} 小时` : '未参与'}`, cat.adult ? '成长：成年猫' : `成长：幼猫自动育幼，剩余 ${Math.ceil(cat.growthHours || 0)} 小时`].map(x => `<li>${x}</li>`).join('');
+      document.getElementById('modalList').className = ''; document.getElementById('modalList').innerHTML = [`品质：${q.name}（${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}）`, `亲密度：${clamp(cat.bond ?? 0)} · ${getBondLevel(cat.bond ?? 0)}`, `健康 ${clamp(cat.health)} · 心情 ${clamp(cat.mood)} · 饱腹 ${clamp(100-cat.hunger)}`, `状态：${cat.sick ? (getTreatmentForCat(cat.id) ? `治疗中，剩余 ${Math.ceil(getTreatmentForCat(cat.id).remainingHours)} 小时` : '生病，等待送入治疗室') : '健康'}`, `猫咖：${cat.inCafe ? '正在营业，' + q.rate + ' 金币/分钟' : '未上岗'}`, `派遣：${dispatch ? `${dispatch.label || '派遣任务'}，剩余 ${Math.ceil(dispatch.remainingHours)} 小时` : '未派遣'}`, `繁育：${locked ? `进行中，剩余 ${Math.ceil(breedingPlan.remainingHours)} 小时` : '未参与'}`, cat.adult ? '成长：成年猫' : `成长：幼猫自动育幼，剩余 ${Math.ceil(cat.growthHours || 0)} 小时`].map(x => `<li>${x}</li>`).join('');
       const modalFoodSelect = document.getElementById('modalFoodSelect'); modalFoodSelect.innerHTML = Object.entries(foodCatalog).map(([key, food]) => `<option value="${key}">${food.name} · 库存 ${state.foodInventory[key] || 0}</option>`).join(''); modalFoodSelect.style.display = cat.sick ? 'none' : 'inline-block';
       const modalToySelect = document.getElementById('modalToySelect'); const activeToy = toyCatalog[state.currentToy.type]; modalToySelect.innerHTML = activeToy ? `<option value="${state.currentToy.type}">${activeToy.name} · 心情 +${activeToy.mood} · 剩余 ${state.currentToy.uses} 次</option>` : ''; modalToySelect.style.display = activeToy ? 'inline-block' : 'none';
       document.getElementById('modalCatFeed').style.display = cat.sick ? 'none' : 'inline-block'; document.getElementById('modalCatPlay').style.display = activeToy ? 'inline-block' : 'none';
@@ -1090,8 +1122,8 @@
       addLog(`将${oldName}改名为${cat.name}。`); saveState();
       document.getElementById('modalOverlay').style.display = 'none'; activeCatDetailId = null; render();
     }
-    function feedOne(id, type) { const cat = state.cats.find(x => x.id === id); const food = foodCatalog[type]; if (!cat || !food) return; if (!state.foodInventory[type]) { toast(`没有${food.name}了，请先购买。`); return; } state.foodInventory[type] -= 1; cat.hunger = clamp(cat.hunger - food.hunger); cat.health = clamp(cat.health + food.health); cat.mood = clamp(cat.mood + food.mood); addLog(`单独给${cat.name}喂了${food.name}，恢复 ${food.hunger} 点饱腹。`); document.getElementById('modalOverlay').style.display = 'none'; render(); }
-    function playOne(id, type = state.currentToy.type) { const cat = state.cats.find(x => x.id === id); const toy = toyCatalog[type]; if (!cat || !toy) return; if (state.currentToy.type !== type || state.currentToy.uses <= 0) { toast(`请先购买并启用${toy.name}，再进行陪玩。`); return; } const usedToy = useToyForPlay(); if (!usedToy) return; cat.mood = clamp(cat.mood + usedToy.mood); cat.health = clamp(cat.health + 2); addLog(`使用${usedToy.name}单独陪${cat.name}玩了一会儿。`); document.getElementById('modalOverlay').style.display = 'none'; render(); }
+    function feedOne(id, type) { const cat = state.cats.find(x => x.id === id); const food = foodCatalog[type]; if (!cat || !food) return; if (!state.foodInventory[type]) { toast(`没有${food.name}了，请先购买。`); return; } state.foodInventory[type] -= 1; cat.hunger = clamp(cat.hunger - food.hunger); cat.health = clamp(cat.health + food.health); cat.mood = clamp(cat.mood + food.mood); addBond(cat, 3); addLog(`单独给${cat.name}喂了${food.name}，恢复 ${food.hunger} 点饱腹，也增进了亲密度。`); document.getElementById('modalOverlay').style.display = 'none'; render(); }
+    function playOne(id, type = state.currentToy.type) { const cat = state.cats.find(x => x.id === id); const toy = toyCatalog[type]; if (!cat || !toy) return; if (state.currentToy.type !== type || state.currentToy.uses <= 0) { toast(`请先购买并启用${toy.name}，再进行陪玩。`); return; } const usedToy = useToyForPlay(); if (!usedToy) return; cat.mood = clamp(cat.mood + usedToy.mood); cat.health = clamp(cat.health + 2); addBond(cat, 6); addLog(`使用${usedToy.name}单独陪${cat.name}玩了一会儿，关系更亲近了。`); document.getElementById('modalOverlay').style.display = 'none'; render(); }
     function toggleParent(id) {
       const cat = state.cats.find(x => x.id === id); if (cat?.dispatchLine) { toast('派遣中的猫不能参与繁育。'); return; } if (!cat.adult) { toast('幼猫需要长大后才能参与繁育。'); return; }
       if (parents.includes(id)) parents = parents.filter(x => x !== id); else if (parents.length < 2) parents.push(id); else { parents = [parents[1], id]; }
@@ -1108,29 +1140,36 @@
       state.dispatch.lines = dispatchDefinitions.map(def => { const old = existing.find(item => item.id === def.id); return old ? { ...def, ...old, reward: def.reward } : { ...def, catIds: [], remainingHours: 0, completed: false, claimed: false }; });
     }
     function getDispatchLine(id) { ensureDispatchState(); return state.dispatch.lines.find(item => item.id === id) || null; }
-    function getDispatchForCat(id) { ensureDispatchState(); return state.dispatch.lines.find(item => item.catIds?.includes(id) && item.remainingHours > 0) || null; }
+    function getDispatchForCat(id) { ensureDispatchState(); const line = state.dispatch.lines.find(item => item.catIds?.includes(id) && item.remainingHours > 0); if (line) return line; return (state.events || []).find(event => event.status === 'active' && event.type === 'exhibition' && event.dispatchCatId === id) ? { label: '展会雇佣', remainingHours: (state.events || []).find(event => event.status === 'active' && event.type === 'exhibition' && event.dispatchCatId === id).remainingHours } : null; }
     function renderDispatch() {
       const root = document.getElementById('dispatchList'); if (!root) return; ensureDispatchState();
       root.innerHTML = state.dispatch.lines.map(line => {
         const active = line.remainingHours > 0; const completed = !active && line.completed && !line.claimed;
-        const assigned = line.catIds || []; const cats = state.cats.filter(cat => !cat.inCafe && !cat.sick && !getTreatmentForCat(cat.id) && !cat.dispatchLine && cat.adult);
-        const checkboxes = cats.map(cat => `<label class="dispatch-cat"><input type="checkbox" data-dispatch-line="${line.id}" data-dispatch-cat="${cat.id}" ${assigned.includes(cat.id) ? 'checked' : ''} ${active || completed ? 'disabled' : ''}>${cat.name}</label>`).join('');
+        const assigned = line.catIds || []; const selected = active || completed ? assigned : (dispatchSelections[line.id] || []); const cats = state.cats.filter(cat => !cat.inCafe && !cat.sick && !getTreatmentForCat(cat.id) && !cat.dispatchLine && cat.adult);
+        const checkboxes = cats.map(cat => `<label class="dispatch-cat"><input type="checkbox" data-dispatch-line="${line.id}" data-dispatch-cat="${cat.id}" ${selected.includes(cat.id) ? 'checked' : ''} ${active || completed ? 'disabled' : ''}>${cat.name}</label>`).join('');
         const rewardText = formatDispatchReward(line.reward);
-        const stateText = active ? `进行中 · 剩余 ${Math.ceil(line.remainingHours)} 小时 · 已派遣 ${assigned.length}/3` : completed ? '任务完成，可领取奖励' : `选择 1～3 只成年猫 · 奖励 ${rewardText}`;
+        const stateText = active ? `进行中 · 剩余 ${Math.ceil(line.remainingHours)} 小时 · 已派遣 ${assigned.length}/3` : completed ? '任务完成，可领取奖励' : `已选择 ${selected.length}/3 · 手动选择成年猫 · 奖励 ${rewardText}`;
         return `<div class="dispatch-card"><div class="dispatch-head"><div><strong>${line.label}</strong><small>${line.desc} 时长 ${line.hours} 小时</small></div><span class="dispatch-state">${stateText}</span></div>${active || completed ? '' : `<div class="dispatch-cats">${checkboxes || '<small>暂无可派遣的成年猫</small>'}</div>`}<div style="display:flex;justify-content:flex-end;gap:6px;margin-top:8px">${active ? '' : completed ? `<button class="btn small primary" data-claim-dispatch="${line.id}">领取奖励</button>` : `<button class="btn small primary" data-start-dispatch="${line.id}">开始派遣</button>`}</div></div>`;
       }).join('');
+      root.querySelectorAll('input[data-dispatch-line]').forEach(input => input.addEventListener('change', () => {
+        const lineId = input.dataset.dispatchLine;
+        const selected = [...root.querySelectorAll(`input[data-dispatch-line="${lineId}"]:checked`)].map(item => Number(item.dataset.dispatchCat));
+        if (selected.length > 3) { input.checked = false; toast('每条派遣线最多选择 3 只猫。'); return; }
+        dispatchSelections[lineId] = selected;
+        renderDispatch();
+      }));
       root.querySelectorAll('[data-start-dispatch]').forEach(button => button.addEventListener('click', () => startDispatch(button.dataset.startDispatch)));
       root.querySelectorAll('[data-claim-dispatch]').forEach(button => button.addEventListener('click', () => claimDispatch(button.dataset.claimDispatch)));
     }
     function formatDispatchReward(reward) { const parts=[]; if(reward.coins) parts.push(money(reward.coins)); if(reward.reputation) parts.push(`${reward.reputation} 声望`); Object.entries(reward.food||{}).forEach(([key,value])=>parts.push(`${foodCatalog[key].name}×${value}`)); if(reward.toy) parts.push(`玩具×${reward.toy}`); Object.entries(reward.breeding||{}).forEach(([key,value])=>parts.push(`${breedingCatalog[key].name}×${value}`)); return parts.join(' · '); }
     function startDispatch(id) {
-      const line = getDispatchLine(id); if (!line || line.remainingHours > 0) return; const selected = [...document.querySelectorAll(`[data-dispatch-line="${id}"]:checked`)].map(input => Number(input.dataset.dispatchCat));
+      const line = getDispatchLine(id); if (!line || line.remainingHours > 0) return; const selected = Array.isArray(dispatchSelections[id]) ? dispatchSelections[id].slice() : [];
       if (!selected.length || selected.length > 3) { toast('每条派遣线需要选择 1～3 只成年猫。'); return; }
       const cats = selected.map(catId => state.cats.find(cat => cat.id === catId)).filter(Boolean); if (cats.length !== selected.length || cats.some(cat => !cat.adult || cat.sick || cat.inCafe || cat.dispatchLine || getTreatmentForCat(cat.id))) { toast('所选猫咪当前无法派遣，请重新选择。'); render(); return; }
-      line.catIds = selected; line.remainingHours = line.hours; line.completed = false; line.claimed = false; cats.forEach(cat => { cat.dispatchLine = id; }); addLog(`${line.label}已出发，派遣 ${selected.length} 只猫，预计 ${line.hours} 小时后完成。`); render();
+      line.catIds = selected; line.remainingHours = line.hours; line.completed = false; line.claimed = false; delete dispatchSelections[id]; cats.forEach(cat => { cat.dispatchLine = id; }); addLog(`${line.label}已出发，派遣 ${selected.length} 只猫，预计 ${line.hours} 小时后完成。`); render();
     }
     function advanceDispatch(hours) { ensureDispatchState(); state.dispatch.lines.forEach(line => { if (line.remainingHours > 0) { line.remainingHours = Math.max(0, line.remainingHours - hours); if (line.remainingHours <= 0) { line.completed = true; line.catIds.forEach(id => { const cat = state.cats.find(item => item.id === id); if (cat) cat.dispatchLine = null; }); addLog(`${line.label}已完成，可以领取派遣奖励。`); } } }); }
-    function claimDispatch(id) { const line = getDispatchLine(id); if (!line || !line.completed || line.claimed) return; const reward=line.reward; state.coins += reward.coins || 0; state.reputation += reward.reputation || 0; Object.entries(reward.food||{}).forEach(([key,value])=>{ state.foodInventory[key]=(state.foodInventory[key]||0)+value; }); if(reward.toy) state.currentToy={ type:'ball', uses: toyCatalog.ball.uses }; Object.entries(reward.breeding||{}).forEach(([key,value])=>{ state.breedingInventory[key]=(state.breedingInventory[key]||0)+value; }); line.claimed=true; line.completed=false; line.catIds=[]; addLog(`领取了${line.label}奖励：${formatDispatchReward(reward)}。`); render(); }
+    function claimDispatch(id) { const line = getDispatchLine(id); if (!line || !line.completed || line.claimed) return; const reward=line.reward; state.coins += reward.coins || 0; state.reputation += reward.reputation || 0; Object.entries(reward.food||{}).forEach(([key,value])=>{ state.foodInventory[key]=(state.foodInventory[key]||0)+value; }); if(reward.toy) state.currentToy={ type:'ball', uses: toyCatalog.ball.uses }; Object.entries(reward.breeding||{}).forEach(([key,value])=>{ state.breedingInventory[key]=(state.breedingInventory[key]||0)+value; }); line.claimed=true; line.completed=false; line.catIds=[]; delete dispatchSelections[id]; addLog(`领取了${line.label}奖励：${formatDispatchReward(reward)}。`); render(); }
     function getTreatmentForCat(id) { return state.treatmentRoom?.treatments?.find(item => item.catId === id) || null; }
     function getTreatmentCost(cat) { return 80 + Math.max(0, (Number(cat.quality || 1) - 1) * 15); }
     function sendCatToTreatment(id) {
@@ -1144,7 +1183,7 @@
     }
     function completeTreatment(item) {
       const cat = state.cats.find(x => x.id === item.catId); if (!cat) return;
-      cat.sick = false; cat.sickSinceHours = null; cat.health = clamp(cat.health + 25); cat.mood = clamp(cat.mood + 8); progressTask('treat', 1, 'weekly'); addLog(`${cat.name}完成治疗，健康和心情得到恢复。`);
+      cat.sick = false; cat.sickSinceHours = null; cat.health = clamp(cat.health + 25); cat.mood = clamp(cat.mood + 8); addBond(cat, 2); progressTask('treat', 1, 'weekly'); addLog(`${cat.name}完成治疗，健康和心情得到恢复。`);
     }
     function renderTreatmentRoom() {
       const root = document.getElementById('treatmentRoom'); if (!root) return;
@@ -1238,7 +1277,7 @@
       const foodType = document.getElementById('foodSelect').value; const food = foodCatalog[foodType]; const count = state.cats.length;
       if (!count) { toast('猫舍里还没有猫咪。'); return; }
       if ((state.foodInventory[foodType] || 0) < count) { toast(`${food.name}库存不足，需要 ${count} 份，请先购买。`); return; }
-      state.foodInventory[foodType] -= count; progressTask('feed', 1); state.cats.forEach(cat => { cat.hunger = clamp(cat.hunger - food.hunger); cat.health = clamp(cat.health + food.health); cat.mood = clamp(cat.mood + food.mood); }); addLog(`使用${food.name}照顾了全部 ${count} 只猫咪，消耗 ${count} 份库存。`); render();
+      state.foodInventory[foodType] -= count; progressTask('feed', 1); state.cats.forEach(cat => { cat.hunger = clamp(cat.hunger - food.hunger); cat.health = clamp(cat.health + food.health); cat.mood = clamp(cat.mood + food.mood); addBond(cat, 1); }); addLog(`使用${food.name}照顾了全部 ${count} 只猫咪，消耗 ${count} 份库存，也让大家感受到你的照顾。`); render();
     }
     function cleanRoom() {
       const cost = getCleaningCost();
@@ -1250,7 +1289,7 @@
       render();
     }
     function useToyForPlay() { const toy = toyCatalog[state.currentToy.type]; if (!state.currentToy.uses || state.currentToy.uses <= 0) { toast('当前玩具次数已用完，请购买新玩具。'); return null; } state.currentToy.uses -= 1; return toy; }
-    function playWithAll() { const toy = useToyForPlay(); if (!toy) return; progressTask('play', 1); const tree = countFurniture('tree'); state.cats.forEach(cat => { cat.mood = clamp(cat.mood + toy.mood + tree * 2); cat.health = clamp(cat.health + 2); }); addLog(`使用${toy.name}陪猫咪玩了一会儿，玩具剩余 ${state.currentToy.uses} 次。`); render(); }
+    function playWithAll() { const toy = useToyForPlay(); if (!toy) return; progressTask('play', 1); const tree = countFurniture('tree'); state.cats.forEach(cat => { cat.mood = clamp(cat.mood + toy.mood + tree * 2); cat.health = clamp(cat.health + 2); addBond(cat, 2); }); addLog(`使用${toy.name}陪猫咪玩了一会儿，玩具剩余 ${state.currentToy.uses} 次，大家和你的关系都更亲近了。`); render(); }
     function applyStaffWork(hours) {
       if (!hours) return;
       const cleaner = Number(state.staff.cleaner || 0);
@@ -1328,17 +1367,18 @@
         breedingPlan.remainingHours = Math.max(0, breedingPlan.remainingHours - hours);
         if (breedingPlan.remainingHours <= 0) {
           const success = clamp(breedingPlan.startScore * .7 + (100 - avgHunger) * .3, 20, 96);
-          if (Math.random() * 100 <= success && parentsCats.length === 2) {
-            const [a,b] = parentsCats; const useA = Math.random() < .5; const color = useA ? a.color : b.color; const pattern = Math.random() < .28 ? (a.pattern === b.pattern ? a.pattern : `${a.pattern}混合`) : (Math.random() < .5 ? a.pattern : b.pattern); const personalities = [a.personality, b.personality, '好奇']; const quality = Math.max(1, Math.min(5, Math.round((a.quality + b.quality) / 2 + (breedingPlan.startScore - 70) / 35 + (Math.random() * 1.6 - .8)))); const kitten = { id: Date.now(), name: ['小云','小金','奶糖','芝麻','月饼'][Math.floor(Math.random()*5)], bloodline: a.bloodline === b.bloodline ? a.bloodline : '混合血统', color, pattern, personality: personalities[Math.floor(Math.random()*personalities.length)], quality, adult: false, age: 0, growthHours: 24, health: clamp((a.health+b.health)/2 + (breedingPlan.startScore-70)/5 + (Math.random()*12-6)), mood: clamp((a.mood+b.mood)/2 + 8), hunger: 12, hygiene: getStats().hygiene, value: Math.floor((a.value+b.value)/2 + breedingPlan.startScore + quality * 30), inCafe: false, sick: false, sickSinceHours: null };
+          if ((breedingPlan.firstTime || Math.random() * 100 <= success) && parentsCats.length === 2) {
+            const [a,b] = parentsCats; const useA = Math.random() < .5; const color = useA ? a.color : b.color; const pattern = Math.random() < .28 ? (a.pattern === b.pattern ? a.pattern : `${a.pattern}混合`) : (Math.random() < .5 ? a.pattern : b.pattern); const personalities = [a.personality, b.personality, '好奇']; const quality = Math.max(1, Math.min(5, Math.round((a.quality + b.quality) / 2 + (breedingPlan.startScore - 70) / 35 + (Math.random() * 1.6 - .8)))); const kitten = { id: Date.now(), name: ['小云','小金','奶糖','芝麻','月饼'][Math.floor(Math.random()*5)], bloodline: a.bloodline === b.bloodline ? a.bloodline : '混合血统', color, pattern, personality: personalities[Math.floor(Math.random()*personalities.length)], quality, bond: 8, bondMilestones: [], adult: false, age: 0, growthHours: breedingPlan.firstTime ? 12 : 24, health: clamp((a.health+b.health)/2 + (breedingPlan.startScore-70)/5 + (Math.random()*12-6)), mood: clamp((a.mood+b.mood)/2 + 8), hunger: 12, hygiene: getStats().hygiene, value: Math.floor((a.value+b.value)/2 + breedingPlan.startScore + quality * 30), inCafe: false, sick: false, sickSinceHours: null };
             state.cats.push(kitten); progressTask('breed', 1, 'weekly'); addLog(`${a.name}和${b.name}繁育成功，迎来了${kitten.name}。品质 ${qualityCatalog[quality].name}，初始猫咖收益 ${qualityCatalog[quality].rate} 金币/分钟。`);
           } else addLog(`${parentsCats[0]?.name || '父母猫'}和${parentsCats[1]?.name || '父母猫'}本次繁育未成功，建议下次注意饱腹和环境。`);
+          state.breedingCount = Number(state.breedingCount || 0) + 1;
           breedingPlan = null; state.breedingPlan = null;
         } else state.breedingPlan = breedingPlan;
       }
-      state.coins += reputationIncome; state.hours += hours; state.day = 1 + Math.floor(state.hours / 24); advanceDispatch(hours); progressTask('advance', hours, 'weekly'); advanceTreatments(hours); markSickCats(hours); applyStaffWork(hours);
+      state.coins += reputationIncome; state.hours += hours; advanceEventTasks(hours); state.day = 1 + Math.floor(state.hours / 24); advanceDispatch(hours); progressTask('advance', hours, 'weekly'); advanceTreatments(hours); markSickCats(hours); applyStaffWork(hours);
       const events = []; let choiceEvent = null;
       if (state.roomHygiene < 42 && Math.random() < .55 && state.cats.length) { const sick = state.cats[Math.floor(Math.random() * state.cats.length)]; if (!sick.sick) { sick.health = clamp(sick.health - 10); sick.mood = clamp(sick.mood - 8); events.push(`${sick.name}因为环境脏乱出现轻微不适，健康下降。`); } }
-      if (Math.random() < .32) { choiceEvent = createRandomEvent(); state.pendingEvents.push(choiceEvent); events.push(`随机事件：${choiceEvent.summary}`); }
+      if (Math.random() < .32) { choiceEvent = createRandomEvent(); state.pendingEvents.push(choiceEvent); state.events.push(choiceEvent); events.push(`随机事件：${choiceEvent.summary}`); }
       addLog(`模拟推进了 ${hours} 小时，猫咖新增待收取 ${money(cafeIncome)}。`); events.forEach(addLog); if (hours > 0) showReport(hours, cafeIncome, reputationIncome, events, statsBefore, choiceEvent); render();
     }
 
@@ -1384,10 +1424,11 @@
       const templates = [
         { type: 'photo', summary: '摄影师来猫舍寻找一只适合拍摄的猫。', options: ['安排拍摄 · 获得 180 金币', '让猫咪休息 · 心情提升'] },
         { type: 'stray', summary: '一只流浪猫来到猫舍门口，似乎携带着未知血统。', options: ['收留它 · 花费 70 金币', '送往救助站 · 获得 60 金币'] },
-        { type: 'loan', summary: '常客提出高价借展一只招牌猫。', options: ['借展招牌猫 · 获得 220 金币', '保留猫舍阵容 · 心情提升'] }
+        { type: 'loan', summary: '常客提出高价借展一只招牌猫。', options: ['借展招牌猫 · 获得 220 金币', '保留猫舍阵容 · 心情提升'] },
+        { type: 'exhibition', summary: '邻城宠物展想雇佣一只猫参加展会，需要你派遣猫咪前往。', options: ['选择一只猫派遣 · 8 小时后获得 260 金币和 4 声望', '婉拒合作 · 保留猫舍阵容'] }
       ];
       const template = templates[Math.floor(Math.random() * templates.length)];
-      return { id: `event-${Date.now()}-${Math.floor(Math.random() * 100000)}`, type: template.type, summary: template.summary, options: template.options.map(label => ({ label })), createdDay: state.day, targetCatId: best?.id || null };
+      return { id: `event-${Date.now()}-${Math.floor(Math.random() * 100000)}`, type: template.type, summary: template.summary, options: template.options.map(label => ({ label })), createdDay: state.day, targetCatId: best?.id || null, status: 'pending' };
     }
     function resolveRandomEvent(event, index) {
       if (!event) return false;
@@ -1401,7 +1442,7 @@
         if (index === 0) {
           if (state.coins < 70) { toast('金币不足，暂时无法收留流浪猫。'); return false; }
           state.coins -= 70;
-          state.cats.push({ id: Date.now(), name: '小客人', bloodline: '未知系', color: '灰', pattern: '虎斑', personality: '好奇', quality: 1, adult: true, health: 68, mood: 62, hunger: 30, hygiene: 55, value: 180, inCafe: false, sick: false });
+          state.cats.push({ id: Date.now(), name: '小客人', bloodline: '未知系', color: '灰', pattern: '虎斑', personality: '好奇', quality: 1, bond: 4, bondMilestones: [], adult: true, health: 68, mood: 62, hunger: 30, hygiene: 55, value: 180, inCafe: false, sick: false });
           addLog('收留了小客人，建议尽快安排隔离和体检。');
         } else { state.coins += 60; state.reputation += 2; addLog('联系救助站接走流浪猫，获得 60 金币和 2 点声望。'); }
         return true;
@@ -1411,22 +1452,68 @@
         else { state.cats.forEach(cat => cat.mood = clamp(cat.mood + 3)); addLog('保留了猫舍阵容，猫咪们获得了额外陪伴。'); }
         return true;
       }
+      if (event.type === 'exhibition' && index === 1) { addLog('婉拒了展会雇佣，猫咪留在猫舍休息。'); return true; }
       return false;
     }
+    function advanceEventTasks(hours) {
+      if (!hours || !Array.isArray(state.events)) return;
+      state.events.filter(event => event.status === 'active' && event.type === 'exhibition').forEach(event => {
+        event.remainingHours = Math.max(0, Number(event.remainingHours || 0) - hours);
+        if (event.remainingHours > 0) return;
+        const cat = state.cats.find(item => item.id === event.dispatchCatId);
+        if (cat) cat.dispatchLine = null;
+        state.coins += 260; state.reputation += 4; event.status = 'resolved'; event.result = `展会合作完成，${cat?.name || '派遣猫咪'}带回 260 金币和 4 点声望。`;
+        addLog(event.result);
+      });
+    }
     function removePendingEvent(id) { state.pendingEvents = state.pendingEvents.filter(event => event.id !== id); }
+    function markEventResolved(event, result) {
+      event.status = 'resolved'; event.result = result; removePendingEvent(event.id);
+    }
+    function openEventCatSelector(eventId) {
+      const event = state.events.find(item => item.id === eventId); if (!event || event.status !== 'pending') return;
+      const cats = state.cats.filter(cat => cat.adult && !cat.sick && !cat.inCafe && !cat.dispatchLine && !getTreatmentForCat(cat.id));
+      selectorMode = `event-${event.id}`;
+      document.getElementById('modalTitle').textContent = '选择参加展会的猫咪';
+      document.getElementById('modalIntro').textContent = '选择 1 只成年且空闲的猫咪。派遣期间不能上猫咖、繁育或出售，8 小时后自动结算报酬。';
+      document.getElementById('modalList').className = 'selector-list';
+      document.getElementById('modalList').innerHTML = cats.length ? cats.map(cat => `<li class="selector-option"><button class="selector-btn" data-event-cat="${cat.id}"><span class="selector-main"><span class="selector-avatar">🐈</span><span class="selector-name"><strong>${cat.name}</strong><small>${cat.bloodline} · ${cat.color}${cat.pattern} · 健康 ${clamp(cat.health)} · 心情 ${clamp(cat.mood)}</small></span></span><span class="selector-reason">派遣 8 小时</span></button></li>`).join('') : '<li class="notice">当前没有可派遣的成年猫，请先结束猫咖、治疗或其他派遣。</li>';
+      document.querySelectorAll('[data-event-cat]').forEach(button => button.addEventListener('click', () => startExhibitionEvent(event.id, Number(button.dataset.eventCat))));
+      ['modalCatFeed','modalCatPlay','modalCatRename','modalCatTreat','modalFoodSelect','modalToySelect','catProgressPreview','modalChoiceA','modalChoiceB'].forEach(id => { document.getElementById(id).style.display = 'none'; });
+      document.getElementById('closeModal').textContent = '关闭'; document.getElementById('modalOverlay').style.display = 'grid';
+    }
+    function startExhibitionEvent(eventId, catId) {
+      const event = state.events.find(item => item.id === eventId); const cat = state.cats.find(item => item.id === catId);
+      if (!event || !cat || event.status !== 'pending' || !cat.adult || cat.sick || cat.inCafe || cat.dispatchLine || getTreatmentForCat(cat.id)) { toast('这只猫当前无法参加展会，请重新选择。'); return; }
+      event.status = 'active'; event.dispatchCatId = cat.id; event.remainingHours = 8; cat.dispatchLine = `event:${event.id}`; removePendingEvent(event.id); pendingChoice = null;
+      addLog(`${cat.name}已被派往邻城宠物展，8 小时后结算雇佣报酬。`); closeModal(); render();
+    }
     function resolvePendingEvent(id, index) {
-      const event = state.pendingEvents.find(item => item.id === id); if (!event) return;
+      const event = state.events.find(item => item.id === id); if (!event || event.status !== 'pending') return;
+      if (event.type === 'exhibition' && index === 0) { openEventCatSelector(event.id); return; }
       if (!resolveRandomEvent(event, index)) return;
-      removePendingEvent(id);
+      markEventResolved(event, index === 0 ? '已接受事件安排。' : '已婉拒事件安排。');
       if (pendingChoice && pendingChoice.id === id) pendingChoice = null;
       document.getElementById('modalOverlay').style.display = 'none';
       render();
     }
     function renderPendingEvents() {
       const root = document.getElementById('pendingEvents'); if (!root) return;
-      if (!state.pendingEvents.length) { root.innerHTML = ''; return; }
-      root.innerHTML = `<div style="color:var(--muted);font-size:11px;font-weight:700">待处理事件 · ${state.pendingEvents.length}</div>` + state.pendingEvents.map(event => `<div class="pending-event"><div class="pending-event-head"><div class="pending-event-title">${event.summary}</div><span class="pending-event-meta">第 ${event.createdDay || state.day} 天</span></div><div class="pending-event-actions">${event.options.map((option, index) => `<button class="btn small ${index === 0 ? 'primary' : ''}" data-event-id="${event.id}" data-event-choice="${index}">${option.label}</button>`).join('')}</div></div>`).join('');
-      root.querySelectorAll('[data-event-id]').forEach(button => button.addEventListener('click', () => resolvePendingEvent(button.dataset.eventId, Number(button.dataset.eventChoice))));
+      const events = (state.events || []).slice(0, 12); if (!events.length) { root.innerHTML = '<div class="notice" style="border-top:0;padding-top:0">推进时间后可能触发事件，触发过的事件会保存在这里。</div>'; return; }
+      const label = { pending: '待处理', active: '进行中', resolved: '已完成' };
+      root.innerHTML = `<div style="color:var(--muted);font-size:11px;font-weight:700">事件记录 · ${events.length}</div>` + events.map(event => `<div class="pending-event" data-open-event="${event.id}" style="cursor:pointer"><div class="pending-event-head"><div class="pending-event-title">${event.summary}</div><span class="event-status ${event.status}">${label[event.status] || '已记录'}</span></div><div class="pending-event-meta">第 ${event.createdDay || state.day} 天 · 点击查看详情</div>${event.status === 'pending' ? `<div class="pending-event-actions">${event.options.map((option, index) => `<button class="btn small ${index === 0 ? 'primary' : ''}" data-event-id="${event.id}" data-event-choice="${index}">${option.label}</button>`).join('')}</div>` : event.status === 'active' ? `<div class="pending-event-meta" style="margin-top:7px;color:#8c5fbd">已派遣猫咪 · 剩余 ${Math.ceil(event.remainingHours || 0)} 小时</div>` : `<div class="pending-event-meta" style="margin-top:7px;color:#4a9460">${event.result || '事件已处理'}</div>`}</div>`).join('');
+      root.querySelectorAll('[data-open-event]').forEach(card => card.addEventListener('click', event => { if (!event.target.closest('button')) openEventDetail(card.dataset.openEvent); }));
+      root.querySelectorAll('[data-event-id]').forEach(button => button.addEventListener('click', event => { event.stopPropagation(); resolvePendingEvent(button.dataset.eventId, Number(button.dataset.eventChoice)); }));
+    }
+    function openEventDetail(id) {
+      const event = state.events.find(item => item.id === id); if (!event) return;
+      document.getElementById('modalTitle').textContent = '事件详情'; document.getElementById('modalIntro').textContent = `第 ${event.createdDay || state.day} 天触发 · ${event.status === 'pending' ? '等待你的选择' : event.status === 'active' ? '任务进行中' : '事件已完成'}`;
+      const detail = [event.summary, event.status === 'active' ? `当前剩余 ${Math.ceil(event.remainingHours || 0)} 小时` : '', event.result || ''].filter(Boolean);
+      document.getElementById('modalList').className = ''; document.getElementById('modalList').innerHTML = detail.map(item => `<li>${item}</li>`).join('');
+      ['modalCatFeed','modalCatPlay','modalCatRename','modalCatTreat','modalFoodSelect','modalToySelect','catProgressPreview'].forEach(item => { document.getElementById(item).style.display = 'none'; });
+      const choiceA = document.getElementById('modalChoiceA'); const choiceB = document.getElementById('modalChoiceB');
+      if (event.status === 'pending') { choiceA.style.display = 'inline-block'; choiceB.style.display = 'inline-block'; choiceA.textContent = event.options[0]?.label || '接受'; choiceB.textContent = event.options[1]?.label || '暂不处理'; pendingChoice = event; } else { choiceA.style.display = 'none'; choiceB.style.display = 'none'; pendingChoice = null; }
+      document.getElementById('closeModal').textContent = '关闭'; document.getElementById('modalOverlay').style.display = 'grid';
     }
     function chooseEvent(index) {
       if (!pendingChoice) return;
@@ -1439,8 +1526,9 @@
       if (!a || !b) { toast('父母选择已失效，请重新选择两只猫。'); parents = []; render(); return; }
       if ([a,b].some(cat => cat.inCafe)) { toast('父母猫正在猫咖营业，请先撤下后再安排繁育。'); return; }
       if ([a,b].some(cat => cat.health < 55 || cat.mood < 45)) { toast('父母猫的健康或心情太低，先照顾一段时间吧。'); return; }
-      breedingPlan = { parents: [a.id, b.id], remainingHours: getBreedingHours(), startScore: stats.breeding };
-      state.breedingPlan = breedingPlan; a.mood = clamp(a.mood - 6); b.mood = clamp(b.mood - 6); parents = []; addLog(`${a.name}和${b.name}进入繁育期，预计 ${getBreedingHours()} 小时后迎来幼猫。`); render();
+      const firstTime = state.breedingCount < 1;
+      breedingPlan = { parents: [a.id, b.id], remainingHours: getBreedingHours(), startScore: stats.breeding, firstTime };
+      state.breedingPlan = breedingPlan; a.mood = clamp(a.mood - 6); b.mood = clamp(b.mood - 6); parents = []; addLog(`${a.name}和${b.name}进入繁育期，预计 ${getBreedingHours()} 小时后迎来幼猫${firstTime ? '（首次繁育有新手保底）' : ''}。`); render();
     }
     function cancelBreed() {
       if (!breedingPlan) return;
@@ -1465,7 +1553,7 @@
       accounts[currentAccount].state = createDefaultState();
       writeAccounts(accounts);
       state = hydrateAccountState(accounts[currentAccount].state);
-      breedingPlan = null; parents = []; placementMode = null;
+      breedingPlan = null; parents = []; placementMode = null; dispatchSelections = {};
       addLog('已重置当前账号的猫舍进度。'); saveState(); render();
     }
     document.getElementById('feedBtn').addEventListener('click', feedAll);
