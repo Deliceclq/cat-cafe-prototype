@@ -71,7 +71,9 @@
     .furniture p { min-height: 30px; margin-top: 3px; color: var(--muted); font-size: 11px; line-height: 1.35; }
     .furniture .cost { display: block; margin: 8px 0; color: #9a6d20; font-size: 12px; font-weight: 700; }
     .furniture .level { display: block; margin-top: 3px; color: var(--pink-deep); font-size: 11px; font-weight: 700; }
-    .furniture .furniture-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .furniture .effect { display: block; margin-top: 7px; color: #4d7d67; font-size: 10px; line-height: 1.45; }
+    .furniture .next-effect { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; line-height: 1.45; }
+    .furniture .effect { display: block; margin-top: 5px; color: #5e7669; font-size: 11px; line-height: 1.45; }`r`n    .furniture .effect.next { color: #a46c2c; }`r`n    .furniture .furniture-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
     .cat-list { display: grid; gap: 10px; padding: 0 20px 20px; }
     .cat { padding: 13px; border: 1px solid var(--line); border-radius: 17px; background: #fff; }
     .cat.selected-a { border-color: var(--pink); box-shadow: 0 0 0 2px rgba(239,142,174,.18); }
@@ -424,7 +426,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '1.1.1';
+    const APP_VERSION = '1.1.2';
     const STORAGE_KEY = 'cat-house-prototype-v1';
     const CAFE_OFFLINE_CAP_MINUTES = 12 * 60;
     const CAFE_OFFLINE_REPORT_THRESHOLD_MINUTES = 1;
@@ -752,6 +754,18 @@
     function getUnplacedFurniture(type) { return Math.max(0, getOwnedFurniture(type) - countFurniture(type)); }
     function getFacilityLevel(type) { return Math.max(1, Math.min(3, Number(state.facilityLevels[type] || 1))); }
     function getFacilityPower(type) { return [1, 1.22, 1.48][getFacilityLevel(type) - 1]; }
+    function getFacilityPowerAtLevel(level) { return [1, 1.22, 1.48][Math.max(1, Math.min(3, Number(level) || 1)) - 1]; }
+    function getFurnitureEffectText(type, level = getFacilityLevel(type)) {
+      const power = getFacilityPowerAtLevel(level);
+      const percent = value => `${Number(value * 100).toFixed(1).replace(/\.0$/, '')}%`;
+      if (type === 'litter') return `卫生评分 +${(8 * power).toFixed(1).replace(/\.0$/, '')}/个 · 卫生消耗减缓 ${percent(.08 * power)}/个`;
+      if (type === 'tree') return `心情评分 +${(6 * power).toFixed(1).replace(/\.0$/, '')}/个`;
+      if (type === 'bed') return `舒适容量 +${(2 * power).toFixed(1).replace(/\.0$/, '')}/个 · 心情 +${(2 * power).toFixed(1).replace(/\.0$/, '')}/个`;
+      if (type === 'cleaner') { const factor = Math.max(.3, .65 - level * .08); return `卫生评分 +${(14 * power).toFixed(1).replace(/\.0$/, '')}/个 · 卫生下降速度降低 ${percent(1 - factor)}`; }
+      if (type === 'nursery') return `舒适容量 +${(2 * power).toFixed(1).replace(/\.0$/, '')}/个 · 幼猫成长速度 +${percent(.35 * power)}`;
+      if (type === 'display') return `猫咖氛围 +${percent(.06 * power)}/个`;
+      return '提升猫舍经营效果';
+    }
     function getUpgradeCost(type) { const level = getFacilityLevel(type); return furnitureCatalog[type].upgrades[level] || 0; }
     function getPlacementCost(type) { return Math.floor(furnitureCatalog[type].cost * (1 + (getFacilityLevel(type) - 1) * .25)); }
     function getGridSize() { return state.roomLevel === 1 ? 24 : state.roomLevel === 2 ? 30 : 36; }
@@ -964,8 +978,10 @@
         const level = getFacilityLevel(key); const upgradeCost = getUpgradeCost(key); const placed = countFurniture(key);
         const owned = getOwnedFurniture(key); const unplaced = getUnplacedFurniture(key);
         if (ownedOnly && owned <= 0) return;
+        const currentEffect = getFurnitureEffectText(key, level);
+        const nextEffect = level >= 3 ? '已达到最高效果' : `升级后 · ${getFurnitureEffectText(key, level + 1)}`;
         const upgradeButton = `<button class="btn small" ${level >= 3 || !placed ? 'disabled' : ''}>${level >= 3 ? '已满级' : placed ? `升级 ${money(upgradeCost)}` : '先摆放'}</button>`;
-        card.innerHTML = `<div class="emoji">${item.emoji}</div><h3>${item.name}</h3><p>${item.desc}</p><span class="level">已拥有 ×${owned} · 已摆放 ${placed} · 可摆放 ${unplaced}</span>${ownedOnly ? '<span class="cost">来自我的物品</span>' : `<span class="cost">${money(item.cost)} / 件</span>`}<div class="furniture-actions">${ownedOnly ? `<button class="btn small ${placementMode === key ? 'primary' : ''}" ${unplaced <= 0 ? 'disabled' : ''}>${unplaced <= 0 ? '已全部摆放' : placementMode === key ? '点击空白格' : '选择摆放'}</button>${upgradeButton}` : `<button class="btn small primary" data-shop-detail-kind="furniture" data-shop-detail-key="${key}">查看购买详情</button>`}</div>`;
+        card.innerHTML = `<div class="emoji">${item.emoji}</div><h3>${item.name}</h3><p>${item.desc}</p><span class="level">设施等级 Lv.${level} · 已拥有 ×${owned} · 已摆放 ${placed} · 可摆放 ${unplaced}</span><span class="effect">当前效果 · ${currentEffect}</span><span class="next-effect">${nextEffect}</span>${ownedOnly ? '<span class="cost">来自我的物品</span>' : `<span class="cost">${money(item.cost)} / 件</span>`}<div class="furniture-actions">${ownedOnly ? `<button class="btn small ${placementMode === key ? 'primary' : ''}" ${unplaced <= 0 ? 'disabled' : ''}>${unplaced <= 0 ? '已全部摆放' : placementMode === key ? '点击空白格' : '选择摆放'}</button>${upgradeButton}` : `<button class="btn small primary" data-shop-detail-kind="furniture" data-shop-detail-key="${key}">查看购买详情</button>`}</div>`;
         const buttons = card.querySelectorAll('button');
         if (ownedOnly) buttons[0].addEventListener('click', () => { placementMode = placementMode === key ? null : key; render(); });
         else buttons[0].addEventListener('click', () => openShopPurchase('furniture', key));
@@ -1055,7 +1071,9 @@
       if (!countFurniture(type)) { toast('先摆放一个设施，再进行升级。'); return; }
       if (state.coins < cost) { toast('金币不够，先通过展示、卖猫或推进时间获得收入。'); return; }
       settleCafeIncome();
-      state.coins -= cost; progressTask('buy', 1); state.facilityLevels[type] = level + 1; addLog(`${furnitureCatalog[type].name}升级到 Lv.${level + 1}，花费 ${money(cost)}。`); render();
+      state.coins -= cost; progressTask('buy', 1); state.facilityLevels[type] = level + 1;
+      const item = furnitureCatalog[type]; const effect = getFurnitureEffectText(type, level + 1);
+      addLog(`${item.name}升级到 Lv.${level + 1}，花费 ${money(cost)}。当前效果：${effect}`); render(); toast(`${item.name}已升级到 Lv.${level + 1} · ${effect}`);
     }
     function expandRoom() {
       if (state.roomLevel >= 3) { toast('猫舍已经达到当前原型的最高等级。'); return; }
