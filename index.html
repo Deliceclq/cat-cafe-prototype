@@ -108,7 +108,7 @@
     .cat-top h3 { font-size: 14px; }
     .cat-top p { margin-top: 2px; color: var(--muted); font-size: 11px; }
     .cat-growth { margin-top: 4px; color: #8d7180; font-size: 11px; }
-    .cat-trait { display:inline-block; margin-top:4px; padding:2px 7px; border:1px solid currentColor; border-radius:999px; background:#fff8f2; font-size:10px; font-weight:700; }
+    .cat-trait { display:inline-block; margin-top:4px; margin-right:4px; padding:2px 7px; border:1px solid currentColor; border-radius:999px; background:#fff8f2; font-size:10px; font-weight:700; }
     .cat-trait-desc { margin-top:3px; color:var(--muted); font-size:10px; line-height:1.35; }
     .cat-preference { margin-top: 4px; color: #9b7b68; font-size: 10px; line-height: 1.35; }
     .cat-status { display: inline-block; margin-left: 5px; padding: 2px 6px; border-radius: 999px; background: #fde4e4; color: #b34d59; font-size: 10px; font-weight: 700; }
@@ -371,8 +371,8 @@
         </div>
 
         <div class="card">
-          <div class="section-head"><div><h2>宠物市场</h2><p>每天刷新 6 只精选猫，也可以免费收留流浪猫</p></div><button class="btn small" id="refreshMarketBtn">刷新市场</button></div>
-          <div class="market-subhead"><span>今日精选</span><small id="marketRefreshText">每日 0:00 刷新</small></div>
+          <div class="section-head"><div><h2>宠物市场</h2><p>每天可免费刷新 1 次，之后可用金币递增刷新，最多额外 10 次</p></div><button class="btn small" id="refreshMarketBtn">刷新市场</button></div>
+          <div class="market-subhead"><span>今日精选</span><small id="marketRefreshText">每日免费刷新 1 次</small></div>
           <div id="marketList" class="market-grid"></div>
           <div class="market-subhead" style="padding-top:8px;border-top:1px solid var(--line)"><span>流浪猫收容区</span><small>随机出现，可免费领养</small></div>
           <div id="strayList" class="market-grid"></div>
@@ -469,11 +469,13 @@
   </div>
 
   <script>
-    const APP_VERSION = '1.4.0';
+    const APP_VERSION = '1.5.0';
     const STORAGE_KEY = 'cat-house-prototype-v1';
     const CAFE_OFFLINE_CAP_MINUTES = 12 * 60;
     const CAFE_OFFLINE_REPORT_THRESHOLD_MINUTES = 1;
     const CAFE_BONUS_SLOT_CAP = 3;
+    const MARKET_PAID_REFRESH_LIMIT = 10;
+    const MARKET_REFRESH_BASE_COST = 100;
     const ACCOUNT_KEY = 'cat-house-accounts-v1';
     const SESSION_KEY = 'cat-house-session-v1';
     const ACCOUNT_MIGRATION_KEY = 'cat-house-accounts-migrated-v1';
@@ -647,6 +649,7 @@
     function getCatTraits(cat) { ensureCatTraits(cat); return cat.traits.map(id => traitCatalog[id]).filter(Boolean); }
     function getCatTrait(cat) { return getCatTraits(cat)[0] || traitCatalog.easyCare; }
     function getCatTraitText(cat) { return getCatTraits(cat).map(trait => `${trait.label} · ${trait.desc}`).join('；'); }
+    function getCatTraitBadges(cat) { const traits = getCatTraits(cat); return traits.length ? traits.map(trait => `<span class="cat-trait" style="color:${trait.color}">${trait.label}</span>`).join('') : '<span class="cat-trait">暂无标签</span>'; }
     function getCatTraitBonus(cat, key) { return getCatTraits(cat).reduce((sum, trait) => sum + Number(trait[key] || 0), 0); }
     function averageTraitValue(key) { return state.cats.length ? state.cats.reduce((sum, cat) => sum + getCatTraitBonus(cat, key), 0) / state.cats.length : 0; }
     function makeInheritedTrait(a, b, quality, seed) { const candidates = [...new Set([...(a?.traits || [a?.trait]), ...(b?.traits || [b?.trait])])].filter(id => traitCatalog[id] && traitCatalog[id].minQuality <= quality && (traitPoolsByQuality[quality] || []).includes(id)); return candidates.length && traitSeedValue(seed) % 100 < 65 ? candidates[traitSeedValue(`${seed}-trait`) % candidates.length] : makeCatTrait(seed, quality); }
@@ -739,6 +742,9 @@
     state.market.featured = Array.isArray(state.market.featured) ? state.market.featured : [];
     state.market.strays = Array.isArray(state.market.strays) ? state.market.strays : [];
     state.market.initialized = Boolean(state.market.initialized);
+    state.market.refreshDay = Number(state.market.refreshDay || state.market.day || 0);
+    state.market.freeRefreshUsed = Boolean(state.market.freeRefreshUsed || (state.market.initialized && state.market.day === state.day));
+    state.market.paidRefreshes = Math.max(0, Math.min(MARKET_PAID_REFRESH_LIMIT, Number(state.market.paidRefreshes || 0)));
     // Older saves may contain generated stock without the newer initialized flag.
     // Treat that stock as an already-open market so loading a save never discards it.
     if (!state.market.initialized && (Number(state.market.day) > 0 || state.market.featured.length || state.market.strays.length)) state.market.initialized = true;
@@ -815,6 +821,9 @@
       next.market.featured = Array.isArray(next.market.featured) ? next.market.featured : [];
       next.market.strays = Array.isArray(next.market.strays) ? next.market.strays : [];
       next.market.initialized = Boolean(next.market.initialized || next.market.day || next.market.featured.length || next.market.strays.length);
+      next.market.refreshDay = Number(next.market.refreshDay || next.market.day || 0);
+      next.market.freeRefreshUsed = Boolean(next.market.freeRefreshUsed || (next.market.initialized && next.market.day === next.day));
+      next.market.paidRefreshes = Math.max(0, Math.min(MARKET_PAID_REFRESH_LIMIT, Number(next.market.paidRefreshes || 0)));
       next.dispatch.lines.forEach(line => { line.catIds = Array.isArray(line.catIds) ? line.catIds.map(Number) : []; line.remainingHours = Number(line.remainingHours || 0); line.completed = Boolean(line.completed); line.claimed = Boolean(line.claimed); });
       next.cats.forEach((cat, index) => {
         ensureCatPreferences(cat, index);
@@ -1037,16 +1046,48 @@
         price: stray ? 0 : Math.floor(baseValue * (1.15 + quality * .12))
       };
     }
-    function ensureMarketStock(force = false) {
-      if (!state.market) state.market = { day: 0, featured: [], strays: [], initialized: false };
-      if (!state.market.initialized && !force) return false;
-      if (state.market.day === state.day && state.market.initialized) return true;
-      state.market = { day: state.day, featured: [], strays: [], initialized: true };
-      for (let i = 0; i < 6; i += 1) state.market.featured.push(createMarketCat(i));
+    function ensureMarketDay() {
+      if (!state.market) state.market = { day: 0, featured: [], strays: [], initialized: false, refreshDay: 0, freeRefreshUsed: false, paidRefreshes: 0 };
+      if (Number(state.market.refreshDay) !== Number(state.day)) {
+        state.market.refreshDay = state.day;
+        state.market.freeRefreshUsed = false;
+        state.market.paidRefreshes = 0;
+      }
+      state.market.paidRefreshes = Math.max(0, Math.min(MARKET_PAID_REFRESH_LIMIT, Number(state.market.paidRefreshes || 0)));
+      return state.market;
+    }
+    function getMarketRefreshCost() {
+      const market = ensureMarketDay();
+      return market.freeRefreshUsed ? MARKET_REFRESH_BASE_COST * (market.paidRefreshes + 1) : 0;
+    }
+    function ensureMarketStock() {
+      const market = ensureMarketDay();
+      return Boolean(market.initialized && Number(market.day) === Number(state.day));
+    }
+    function populateMarketStock() {
+      const market = ensureMarketDay();
+      market.day = state.day;
+      market.initialized = true;
+      market.featured = [];
+      market.strays = [];
+      for (let i = 0; i < 6; i += 1) market.featured.push(createMarketCat(i));
       const strayCount = 2 + Math.floor(Math.random() * 2);
-      for (let i = 0; i < strayCount; i += 1) state.market.strays.push(createMarketCat(i, true));
-      addLog(`第 ${state.day} 天宠物市场已刷新，今日有 6 只精选猫和 ${strayCount} 只流浪猫。`);
-      return true;
+      for (let i = 0; i < strayCount; i += 1) market.strays.push(createMarketCat(i, true));
+      return strayCount;
+    }
+    function refreshMarket() {
+      const market = ensureMarketDay();
+      const paid = Boolean(market.freeRefreshUsed);
+      if (paid && market.paidRefreshes >= MARKET_PAID_REFRESH_LIMIT) { toast('今天的市场刷新次数已用完，明天可再次免费刷新。'); return; }
+      const cost = getMarketRefreshCost();
+      if (cost > 0 && state.coins < cost) { toast(`刷新市场需要 ${money(cost)}，金币不足。`); return; }
+      if (cost > 0) state.coins -= cost;
+      market.freeRefreshUsed = true;
+      if (paid) market.paidRefreshes += 1;
+      const strayCount = populateMarketStock();
+      addLog(`第 ${state.day} 天宠物市场${cost > 0 ? `花费 ${money(cost)} ` : '免费'}刷新，今日有 6 只精选猫和 ${strayCount} 只流浪猫。`);
+      render();
+      toast(cost > 0 ? `市场已刷新，消耗 ${money(cost)}。` : '市场已免费刷新。');
     }
     function marketCatData(cat) {
       const copy = { ...cat }; delete copy.price; delete copy.id;
@@ -1064,13 +1105,16 @@
        const adopted = marketCatData(cat); adopted.sick = Boolean(cat.sick); state.cats.push(adopted); state.market.strays.splice(index, 1); state.reputation += 2; progressTask('market', 1, 'weekly'); addLog(`从流浪猫收容区免费领养了${cat.name}，它加入了猫舍。初始状态较弱，需要照护恢复。`); render();
     }
     function renderMarket() {
+      const market = ensureMarketDay();
       const unlocked = ensureMarketStock();
       const list = document.getElementById('marketList'); const strayList = document.getElementById('strayList'); if (!list || !strayList) return;
       if (!unlocked) {
-        list.innerHTML = '<div class="notice">宠物市场尚未解锁，点击上方“刷新市场”查看今日货源。</div>';
-        strayList.innerHTML = '<div class="notice">刷新市场后会出现可免费领养的流浪猫。</div>';
-        const refresh = document.getElementById('refreshMarketBtn'); if (refresh) { refresh.textContent = '刷新市场'; refresh.disabled = false; }
-        const notice = document.getElementById('marketNotice'); if (notice) notice.innerHTML = '<strong>市场未开放</strong> 首次进入需要手动刷新一次，之后每天自动更新。';
+        const firstOpen = !market.initialized;
+        list.innerHTML = `<div class="notice">${firstOpen ? '宠物市场尚未解锁，点击上方“免费刷新市场”查看今日货源。' : '今日市场尚未刷新，点击上方按钮免费刷新后查看货源。'}</div>`;
+        strayList.innerHTML = `<div class="notice">${firstOpen ? '免费刷新后会出现可免费领养的流浪猫。' : '刷新后会出现今日可免费领养的流浪猫。'}</div>`;
+        const refresh = document.getElementById('refreshMarketBtn'); if (refresh) { refresh.textContent = '免费刷新市场'; refresh.disabled = false; }
+        const refreshText = document.getElementById('marketRefreshText'); if (refreshText) refreshText.textContent = `第 ${state.day} 天 · 今日免费刷新可用`;
+        const notice = document.getElementById('marketNotice'); if (notice) notice.innerHTML = '<strong>市场提示</strong> 每天可免费刷新 1 次，之后还能使用金币刷新，最多额外 10 次。';
         return;
       }
        const card = (cat, stray = false) => { const q = qualityCatalog[cat.quality]; return `<div class="market-card ${stray ? 'stray' : ''}"><div class="market-top"><div class="market-avatar">${stray ? '🐾' : '🐈'}</div><div><h3>${cat.name}</h3><p>${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality}</p></div></div><div class="quality" style="color:${q.color}"><span class="quality-dots">${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}</span> ${q.name} · ${q.rate} 金币/分钟</div><span class="cat-trait" style="color:${getCatTrait(cat).color}">${getCatTrait(cat).label}</span><p>健康 ${clamp(cat.health)} · 饱腹 ${clamp(100-cat.hunger)} · 心情 ${clamp(cat.mood)}${cat.sick ? ' · 生病' : ''} · ${stray ? '需要投入资源照护' : '稀有市场货源'}</p><div class="market-price"><span>${stray ? '免费领养' : money(cat.price)}</span><div class="market-actions"><button class="btn small ${stray ? 'green' : 'primary'}" data-market-${stray ? 'adopt' : 'buy'}="${cat.id}">${stray ? '免费领养' : '购买'}</button></div></div></div>`; };
@@ -1078,9 +1122,9 @@
       strayList.innerHTML = state.market.strays.length ? state.market.strays.map(cat => card(cat, true)).join('') : '<div class="notice">今天的流浪猫都找到新家了，明天再来看看吧。</div>';
       list.querySelectorAll('[data-market-buy]').forEach(button => button.addEventListener('click', () => buyMarketCat(button.dataset.marketBuy)));
       strayList.querySelectorAll('[data-market-adopt]').forEach(button => button.addEventListener('click', () => adoptStray(button.dataset.marketAdopt)));
-      const refreshText = document.getElementById('marketRefreshText'); if (refreshText) refreshText.textContent = `第 ${state.day} 天 · 每日刷新 6 只`;
-       const refresh = document.getElementById('refreshMarketBtn'); if (refresh) { refresh.textContent = '每日刷新'; refresh.disabled = true; }
-      const notice = document.getElementById('marketNotice'); if (notice) notice.innerHTML = `<strong>市场提示</strong> 精选猫售价与品质、血统有关，购买后可安排上岗或参与繁育。每天进入新的一天时自动刷新。`;
+      const refreshText = document.getElementById('marketRefreshText'); if (refreshText) refreshText.textContent = `第 ${state.day} 天 · 今日已刷新 · 付费刷新 ${market.paidRefreshes}/${MARKET_PAID_REFRESH_LIMIT}`;
+      const refresh = document.getElementById('refreshMarketBtn'); if (refresh) { refresh.disabled = market.paidRefreshes >= MARKET_PAID_REFRESH_LIMIT; refresh.textContent = refresh.disabled ? '今日刷新已用完' : `金币刷新 · ${money(getMarketRefreshCost())}`; }
+      const notice = document.getElementById('marketNotice'); if (notice) notice.innerHTML = `<strong>市场提示</strong> 精选猫售价与品质、血统有关。每天免费刷新 1 次，之后可用金币递增刷新，今日还可付费刷新 ${Math.max(0, MARKET_PAID_REFRESH_LIMIT - market.paidRefreshes)} 次。`;
     }
     function rememberEncyclopedia() {
       state.cats.forEach(cat => {
@@ -1386,7 +1430,7 @@
         const treatment = getTreatmentForCat(cat.id); const dispatch = getDispatchForCat(cat.id);
         const status = getCatStatusLabels(cat).map(item => `<span class="cat-status ${item.className}">${item.label}</span>`).join('');
         const sellLabel = cat.sick ? (treatment ? '治疗中' : '送入治疗室') : dispatch ? '派遣中' : locked ? '繁育锁定中' : '出售';
-        card.innerHTML = `<div class="cat-top"><div class="cat-avatar">${cat.adult ? '🐈' : '🐾'}</div><div><h3>${cat.name}${status}</h3><p>${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality} · ${adultText}</p><div class="quality" style="color:${q.color}"><span class="quality-dots">${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}</span> ${q.name} · ${q.rate} 金币/分钟</div><span class="cat-trait" style="color:${getCatTrait(cat).color}">${getCatTrait(cat).label}</span>${growth}<div class="cat-preference">${getCatPreferenceText(cat)}</div></div><div class="cat-actions"><button class="btn small" ${locked || dispatch || (cat.sick && Boolean(treatment)) ? 'disabled' : ''}>${sellLabel}</button></div></div><div class="cat-bars"><div><div class="mini-label"><span>健康</span><b>${clamp(cat.health)}</b></div><div class="bar green"><i style="width:${clamp(cat.health)}%"></i></div></div><div><div class="mini-label"><span>心情</span><b>${clamp(cat.mood)}</b></div><div class="bar pink"><i style="width:${clamp(cat.mood)}%"></i></div></div><div><div class="mini-label"><span>饱腹</span><b>${clamp(100-cat.hunger)}</b></div><div class="bar yellow"><i style="width:${clamp(100-cat.hunger)}%"></i></div></div><div><div class="mini-label"><span>亲密度</span><b>${clamp(cat.bond ?? 0)}</b></div><div class="bar pink"><i style="width:${clamp(cat.bond ?? 0)}%"></i></div></div></div>`;
+        card.innerHTML = `<div class="cat-top"><div class="cat-avatar">${cat.adult ? '🐈' : '🐾'}</div><div><h3>${cat.name}${status}</h3><p>${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality} · ${adultText}</p><div class="quality" style="color:${q.color}"><span class="quality-dots">${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}</span> ${q.name} · ${q.rate} 金币/分钟</div>${getCatTraitBadges(cat)}${growth}<div class="cat-preference">${getCatPreferenceText(cat)}</div></div><div class="cat-actions"><button class="btn small" ${locked || dispatch || (cat.sick && Boolean(treatment)) ? 'disabled' : ''}>${sellLabel}</button></div></div><div class="cat-bars"><div><div class="mini-label"><span>健康</span><b>${clamp(cat.health)}</b></div><div class="bar green"><i style="width:${clamp(cat.health)}%"></i></div></div><div><div class="mini-label"><span>心情</span><b>${clamp(cat.mood)}</b></div><div class="bar pink"><i style="width:${clamp(cat.mood)}%"></i></div></div><div><div class="mini-label"><span>饱腹</span><b>${clamp(100-cat.hunger)}</b></div><div class="bar yellow"><i style="width:${clamp(100-cat.hunger)}%"></i></div></div><div><div class="mini-label"><span>亲密度</span><b>${clamp(cat.bond ?? 0)}</b></div><div class="bar pink"><i style="width:${clamp(cat.bond ?? 0)}%"></i></div></div></div>`;
         const buttons = card.querySelectorAll('button'); buttons[0].addEventListener('click', () => cat.sick ? sendCatToTreatment(cat.id) : sellCat(cat.id));
         card.addEventListener('click', e => { if (!e.target.closest('button,select')) openCatDetail(cat.id); });
         list.appendChild(card);
@@ -1721,8 +1765,18 @@
     function feedAll() {
       const foodType = document.getElementById('foodSelect').value; const food = foodCatalog[foodType]; const count = state.cats.length;
       if (!count) { toast('猫舍里还没有猫咪。'); return; }
-      if ((state.foodInventory[foodType] || 0) < count) { openShopPurchase('food', foodType); toast(`${food.name}库存不足，需要 ${count} 份，请先补充。`); return; }
-      state.foodInventory[foodType] -= count; progressTask('feed', 1); state.cats.forEach(cat => { ensureCatPreferences(cat); const preferred = cat.preferences.food === foodType; const feedAmount = food.hunger * (1 + Number(getCatTrait(cat).feedBonus || 0)); cat.hunger = clamp(cat.hunger - feedAmount); cat.health = clamp(cat.health + food.health); cat.mood = clamp(cat.mood + food.mood + (preferred ? 4 : 0)); addBond(cat, 1 + (preferred ? 1 : 0)); }); addLog(`使用${food.name}照顾了全部 ${count} 只猫咪，消耗 ${count} 份库存，也让大家感受到你的照顾。`); render();
+      const hungryCats = state.cats.filter(cat => Number(cat.hunger || 0) > 0).sort((a, b) => Number(b.hunger || 0) - Number(a.hunger || 0));
+      if (!hungryCats.length) { toast('所有猫咪的饱腹度都是 100，无需喂食。'); return; }
+      const inventory = Math.max(0, Number(state.foodInventory[foodType] || 0));
+      const fedCount = Math.min(inventory, hungryCats.length);
+      hungryCats.slice(0, fedCount).forEach(cat => { ensureCatPreferences(cat); const preferred = cat.preferences.food === foodType; const feedAmount = food.hunger * (1 + Number(getCatTrait(cat).feedBonus || 0)); cat.hunger = clamp(cat.hunger - feedAmount); cat.health = clamp(cat.health + food.health); cat.mood = clamp(cat.mood + food.mood + (preferred ? 4 : 0)); addBond(cat, 1 + (preferred ? 1 : 0)); });
+      if (fedCount > 0) { state.foodInventory[foodType] = inventory - fedCount; progressTask('feed', 1); }
+      const skippedFull = count - hungryCats.length;
+      const shortage = fedCount < hungryCats.length;
+      addLog(`使用${food.name}优先照顾了饱腹最低的 ${fedCount} 只猫咪，消耗 ${fedCount} 份库存${skippedFull ? `，${skippedFull} 只猫咪饱腹已满` : ''}${shortage ? '，猫粮不足，无法喂饱全部需要照护的猫咪' : ''}。`);
+      render();
+      if (shortage) { openShopPurchase('food', foodType); toast(`${food.name}库存不足，已优先喂养最饿的 ${fedCount} 只，无法喂全部猫咪。`); }
+      else toast(`已按饱腹度优先喂养 ${fedCount} 只猫咪。`);
     }
     function cleanRoom() {
       const cost = getCleaningCost();
@@ -2027,7 +2081,7 @@
     document.getElementById('logoutBtn').addEventListener('click', logoutAccount);
     document.getElementById('modalChoiceA').addEventListener('click', () => pendingCafeCatId !== null ? removeCafeCatFromModal() : chooseEvent(0));
     document.getElementById('modalChoiceB').addEventListener('click', () => chooseEvent(1));
-    document.getElementById('refreshMarketBtn').addEventListener('click', () => { if (state.market.initialized) { toast('市场会在新的一天自动刷新。'); return; } ensureMarketStock(true); renderMarket(); render(); });
+    document.getElementById('refreshMarketBtn').addEventListener('click', refreshMarket);
     document.querySelectorAll('[data-shop-tab]').forEach(tab => tab.addEventListener('click', () => { activeShopTab = tab.dataset.shopTab; renderShopTabs(); }));
     document.querySelectorAll('[data-task-tab]').forEach(tab => tab.addEventListener('click', () => { activeTaskTab = tab.dataset.taskTab; document.querySelectorAll('[data-task-tab]').forEach(item => item.classList.toggle('active', item === tab)); renderTasks(); }));
     function closeModal() { pendingChoice = null; pendingCafeCatId = null; selectorMode = null; activeCatDetailId = null; shopPurchaseDraft = null; document.getElementById('modalList').className = ''; document.getElementById('modalChoiceA').style.display = 'none'; document.getElementById('modalChoiceB').style.display = 'none'; document.getElementById('modalCatFeed').style.display = 'none'; document.getElementById('modalCatPlay').style.display = 'none'; document.getElementById('modalCatRename').style.display = 'none'; document.getElementById('modalCatTreat').style.display = 'none'; document.getElementById('modalFoodSelect').style.display = 'none'; document.getElementById('modalToySelect').style.display = 'none'; document.getElementById('catProgressPreview').style.display = 'none'; document.getElementById('shopPurchaseControls').style.display = 'none'; document.getElementById('closeModal').textContent = '收下奖励'; document.getElementById('modalOverlay').style.display = 'none'; }
