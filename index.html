@@ -108,6 +108,8 @@
     .cat-top h3 { font-size: 14px; }
     .cat-top p { margin-top: 2px; color: var(--muted); font-size: 11px; }
     .cat-growth { margin-top: 4px; color: #8d7180; font-size: 11px; }
+    .cat-trait { display:inline-block; margin-top:4px; padding:2px 7px; border:1px solid currentColor; border-radius:999px; background:#fff8f2; font-size:10px; font-weight:700; }
+    .cat-trait-desc { margin-top:3px; color:var(--muted); font-size:10px; line-height:1.35; }
     .cat-preference { margin-top: 4px; color: #9b7b68; font-size: 10px; line-height: 1.35; }
     .cat-status { display: inline-block; margin-left: 5px; padding: 2px 6px; border-radius: 999px; background: #fde4e4; color: #b34d59; font-size: 10px; font-weight: 700; }
     .cat-status.cafe { background:#fff0cf; color:#a06b1d; }
@@ -203,11 +205,17 @@
     .shop-tab.active { background:#fff0f4; border-color:var(--pink); color:var(--pink-deep); font-weight:700; }
     .shop-panel { display:none; }
     .shop-panel.active { display:block; }
-    .encyclopedia-grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:10px; padding:0 20px 20px; }
-    .encyclopedia-section { padding:11px; border:1px solid var(--line); border-radius:16px; background:#fff; }
-    .encyclopedia-section h3 { font-size:13px; }
+    .encyclopedia-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; padding:0 20px 20px; }
+    /* 图鉴采用可展开的下拉分组，品种较多时仍能快速浏览。 */
+    .encyclopedia-section { border:1px solid var(--line); border-radius:16px; background:#fff; overflow:hidden; }
+    .encyclopedia-section summary { list-style:none; cursor:pointer; padding:11px 13px; font-size:13px; font-weight:700; display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .encyclopedia-section summary::-webkit-details-marker { display:none; }
+    .encyclopedia-section summary::after { content:'⌄'; color:var(--muted); font-size:15px; transition:transform .16s ease; }
+    .encyclopedia-section[open] summary::after { transform:rotate(180deg); }
+    .encyclopedia-section summary:hover { background:#fff7fa; }
+    .encyclopedia-section .encyclopedia-progress { font-weight:400; margin:0 0 0 auto; }
     .encyclopedia-progress { margin-top:3px; color:var(--muted); font-size:10px; }
-    .encyclopedia-items { display:grid; gap:6px; margin-top:9px; }
+    .encyclopedia-items { display:grid; gap:6px; margin:0 11px 11px; max-height:330px; overflow:auto; }
     .encyclopedia-item { display:flex; align-items:center; gap:7px; padding:7px 8px; border-radius:11px; background:#fff8f5; }
     /* 未解锁条目保留品种名称，并以黑色剪影表示，方便玩家查看完整目录。 */
     .encyclopedia-item.locked { background:#f0f0f0; border:1px solid #c7c7c7; color:#141414; }
@@ -468,7 +476,7 @@
   <script src="src/cafe/cafe-behavior.js?v=2"></script>
   <script src="src/cafe/cafe-scene.js?v=2"></script>
   <script>
-    const APP_VERSION = '1.3.0';
+    const APP_VERSION = '1.4.0';
     const STORAGE_KEY = 'cat-house-prototype-v1';
     const CAFE_OFFLINE_CAP_MINUTES = 12 * 60;
     const CAFE_OFFLINE_REPORT_THRESHOLD_MINUTES = 1;
@@ -524,6 +532,21 @@
         { id: '布偶系', name: '布偶系', emoji: '😺', desc: '温顺亲人的长毛血统' },
         { id: '美短系', name: '美短系', emoji: '🐯', desc: '活泼耐养的经典血统' },
         { id: '缅因系', name: '缅因系', emoji: '🦁', desc: '体型较大的稀有血统' },
+        { id: '暹罗系', name: '暹罗系', emoji: '😸', desc: '聪明爱互动的重点色血统' },
+        { id: '波斯系', name: '波斯系', emoji: '😽', desc: '长毛扁脸、性格温柔的血统' },
+        { id: '折耳系', name: '折耳系', emoji: '🙀', desc: '耳朵前折、亲人的特色血统' },
+        { id: '俄蓝系', name: '俄罗斯蓝系', emoji: '🐈‍⬛', desc: '银蓝短毛、安静优雅的血统' },
+        { id: '孟加拉系', name: '孟加拉系', emoji: '🐆', desc: '豹纹明显、精力充沛的血统' },
+        { id: '无毛系', name: '斯芬克斯系', emoji: '👽', desc: '无毛外观、体温偏高的特色血统' },
+        { id: '森林系', name: '挪威森林系', emoji: '🌲', desc: '蓬松长毛、适应力强的血统' },
+        { id: '安哥拉系', name: '土耳其安哥拉系', emoji: '🪽', desc: '丝滑长毛、身形修长的血统' },
+        { id: '埃及系', name: '埃及猫系', emoji: '🌙', desc: '自然斑点、敏捷好奇的血统' },
+        { id: '伯曼系', name: '伯曼系', emoji: '💙', desc: '白手套重点色、性格温顺的长毛血统' },
+        { id: '曼基康系', name: '曼基康系', emoji: '🐾', desc: '短腿体型、亲人活泼的特色血统' },
+        { id: '梵猫系', name: '土耳其梵猫系', emoji: '🌊', desc: '头尾带色、喜欢玩水的长毛血统' },
+        { id: '孟买系', name: '孟买系', emoji: '🌑', desc: '乌亮短毛、互动性强的血统' },
+        { id: '德文系', name: '德文卷毛系', emoji: '🌀', desc: '卷曲短毛、好奇爱玩的血统' },
+        { id: '田园系', name: '中华田园系', emoji: '🏡', desc: '适应力强、亲切耐养的本土血统' },
         { id: '混合血统', name: '混合血统', emoji: '✨', desc: '不同血统繁育出的新发现' },
         { id: '未知系', name: '未知系', emoji: '❔', desc: '尚未确认来源的血统' }
       ],
@@ -533,13 +556,20 @@
         { id: '奶油', name: '奶油色', emoji: '🟠', desc: '柔和的浅奶油色' },
         { id: '银', name: '银色', emoji: '⚪', desc: '带有银白光泽的毛色' },
         { id: '棕', name: '棕色', emoji: '🟤', desc: '自然深棕色毛色' },
-        { id: '灰', name: '灰色', emoji: '🌫️', desc: '中性灰色毛色' }
+        { id: '灰', name: '灰色', emoji: '🌫️', desc: '中性灰色毛色' },
+        { id: '白', name: '白色', emoji: '⚪', desc: '明亮洁白的毛色' },
+        { id: '粉', name: '粉灰色', emoji: '🌸', desc: '带有粉调的稀有毛色' },
+        { id: '橘', name: '橘色', emoji: '🟠', desc: '温暖明亮的橘色毛色' },
+        { id: '黑', name: '黑色', emoji: '⚫', desc: '深邃亮泽的黑色毛色' }
       ],
       patterns: [
         { id: '纯色', name: '纯色', emoji: '⬜', desc: '毛色分布均匀' },
         { id: '渐层', name: '渐层', emoji: '🌈', desc: '毛尖和底色形成渐变' },
         { id: '重点色', name: '重点色', emoji: '🎭', desc: '脸部、耳朵和四肢颜色更深' },
         { id: '虎斑', name: '虎斑', emoji: '🐯', desc: '带有条纹或斑纹' },
+        { id: '双色', name: '双色', emoji: '◻️', desc: '两种颜色形成清晰分区' },
+        { id: '玳瑁', name: '玳瑁', emoji: '🟤', desc: '黑、棕、橘交织的独特色块' },
+        { id: '斑点', name: '斑点', emoji: '🐆', desc: '身上带有自然斑点图案' },
         { id: '混合', name: '混合花纹', emoji: '🪄', desc: '繁育中出现的特别花纹' }
       ],
       qualities: [1, 2, 3, 4, 5].map(id => ({ id: String(id), name: qualityCatalog[id].name, emoji: '★', desc: `${qualityCatalog[id].rate} 金币 / 分钟` }))
@@ -583,17 +613,77 @@
       ensureCatPreferences(cat);
       return countFurniture(cat.preferences.furniture) > 0 ? 1 : 0;
     }
+    const traitCatalog = {
+      easyCare: { label: '好喂养', minQuality: 1, color: '#5c9b72', desc: '喂食时额外恢复饱腹，离线饥饿下降更慢。', feedBonus: .10 },
+      calm: { label: '情绪稳定', minQuality: 1, color: '#6d9b88', desc: '心情下降速度较慢。', moodGuard: .08 },
+      clean: { label: '爱干净', minQuality: 1, color: '#7896aa', desc: '卫生较容易维持。', hygieneBonus: 2 },
+      dispatchAce: { label: '派遣能手', minQuality: 2, color: '#5d86b5', desc: '派遣奖励提高，外出时饱腹消耗降低。', dispatchBonus: .10, dispatchHungerFactor: .90 },
+      breedingHelper: { label: '繁育助手', minQuality: 2, color: '#936ab2', desc: '繁育准备度提高，繁育成功率小幅提升。', breedingBonus: 5 },
+      social: { label: '亲人', minQuality: 2, color: '#d27c98', desc: '陪玩时额外增加亲密度。', bondBonus: 1 },
+      cafeAce: { label: '猫咖达人', minQuality: 3, color: '#bd7a3c', desc: '猫咖营业收益提高。', cafeBonus: .10 },
+      lucky: { label: '幸运星', minQuality: 3, color: '#b28b45', desc: '随机事件和派遣奖励略有提升。', dispatchBonus: .06 },
+      breedingExpert: { label: '繁育专家', minQuality: 4, color: '#a958bd', desc: '显著提高繁育准备度和成功率。', breedingBonus: 10 },
+      caretaker: { label: '照护天才', minQuality: 4, color: '#5f9e9e', desc: '喂食和治疗后的恢复效果更好。', feedBonus: .16, healthBonus: 2 },
+      cafeStar: { label: '猫咖招牌', minQuality: 5, color: '#d94f78', desc: '猫咖营业收益大幅提高。', cafeBonus: .20 },
+      prodigy: { label: '全能猫才', minQuality: 5, color: '#d05c9a', desc: '在猫咖、繁育、派遣和照护中都有小幅优势。', cafeBonus: .08, breedingBonus: 4, dispatchBonus: .05, feedBonus: .08 }
+    };
+    const traitPoolsByQuality = {
+      1: ['easyCare', 'calm', 'clean'],
+      2: ['easyCare', 'calm', 'clean', 'dispatchAce', 'breedingHelper', 'social'],
+      3: ['dispatchAce', 'breedingHelper', 'social', 'cafeAce', 'lucky'],
+      4: ['dispatchAce', 'cafeAce', 'breedingHelper', 'breedingExpert', 'caretaker', 'lucky'],
+      5: ['cafeStar', 'breedingExpert', 'caretaker', 'prodigy', 'cafeAce', 'dispatchAce', 'lucky']
+    };
+    function traitSeedValue(seed) { return String(seed ?? '').split('').reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 7); }
+    function traitCountForTier(tier) { const value = Math.max(1, Math.min(5, Number(tier) || 1)); return value === 5 ? 6 : value; }
+    function makeCatTraitList(seed = 0, quality = 1) {
+      const tier = Math.max(1, Math.min(5, Number(quality) || 1)); const pool = traitPoolsByQuality[tier] || traitPoolsByQuality[1]; const count = Math.min(traitCountForTier(tier), pool.length); const result = []; let cursor = traitSeedValue(seed);
+      while (result.length < count) { const trait = pool[cursor % pool.length]; if (!result.includes(trait)) result.push(trait); cursor = (cursor * 31 + result.length + 17) >>> 0; }
+      return result;
+    }
+    function makeCatTrait(seed = 0, quality = 1) { return makeCatTraitList(seed, quality)[0]; }
+    function ensureCatTraits(cat, index = 0) {
+      if (!cat || typeof cat !== 'object') return;
+      const quality = Math.max(1, Math.min(5, Number(cat.tier || cat.quality || 1))); cat.tier = quality; cat.quality = quality;
+      const pool = traitPoolsByQuality[quality] || traitPoolsByQuality[1]; const desired = traitCountForTier(quality);
+      let traits = Array.isArray(cat.traits) ? cat.traits.filter(id => pool.includes(id) && traitCatalog[id]) : [];
+      if (cat.trait && traitCatalog[cat.trait] && pool.includes(cat.trait) && !traits.includes(cat.trait)) traits.unshift(cat.trait);
+      const generated = makeCatTraitList(`${cat.id ?? index}-traits`, quality); generated.forEach(id => { if (traits.length < desired && !traits.includes(id)) traits.push(id); });
+      cat.traits = traits.slice(0, desired); cat.trait = cat.traits[0] || makeCatTrait(`${cat.id ?? index}`, quality);
+    }
+    function ensureCatTrait(cat, index = 0) { ensureCatTraits(cat, index); }
+    function getCatTraits(cat) { ensureCatTraits(cat); return cat.traits.map(id => traitCatalog[id]).filter(Boolean); }
+    function getCatTrait(cat) { return getCatTraits(cat)[0] || traitCatalog.easyCare; }
+    function getCatTraitText(cat) { return getCatTraits(cat).map(trait => `${trait.label} · ${trait.desc}`).join('；'); }
+    function getCatTraitBonus(cat, key) { return getCatTraits(cat).reduce((sum, trait) => sum + Number(trait[key] || 0), 0); }
+    function averageTraitValue(key) { return state.cats.length ? state.cats.reduce((sum, cat) => sum + getCatTraitBonus(cat, key), 0) / state.cats.length : 0; }
+    function makeInheritedTrait(a, b, quality, seed) { const candidates = [...new Set([...(a?.traits || [a?.trait]), ...(b?.traits || [b?.trait])])].filter(id => traitCatalog[id] && traitCatalog[id].minQuality <= quality && (traitPoolsByQuality[quality] || []).includes(id)); return candidates.length && traitSeedValue(seed) % 100 < 65 ? candidates[traitSeedValue(`${seed}-trait`) % candidates.length] : makeCatTrait(seed, quality); }
     const initialCats = [
-      { id: 1, name: '团团', bloodline: '英短系', color: '蓝', pattern: '纯色', personality: '粘人', quality: 2, bond: 12, bondMilestones: [], adult: true, health: 88, mood: 78, hunger: 20, hygiene: 84, value: 220, inCafe: false, preferences: makeCatPreferences(1) },
-      { id: 2, name: '金豆', bloodline: '英短系', color: '金', pattern: '渐层', personality: '活泼', quality: 3, bond: 12, bondMilestones: [], adult: true, health: 82, mood: 72, hunger: 26, hygiene: 84, value: 260, inCafe: false, preferences: makeCatPreferences(2) },
-      { id: 3, name: '奶泡', bloodline: '重点色系', color: '奶油', pattern: '重点色', personality: '胆小', quality: 2, bond: 12, bondMilestones: [], adult: true, health: 86, mood: 68, hunger: 22, hygiene: 84, value: 245, inCafe: false, preferences: makeCatPreferences(3) }
+      { id: 1, name: '团团', bloodline: '英短系', color: '蓝', pattern: '纯色', personality: '粘人', quality: 2, bond: 12, bondMilestones: [], adult: true, health: 88, mood: 78, hunger: 20, hygiene: 84, value: 220, inCafe: false, trait: makeCatTrait(1, 2), preferences: makeCatPreferences(1) },
+      { id: 2, name: '金豆', bloodline: '英短系', color: '金', pattern: '渐层', personality: '活泼', quality: 3, bond: 12, bondMilestones: [], adult: true, health: 82, mood: 72, hunger: 26, hygiene: 84, value: 260, inCafe: false, trait: makeCatTrait(2, 3), preferences: makeCatPreferences(2) },
+      { id: 3, name: '奶泡', bloodline: '重点色系', color: '奶油', pattern: '重点色', personality: '胆小', quality: 2, bond: 12, bondMilestones: [], adult: true, health: 86, mood: 68, hunger: 22, hygiene: 84, value: 245, inCafe: false, trait: makeCatTrait(3, 2), preferences: makeCatPreferences(3) }
     ];
     const marketBloodlines = [
       { bloodline: '英短系', colors: ['蓝', '金', '银'], patterns: ['纯色', '渐层'] },
       { bloodline: '重点色系', colors: ['奶油', '灰'], patterns: ['重点色', '纯色'] },
       { bloodline: '布偶系', colors: ['奶油', '银'], patterns: ['重点色', '渐层'] },
       { bloodline: '美短系', colors: ['银', '棕', '灰'], patterns: ['虎斑', '纯色'] },
-      { bloodline: '缅因系', colors: ['棕', '灰'], patterns: ['虎斑', '纯色'] }
+      { bloodline: '缅因系', colors: ['棕', '灰'], patterns: ['虎斑', '纯色'] },
+      { bloodline: '暹罗系', colors: ['奶油', '银', '棕'], patterns: ['重点色', '纯色'] },
+      { bloodline: '波斯系', colors: ['奶油', '银', '灰'], patterns: ['纯色', '渐层'] },
+      { bloodline: '折耳系', colors: ['蓝', '银', '棕'], patterns: ['纯色', '虎斑'] },
+      { bloodline: '俄蓝系', colors: ['蓝', '银'], patterns: ['纯色', '渐层'] },
+      { bloodline: '孟加拉系', colors: ['金', '棕', '奶油'], patterns: ['虎斑', '混合'] },
+      { bloodline: '无毛系', colors: ['奶油', '灰', '粉'], patterns: ['纯色', '重点色'] },
+      { bloodline: '森林系', colors: ['银', '棕', '灰'], patterns: ['虎斑', '渐层'] },
+      { bloodline: '安哥拉系', colors: ['白', '奶油', '银'], patterns: ['纯色', '渐层'] },
+      { bloodline: '埃及系', colors: ['金', '银', '棕'], patterns: ['虎斑', '混合'] },
+      { bloodline: '伯曼系', colors: ['奶油', '银', '蓝'], patterns: ['重点色', '双色'] },
+      { bloodline: '曼基康系', colors: ['橘', '蓝', '银'], patterns: ['虎斑', '双色'] },
+      { bloodline: '梵猫系', colors: ['白', '金', '灰'], patterns: ['双色', '渐层'] },
+      { bloodline: '孟买系', colors: ['黑', '棕'], patterns: ['纯色', '重点色'] },
+      { bloodline: '德文系', colors: ['灰', '奶油', '棕'], patterns: ['纯色', '双色'] },
+      { bloodline: '田园系', colors: ['橘', '黑', '白', '灰'], patterns: ['虎斑', '玳瑁', '双色'] }
     ];
     const marketNames = ['云朵', '橘子', '小麦', '雪球', '焦糖', '星河', '豆沙', '布丁', '月光', '芝士', '可可', '薄荷'];
     const marketPersonalities = ['粘人', '活泼', '好奇', '安静', '胆小'];
@@ -630,8 +720,8 @@
       logs: ['欢迎来到猫舍。先摆好设施，再安排今天的照护。'], events: [], selectedCell: null
     }; }
     let state = createDefaultState();
-    state.roomLevel = state.roomLevel || 1;
-    state.cafeLevel = state.cafeLevel || 1;
+    state.roomLevel = Math.max(1, Math.min(10, Number(state.roomLevel || 1)));
+    state.cafeLevel = Math.max(1, Math.min(10, Number(state.cafeLevel || 1)));
     state.facilityLevels = Object.assign({ litter: 1, tree: 1, bed: 1, cleaner: 1, nursery: 1, display: 1 }, state.facilityLevels || {});
     state.furnitureInventory = Object.assign({ litter: 1, tree: 1, bed: 1, cleaner: 0, nursery: 0, display: 1 }, state.furnitureInventory || {});
     state.logs = state.logs || [];
@@ -663,6 +753,7 @@
     state.cats.forEach((cat, index) => {
       ensureCatPreferences(cat, index);
       cat.quality = Math.max(1, Math.min(5, Number(cat.quality || (cat.value >= 260 ? 3 : 2))));
+      ensureCatTrait(cat, index);
       cat.inCafe = Boolean(cat.inCafe);
       cat.growthHours = Number(cat.growthHours || (cat.adult ? 0 : 24));
       cat.bond = clamp(cat.bond ?? 12);
@@ -697,7 +788,7 @@
       next.reputation = Number.isFinite(Number(next.reputation)) ? Number(next.reputation) : base.reputation;
       next.day = Number(next.day || base.day); next.hours = Number(next.hours || base.hours);
       next.roomHygiene = Number(next.roomHygiene ?? base.roomHygiene);
-      next.roomLevel = Number(next.roomLevel || base.roomLevel); next.cafeLevel = Number(next.cafeLevel || base.cafeLevel);
+      next.roomLevel = Math.max(1, Math.min(10, Number(next.roomLevel || base.roomLevel))); next.cafeLevel = Math.max(1, Math.min(10, Number(next.cafeLevel || base.cafeLevel)));
       next.facilityLevels = Object.assign({}, base.facilityLevels, next.facilityLevels || {});
       const savedFurnitureInventory = next.furnitureInventory;
       next.furnitureInventory = Object.assign({}, base.furnitureInventory, savedFurnitureInventory && typeof savedFurnitureInventory === 'object' ? savedFurnitureInventory : {});
@@ -736,6 +827,7 @@
       next.cats.forEach((cat, index) => {
         ensureCatPreferences(cat, index);
         cat.quality = Math.max(1, Math.min(5, Number(cat.quality || (cat.value >= 260 ? 3 : 2))));
+        ensureCatTrait(cat, index);
         cat.inCafe = Boolean(cat.inCafe); cat.growthHours = Number(cat.growthHours || (cat.adult ? 0 : 24)); cat.bond = clamp(cat.bond ?? 12); cat.bondMilestones = Array.isArray(cat.bondMilestones) ? cat.bondMilestones.map(Number) : []; cat.sick = Boolean(cat.sick); cat.sickSinceHours = cat.sick ? Number(cat.sickSinceHours ?? 0) : null; cat.dispatchLine = cat.dispatchLine || null;
         cat.name = sanitizeCatName(cat.name);
       });
@@ -842,9 +934,9 @@
     function getOwnedFurniture(type) { return Math.max(countPlacedFurniture(type), Number(state.furnitureInventory?.[type] || 0)); }
     function getUnplacedFurniture(type) { return Math.max(0, getOwnedFurniture(type) - countPlacedFurniture(type)); }
     function getUnplacedFurnitureInCurrentLayouts(type) { return Math.max(0, getOwnedFurniture(type) - countPlacedFurnitureInCurrentLayouts(type)); }
-    function getFacilityLevel(type) { return Math.max(1, Math.min(3, Number(state.facilityLevels[type] || 1))); }
-    function getFacilityPower(type) { return [1, 1.22, 1.48][getFacilityLevel(type) - 1]; }
-    function getFacilityPowerAtLevel(level) { return [1, 1.22, 1.48][Math.max(1, Math.min(3, Number(level) || 1)) - 1]; }
+    function getFacilityLevel(type) { return Math.max(1, Math.min(10, Number(state.facilityLevels[type] || 1))); }
+    function getFacilityPower(type) { return getFacilityPowerAtLevel(getFacilityLevel(type)); }
+    function getFacilityPowerAtLevel(level) { return 1 + (Math.max(1, Math.min(10, Number(level) || 1)) - 1) * .1; }
     function getFurnitureEffectText(type, level = getFacilityLevel(type)) {
       if (furnitureCatalog[type]?.sceneOnly) return furnitureCatalog[type].desc;
       const power = getFacilityPowerAtLevel(level);
@@ -857,12 +949,20 @@
       if (type === 'display') return `猫咖氛围 +${percent(.06 * power)}/个`;
       return '提升猫舍经营效果';
     }
-    function getUpgradeCost(type) { const level = getFacilityLevel(type); return furnitureCatalog[type].upgrades[level] || 0; }
+    function getUpgradeCost(type) { const level = getFacilityLevel(type); const preset = furnitureCatalog[type].upgrades[level]; return preset || Math.round((furnitureCatalog[type].cost || 100) * (1.45 + level * .55)); }
     function getPlacementCost(type) { return Math.floor(furnitureCatalog[type].cost * (1 + (getFacilityLevel(type) - 1) * .25)); }
-    function getGridSize() { return state.roomLevel === 1 ? 24 : state.roomLevel === 2 ? 30 : 36; }
-    function getExpansionCost() { return [0, 900, 1800][state.roomLevel] || 0; }
-    function getCafeSlots() { return ([0, 2, 4, 6][state.cafeLevel] || 6) + state.cafeBonusSlots; }
-    function getCafeExpansionCost() { return [0, 800, 1800, 3600][state.cafeLevel] || 0; }
+    function getGridSize() { return 24 + (Math.max(1, Math.min(10, state.roomLevel)) - 1) * 6; }
+    function getExpansionCost() { const level = Math.max(1, Math.min(10, state.roomLevel)); return level >= 10 ? 0 : Math.round(700 * Math.pow(1.28, level - 1)); }
+    function getCafeSlots() { return 1 + Math.max(1, Math.min(10, state.cafeLevel)) + state.cafeBonusSlots; }
+    function getCafeGridSize() { return 12 + (Math.max(1, Math.min(10, state.cafeLevel)) - 1) * 2; }
+    function getCafeExpansionCost() { const level = Math.max(1, Math.min(10, state.cafeLevel)); return level >= 10 ? 0 : Math.round(650 * Math.pow(1.3, level - 1)); }
+    // 猫舍扩建同时决定可管理的猫咪数量和可接触的品阶。前两级只开放一、二阶，
+    // 3 级开始才会出现三阶猫，后续每两级开放一个更高品阶，避免市场和繁育过早膨胀。
+    const CAT_ROSTER_LIMIT_BY_ROOM_LEVEL = [0, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
+    const CAT_TIER_BY_ROOM_LEVEL = [0, 2, 2, 3, 3, 4, 4, 5, 5, 5, 5];
+    function getUnlockedCatTier() { return CAT_TIER_BY_ROOM_LEVEL[Math.max(1, Math.min(10, Math.floor(Number(state.roomLevel) || 1)))] || 2; }
+    function getCatRosterLimit() { return CAT_ROSTER_LIMIT_BY_ROOM_LEVEL[Math.max(1, Math.min(10, Math.floor(Number(state.roomLevel) || 1)))] || 4; }
+    function canAddCat() { return state.cats.length < getCatRosterLimit(); }
     function getBreedingHours() { return state.breedingCount < 1 ? 8 : 24; }
     function getCleaningCost() { return 25 + state.roomLevel * 20 + state.cats.length * 12; }
     function cafeCats() { return state.cats.filter(cat => cat.inCafe); }
@@ -870,7 +970,7 @@
     function getCafeCatMultiplier(cat) {
       const health = Math.max(0, Math.min(100, Number(cat.health) || 0));
       const mood = Math.max(0, Math.min(100, Number(cat.mood) || 0));
-      return (.85 + health / 100 * .1 + mood / 100 * .1) * (cat.sick ? .5 : 1) * (1 + clamp(cat.bond ?? 0) * .001);
+      return (.85 + health / 100 * .1 + mood / 100 * .1) * (cat.sick ? .5 : 1) * (1 + clamp(cat.bond ?? 0) * .001) * (1 + Number(getCatTrait(cat).cafeBonus || 0));
     }
     function cafeRate() {
       const baseRate = cafeCats().reduce((sum, cat) => sum + qualityCatalog[cat.quality].rate * getCafeCatMultiplier(cat), 0);
@@ -918,13 +1018,13 @@
       const nursery = countFurniture('nursery');
       const cleaner = countFurniture('cleaner');
       const tree = countFurniture('tree');
-      const capacity = 3 + (state.roomLevel - 1) * 3 + beds * 2 * getFacilityPower('bed') + nursery * 2 * getFacilityPower('nursery');
+      const capacity = Math.min(getCatRosterLimit(), 3 + (state.roomLevel - 1) * 1.5 + beds * 2 * getFacilityPower('bed') + nursery * 2 * getFacilityPower('nursery'));
       const crowdPenalty = Math.max(0, state.cats.length - capacity) * 18;
       const hygiene = clamp(state.roomHygiene + litter * 8 * getFacilityPower('litter') + cleaner * 14 * getFacilityPower('cleaner') - Math.max(0, state.cats.length - litter * 2) * 4);
       const space = clamp(100 - crowdPenalty);
       const mood = clamp(average('mood') + tree * 6 * getFacilityPower('tree') + beds * 2 * getFacilityPower('bed') - Math.max(0, state.cats.length - capacity) * 8);
       const health = clamp(average('health'));
-      const breeding = clamp(health * .3 + mood * .2 + hygiene * .2 + space * .15 + average('hygiene') * .15 + average('bond') * .08);
+      const breeding = clamp(health * .3 + mood * .2 + hygiene * .2 + space * .15 + average('hygiene') * .15 + average('bond') * .08 + averageTraitValue('breedingBonus'));
       return { hygiene, space, mood, health, breeding, bond: clamp(average('bond')), capacity, litter, beds, nursery, cleaner, tree };
     }
     function addLog(text) {
@@ -936,13 +1036,13 @@
     function randomItem(list) { return list[Math.floor(Math.random() * list.length)]; }
     function createMarketCat(index, stray = false) {
       const profile = randomItem(marketBloodlines);
-      const quality = stray ? (Math.random() < .18 ? 2 : 1) : (Math.random() < .08 ? 5 : Math.random() < .18 ? 4 : Math.random() < .42 ? 3 : 2);
+      const maxTier = getUnlockedCatTier(); const roll = Math.random(); const quality = stray ? Math.min(maxTier, roll < .12 ? Math.max(1, maxTier - 1) : 1) : Math.min(maxTier, roll < .06 ? maxTier : roll < .18 ? Math.max(1, maxTier - 1) : roll < .45 ? Math.max(1, maxTier - 2) : Math.max(1, maxTier - 3));
       const name = randomItem(marketNames);
       const baseValue = 180 + quality * 150 + Math.floor(Math.random() * 180);
       return {
         id: `market-${stray ? 'stray' : 'featured'}-${state.day}-${index}-${Math.floor(Math.random() * 1e6)}`,
         name, bloodline: profile.bloodline, color: randomItem(profile.colors), pattern: randomItem(profile.patterns), personality: randomItem(marketPersonalities),
-        quality, adult: true, health: stray ? 35 + Math.floor(Math.random() * 21) : 78 + Math.floor(Math.random() * 19), mood: stray ? 25 + Math.floor(Math.random() * 21) : 68 + Math.floor(Math.random() * 26), hunger: stray ? 55 + Math.floor(Math.random() * 31) : 12 + Math.floor(Math.random() * 25), hygiene: stray ? 25 + Math.floor(Math.random() * 21) : 76 + Math.floor(Math.random() * 20), value: baseValue, bond: stray ? 4 : 8, bondMilestones: [], preferences: makeCatPreferences(state.day + index + (stray ? 7 : 0)), inCafe: false, sick: stray && Math.random() < .35,
+        quality, adult: true, health: stray ? 35 + Math.floor(Math.random() * 21) : 78 + Math.floor(Math.random() * 19), mood: stray ? 25 + Math.floor(Math.random() * 21) : 68 + Math.floor(Math.random() * 26), hunger: stray ? 55 + Math.floor(Math.random() * 31) : 12 + Math.floor(Math.random() * 25), hygiene: stray ? 25 + Math.floor(Math.random() * 21) : 76 + Math.floor(Math.random() * 20), value: baseValue, bond: stray ? 4 : 8, bondMilestones: [], trait: makeCatTrait(`${state.day}-${index}-${stray ? 'stray' : 'featured'}`, quality), preferences: makeCatPreferences(state.day + index + (stray ? 7 : 0)), inCafe: false, sick: stray && Math.random() < .35,
         price: stray ? 0 : Math.floor(baseValue * (1.15 + quality * .12))
       };
     }
@@ -963,11 +1063,13 @@
     }
     function buyMarketCat(id) {
       if (!ensureMarketStock()) { toast('请先点击“刷新市场”解锁宠物市场。'); return; } const index = state.market.featured.findIndex(cat => cat.id === id); const cat = state.market.featured[index]; if (!cat) return;
-      if (state.coins < cat.price) { toast(`购买${cat.name}需要 ${money(cat.price)}。`); return; }
+      if (!canAddCat()) { toast(`猫舍当前最多容纳 ${getCatRosterLimit()} 只猫，请先扩建或送出猫咪。`); return; }
+       if (state.coins < cat.price) { toast(`购买${cat.name}需要 ${money(cat.price)}。`); return; }
       state.coins -= cat.price; state.cats.push(marketCatData(cat)); state.market.featured.splice(index, 1); state.reputation += Math.max(1, Math.floor(cat.price / 500)); progressTask('market', 1, 'weekly'); addLog(`从宠物市场购买了${cat.name}，花费 ${money(cat.price)}。`); render();
     }
     function adoptStray(id) {
       if (!ensureMarketStock()) { toast('请先点击“刷新市场”解锁宠物市场。'); return; } const index = state.market.strays.findIndex(cat => cat.id === id); const cat = state.market.strays[index]; if (!cat) return;
+       if (!canAddCat()) { toast(`猫舍当前最多容纳 ${getCatRosterLimit()} 只猫，请先扩建或送出猫咪。`); return; }
        const adopted = marketCatData(cat); adopted.sick = Boolean(cat.sick); state.cats.push(adopted); state.market.strays.splice(index, 1); state.reputation += 2; progressTask('market', 1, 'weekly'); addLog(`从流浪猫收容区免费领养了${cat.name}，它加入了猫舍。初始状态较弱，需要照护恢复。`); render();
     }
     function renderMarket() {
@@ -980,7 +1082,7 @@
         const notice = document.getElementById('marketNotice'); if (notice) notice.innerHTML = '<strong>市场未开放</strong> 首次进入需要手动刷新一次，之后每天自动更新。';
         return;
       }
-       const card = (cat, stray = false) => { const q = qualityCatalog[cat.quality]; return `<div class="market-card ${stray ? 'stray' : ''}"><div class="market-top"><div class="market-avatar">${stray ? '🐾' : '🐈'}</div><div><h3>${cat.name}</h3><p>${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality}</p></div></div><div class="quality" style="color:${q.color}"><span class="quality-dots">${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}</span> ${q.name} · ${q.rate} 金币/分钟</div><p>健康 ${clamp(cat.health)} · 饱腹 ${clamp(100-cat.hunger)} · 心情 ${clamp(cat.mood)}${cat.sick ? ' · 生病' : ''} · ${stray ? '需要投入资源照护' : '稀有市场货源'}</p><div class="market-price"><span>${stray ? '免费领养' : money(cat.price)}</span><div class="market-actions"><button class="btn small ${stray ? 'green' : 'primary'}" data-market-${stray ? 'adopt' : 'buy'}="${cat.id}">${stray ? '免费领养' : '购买'}</button></div></div></div>`; };
+       const card = (cat, stray = false) => { const q = qualityCatalog[cat.quality]; return `<div class="market-card ${stray ? 'stray' : ''}"><div class="market-top"><div class="market-avatar">${stray ? '🐾' : '🐈'}</div><div><h3>${cat.name}</h3><p>${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality}</p></div></div><div class="quality" style="color:${q.color}"><span class="quality-dots">${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}</span> ${q.name} · ${q.rate} 金币/分钟</div><span class="cat-trait" style="color:${getCatTrait(cat).color}">${getCatTrait(cat).label}</span><p>健康 ${clamp(cat.health)} · 饱腹 ${clamp(100-cat.hunger)} · 心情 ${clamp(cat.mood)}${cat.sick ? ' · 生病' : ''} · ${stray ? '需要投入资源照护' : '稀有市场货源'}</p><div class="market-price"><span>${stray ? '免费领养' : money(cat.price)}</span><div class="market-actions"><button class="btn small ${stray ? 'green' : 'primary'}" data-market-${stray ? 'adopt' : 'buy'}="${cat.id}">${stray ? '免费领养' : '购买'}</button></div></div></div>`; };
       list.innerHTML = state.market.featured.length ? state.market.featured.map(cat => card(cat)).join('') : '<div class="notice">今日精选猫已售罄，明天会补充新的 6 只猫。</div>';
       strayList.innerHTML = state.market.strays.length ? state.market.strays.map(cat => card(cat, true)).join('') : '<div class="notice">今天的流浪猫都找到新家了，明天再来看看吧。</div>';
       list.querySelectorAll('[data-market-buy]').forEach(button => button.addEventListener('click', () => buyMarketCat(button.dataset.marketBuy)));
@@ -1014,7 +1116,8 @@
           return `<div class="encyclopedia-item ${seen ? 'unlocked' : 'locked'}" title="${seen ? entry.desc : '未解锁'}"><span class="icon">${seen ? entry.emoji : '⬛'}</span><span><strong>${title}</strong><small>${desc}</small></span></div>`;
         }).join('');
         const count = group.entries.filter(entry => encyclopediaSeen(group.field, entry.id)).length;
-        return `<div class="encyclopedia-section"><h3>${group.title}</h3><div class="encyclopedia-progress">已发现 ${count} / ${group.entries.length}</div><div class="encyclopedia-items">${rows}</div></div>`;
+        const open = group.field === 'bloodlines' ? ' open' : '';
+        return `<details class="encyclopedia-section"${open}><summary><span>${group.title}</span><span class="encyclopedia-progress">已发现 ${count} / ${group.entries.length}</span></summary><div class="encyclopedia-items">${rows}</div></details>`;
       }).join('');
       document.getElementById('encyclopediaSummary').textContent = `已解锁 ${unlocked} / ${total} 项，培育和收留新猫咪可以扩充图鉴`;
     }
@@ -1024,13 +1127,13 @@
       document.getElementById('reputation').textContent = Math.floor(state.reputation).toLocaleString();
       document.getElementById('day').textContent = state.day;
       setMetric('hygiene', stats.hygiene); setMetric('mood', stats.mood); setMetric('space', stats.space); setMetric('health', stats.health); setMetric('breed', stats.breeding);
-      document.getElementById('capacityText').textContent = `猫舍 Lv.${state.roomLevel} · 舒适容量 ${Math.floor(stats.capacity)} · 当前 ${state.cats.length} 只`;
+      document.getElementById('capacityText').textContent = `猫舍 Lv.${state.roomLevel} · 舒适容量 ${Math.floor(stats.capacity)} · 猫咪上限 ${getCatRosterLimit()} · 当前 ${state.cats.length} 只`;
       document.getElementById('placementHint').textContent = placementMode ? `当前模式：摆放 ${furnitureCatalog[placementMode].name}（已拥有）` : '当前模式：查看布局';
       const kennelModeText = document.getElementById('kennelModeText'); const kennelStart = document.getElementById('startDecoratingBtn'); const kennelSave = document.getElementById('saveLayoutBtn'); const kennelCancel = document.getElementById('cancelLayoutBtn');
       if (decorating) { if (kennelModeText) kennelModeText.textContent = '编辑中，拖动家具或选择家具后点击绿色格子，保存后才会生效'; if (kennelStart) kennelStart.style.display = 'none'; if (kennelSave) kennelSave.style.display = 'inline-block'; if (kennelCancel) kennelCancel.style.display = 'inline-block'; }
       else { if (kennelModeText) kennelModeText.textContent = '查看当前布局，点击“开始装饰”调整家具位置'; if (kennelStart) kennelStart.style.display = 'inline-block'; if (kennelSave) kennelSave.style.display = 'none'; if (kennelCancel) kennelCancel.style.display = 'none'; }
       const expandBtn = document.getElementById('expandBtn');
-      if (state.roomLevel >= 3) { expandBtn.textContent = '猫舍已满级'; expandBtn.disabled = true; } else { expandBtn.disabled = false; expandBtn.textContent = `扩建猫舍 · ${money(getExpansionCost())}`; }
+      if (state.roomLevel >= 10) { expandBtn.textContent = '猫舍已满级'; expandBtn.disabled = true; } else { expandBtn.disabled = false; expandBtn.textContent = `扩建猫舍 · ${money(getExpansionCost())}`; }
       const cancelBreedBtn = document.getElementById('cancelBreedBtn');
       if (breedingPlan) { cancelBreedBtn.style.display = 'block'; cancelBreedBtn.textContent = '取消繁育'; } else { cancelBreedBtn.style.display = 'none'; }
       const breedButton = document.getElementById('breedBtn');
@@ -1117,8 +1220,8 @@
         const owned = getOwnedFurniture(key); const unplaced = getUnplacedFurnitureInCurrentLayouts(key);
         if (ownedOnly && owned <= 0) return;
         const currentEffect = getFurnitureEffectText(key, level);
-        const nextEffect = item.sceneOnly ? '互动设施 · 可移动、收回；地面家具可旋转' : level >= 3 ? '已达到最高效果' : `升级后 · ${getFurnitureEffectText(key, level + 1)}`;
-        const upgradeButton = item.sceneOnly ? '' : `<button class="btn small" ${level >= 3 || !placed ? 'disabled' : ''}>${level >= 3 ? '已满级' : placed ? `升级 ${money(upgradeCost)}` : '先摆放'}</button>`;
+        const nextEffect = item.sceneOnly ? '互动设施 · 可移动、收回；地面家具可旋转' : level >= 10 ? '已达到最高效果' : `升级后 · ${getFurnitureEffectText(key, level + 1)}`;
+        const upgradeButton = item.sceneOnly ? '' : `<button class="btn small" ${level >= 10 || !placed ? 'disabled' : ''}>${level >= 10 ? '已满级' : placed ? `升级 ${money(upgradeCost)}` : '先摆放'}</button>`;
         card.innerHTML = `<div class="emoji">${item.emoji}</div><h3>${item.name}</h3><p>${item.desc}</p><span class="level">设施等级 Lv.${level} · 已拥有 ×${owned} · 已摆放 ${placed} · 可摆放 ${unplaced}</span><span class="effect">当前效果 · ${currentEffect}</span><span class="next-effect">${nextEffect}</span>${ownedOnly ? '<span class="cost">来自我的物品</span>' : `<span class="cost">${money(item.cost)} / 件</span>`}<div class="furniture-actions">${ownedOnly ? `<button class="btn small ${placementMode === key ? 'primary' : ''}" ${unplaced <= 0 ? 'disabled' : ''}>${unplaced <= 0 ? '已全部摆放' : placementMode === key ? '点击空白格' : '选择摆放'}</button>${upgradeButton}` : `<button class="btn small primary" data-shop-detail-kind="furniture" data-shop-detail-key="${key}">查看购买详情</button>`}</div>`;
         const buttons = card.querySelectorAll('button');
         if (ownedOnly) buttons[0].addEventListener('click', () => {
@@ -1212,7 +1315,7 @@
     function upgradeFurniture(type) {
       if (furnitureCatalog[type]?.sceneOnly) return;
       const level = getFacilityLevel(type); const cost = getUpgradeCost(type);
-      if (level >= 3) { toast('这个设施已经满级。'); return; }
+      if (level >= 10) { toast('这个设施已经满级。'); return; }
       if (!countPlacedFurniture(type)) { toast('先摆放一个设施，再进行升级。'); return; }
       if (state.coins < cost) { toast('金币不够，先通过展示、卖猫或推进时间获得收入。'); return; }
       settleCafeIncome();
@@ -1221,7 +1324,7 @@
       addLog(`${item.name}升级到 Lv.${level + 1}，花费 ${money(cost)}。当前效果：${effect}`); render(); toast(`${item.name}已升级到 Lv.${level + 1} · ${effect}`);
     }
     function expandRoom() {
-      if (state.roomLevel >= 3) { toast('猫舍已经达到当前原型的最高等级。'); return; }
+      if (state.roomLevel >= 10) { toast('猫舍已经达到 10 级。'); return; }
       const cost = getExpansionCost();
       if (state.coins < cost) { toast(`扩建需要 ${money(cost)}，先经营一段时间吧。`); return; }
       state.coins -= cost; state.roomLevel += 1; addLog(`猫舍扩建到 Lv.${state.roomLevel}，新增了活动空间。`); render();
@@ -1252,7 +1355,7 @@
       document.getElementById('cafePendingText').textContent = money(state.cafePending);
       document.getElementById('collectCafeBtn').disabled = Math.floor(state.cafePending) <= 0;
       const expand = document.getElementById('expandCafeBtn');
-      if (state.cafeLevel >= 3) { expand.textContent = '猫咖已满级'; expand.disabled = true; } else { expand.disabled = false; expand.textContent = `扩张猫咖 · ${money(getCafeExpansionCost())}`; }
+      if (state.cafeLevel >= 10) { expand.textContent = '猫咖已满级'; expand.disabled = true; } else { expand.disabled = false; expand.textContent = `扩张猫咖 · ${money(getCafeExpansionCost())}`; }
       const buySlot = document.getElementById('buyCafeSlotBtn');
       if (state.cafeBonusSlots >= CAFE_BONUS_SLOT_CAP) { buySlot.textContent = '增购营业位已达上限'; buySlot.disabled = true; }
       else { buySlot.disabled = false; buySlot.textContent = `增购营业位（演示） · ${state.cafeBonusSlots}/${CAFE_BONUS_SLOT_CAP}`; }
@@ -1269,8 +1372,8 @@
       cat.inCafe = true; addLog(`${cat.name}上岗猫咖，每分钟预计获得 ${qualityCatalog[cat.quality].rate} 金币。`); render();
     }
     function expandCafe() {
+      if (state.cafeLevel >= 10) { toast('猫咖已经达到 10 级。'); return; }
       if (cafeDecorating) { toast('请先保存或取消当前猫咖布局，再扩张。'); return; }
-      if (state.cafeLevel >= 3) { toast('猫咖已经达到当前原型的最高等级。'); return; }
       const cost = getCafeExpansionCost(); if (state.coins < cost) { toast(`扩张猫咖需要 ${money(cost)}，先让猫咪营业赚取金币吧。`); return; }
       state.coins -= cost; state.cafeLevel += 1; addLog(`猫咖扩张到 Lv.${state.cafeLevel}，新增场地和营业位，家具保留原位置。`); render();
     }
@@ -1292,7 +1395,7 @@
         const treatment = getTreatmentForCat(cat.id); const dispatch = getDispatchForCat(cat.id);
         const status = getCatStatusLabels(cat).map(item => `<span class="cat-status ${item.className}">${item.label}</span>`).join('');
         const sellLabel = cat.sick ? (treatment ? '治疗中' : '送入治疗室') : dispatch ? '派遣中' : locked ? '繁育锁定中' : '出售';
-        card.innerHTML = `<div class="cat-top"><div class="cat-avatar">${cat.adult ? '🐈' : '🐾'}</div><div><h3>${cat.name}${status}</h3><p>${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality} · ${adultText}</p><div class="quality" style="color:${q.color}"><span class="quality-dots">${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}</span> ${q.name} · ${q.rate} 金币/分钟</div>${growth}<div class="cat-preference">${getCatPreferenceText(cat)}</div></div><div class="cat-actions"><button class="btn small" ${locked || dispatch || (cat.sick && Boolean(treatment)) ? 'disabled' : ''}>${sellLabel}</button></div></div><div class="cat-bars"><div><div class="mini-label"><span>健康</span><b>${clamp(cat.health)}</b></div><div class="bar green"><i style="width:${clamp(cat.health)}%"></i></div></div><div><div class="mini-label"><span>心情</span><b>${clamp(cat.mood)}</b></div><div class="bar pink"><i style="width:${clamp(cat.mood)}%"></i></div></div><div><div class="mini-label"><span>饱腹</span><b>${clamp(100-cat.hunger)}</b></div><div class="bar yellow"><i style="width:${clamp(100-cat.hunger)}%"></i></div></div><div><div class="mini-label"><span>亲密度</span><b>${clamp(cat.bond ?? 0)}</b></div><div class="bar pink"><i style="width:${clamp(cat.bond ?? 0)}%"></i></div></div></div>`;
+        card.innerHTML = `<div class="cat-top"><div class="cat-avatar">${cat.adult ? '🐈' : '🐾'}</div><div><h3>${cat.name}${status}</h3><p>${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality} · ${adultText}</p><div class="quality" style="color:${q.color}"><span class="quality-dots">${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}</span> ${q.name} · ${q.rate} 金币/分钟</div><span class="cat-trait" style="color:${getCatTrait(cat).color}">${getCatTrait(cat).label}</span>${growth}<div class="cat-preference">${getCatPreferenceText(cat)}</div></div><div class="cat-actions"><button class="btn small" ${locked || dispatch || (cat.sick && Boolean(treatment)) ? 'disabled' : ''}>${sellLabel}</button></div></div><div class="cat-bars"><div><div class="mini-label"><span>健康</span><b>${clamp(cat.health)}</b></div><div class="bar green"><i style="width:${clamp(cat.health)}%"></i></div></div><div><div class="mini-label"><span>心情</span><b>${clamp(cat.mood)}</b></div><div class="bar pink"><i style="width:${clamp(cat.mood)}%"></i></div></div><div><div class="mini-label"><span>饱腹</span><b>${clamp(100-cat.hunger)}</b></div><div class="bar yellow"><i style="width:${clamp(100-cat.hunger)}%"></i></div></div><div><div class="mini-label"><span>亲密度</span><b>${clamp(cat.bond ?? 0)}</b></div><div class="bar pink"><i style="width:${clamp(cat.bond ?? 0)}%"></i></div></div></div>`;
         const buttons = card.querySelectorAll('button'); buttons[0].addEventListener('click', () => cat.sick ? sendCatToTreatment(cat.id) : sellCat(cat.id));
         card.addEventListener('click', e => { if (!e.target.closest('button,select')) openCatDetail(cat.id); });
         list.appendChild(card);
@@ -1339,7 +1442,7 @@
       list.innerHTML = state.cats.map(cat => {
         const reason = isCafe ? getCafeUnavailableReason(cat) : getParentUnavailableReason(cat, slot);
         const q = qualityCatalog[cat.quality];
-        const detail = `${cat.adult ? '成年' : '幼猫'} · ${q.name} · 健康 ${clamp(cat.health)} · 心情 ${clamp(cat.mood)}`;
+        const detail = `${cat.adult ? '成年' : '幼猫'} · ${q.name} · ${getCatTrait(cat).label} · 健康 ${clamp(cat.health)} · 心情 ${clamp(cat.mood)}`;
         return `<li class="selector-option"><button class="selector-btn" data-selector-cat="${cat.id}" ${reason ? 'disabled' : ''}><span class="selector-main"><span class="selector-avatar">${cat.adult ? '🐈' : '🐾'}</span><span class="selector-name"><strong>${cat.name}</strong><small>${cat.bloodline} · ${cat.color}${cat.pattern} · ${detail}</small></span></span><span class="selector-reason">${reason || (isCafe ? `上岗 · ${q.rate} 金币/分钟` : '可参与繁育')}</span></button></li>`;
       }).join('');
       list.querySelectorAll('[data-selector-cat]').forEach(button => button.addEventListener('click', () => isCafe ? selectCafeFromModal(Number(button.dataset.selectorCat)) : selectParentFromModal(Number(button.dataset.selectorCat), slot)));
@@ -1358,6 +1461,7 @@
       document.getElementById('modalIntro').textContent = `${cat.name}正在猫咖营业，当前会持续产生收益。`;
       document.getElementById('modalList').innerHTML = [
         `当前品质：${qualityCatalog[cat.quality].name}`,
+        `个性标签：${getCatTraitText(cat)}`,
         `当前状态：健康 ${clamp(cat.health)} · 心情 ${clamp(cat.mood)}`,
         `当前收益：${formatCafeRate(qualityCatalog[cat.quality].rate * getCafeCatMultiplier(cat) * getCafeAtmosphereMultiplier())} 金币 / 分钟`
       ].map(x => `<li>${x}</li>`).join('');
@@ -1391,7 +1495,7 @@
       document.getElementById('modalTitle').textContent = `${cat.name} · 猫咪详情`;
       document.getElementById('modalIntro').textContent = `${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality}`;
       const statusSummary = getCatStatusLabels(cat).map(item => item.label).join('、');
-      document.getElementById('modalList').className = ''; document.getElementById('modalList').innerHTML = [`品质：${q.name}（${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}）`, `个体偏好：${getCatPreferenceText(cat)}`, `亲密度：${clamp(cat.bond ?? 0)} · ${getBondLevel(cat.bond ?? 0)}`, `当前状态：${statusSummary}`, `健康 ${clamp(cat.health)} · 心情 ${clamp(cat.mood)} · 饱腹 ${clamp(100-cat.hunger)}`, `治疗：${getTreatmentForCat(cat.id) ? `治疗中，剩余 ${Math.ceil(getTreatmentForCat(cat.id).remainingHours)} 小时` : '未治疗'}`, `猫咖：${cat.inCafe ? '正在营业，' + q.rate + ' 金币/分钟' : '未上岗'}`, `派遣：${dispatch ? `${dispatch.label || '派遣任务'}，剩余 ${Math.ceil(dispatch.remainingHours)} 小时` : '未派遣'}`, `繁育：${locked ? `进行中，剩余 ${Math.ceil(breedingPlan.remainingHours)} 小时` : '未参与'}`, cat.adult ? '成长：成年猫' : `成长：幼猫自动育幼，剩余 ${Math.ceil(cat.growthHours || 0)} 小时`].map(x => `<li>${x}</li>`).join('');
+      document.getElementById('modalList').className = ''; document.getElementById('modalList').innerHTML = [`品质：${q.name}（${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}）`, `个性标签：${getCatTraitText(cat)}`, `个体偏好：${getCatPreferenceText(cat)}`, `亲密度：${clamp(cat.bond ?? 0)} · ${getBondLevel(cat.bond ?? 0)}`, `当前状态：${statusSummary}`, `健康 ${clamp(cat.health)} · 心情 ${clamp(cat.mood)} · 饱腹 ${clamp(100-cat.hunger)}`, `治疗：${getTreatmentForCat(cat.id) ? `治疗中，剩余 ${Math.ceil(getTreatmentForCat(cat.id).remainingHours)} 小时` : '未治疗'}`, `猫咖：${cat.inCafe ? '正在营业，' + q.rate + ' 金币/分钟' : '未上岗'}`, `派遣：${dispatch ? `${dispatch.label || '派遣任务'}，剩余 ${Math.ceil(dispatch.remainingHours)} 小时` : '未派遣'}`, `繁育：${locked ? `进行中，剩余 ${Math.ceil(breedingPlan.remainingHours)} 小时` : '未参与'}`, cat.adult ? '成长：成年猫' : `成长：幼猫自动育幼，剩余 ${Math.ceil(cat.growthHours || 0)} 小时`].map(x => `<li>${x}</li>`).join('');
       const modalFoodSelect = document.getElementById('modalFoodSelect'); modalFoodSelect.innerHTML = Object.entries(foodCatalog).map(([key, food]) => `<option value="${key}">${food.name} · 库存 ${state.foodInventory[key] || 0}</option>`).join(''); modalFoodSelect.style.display = cat.sick ? 'none' : 'inline-block';
       const modalToySelect = document.getElementById('modalToySelect'); const activeToy = toyCatalog[state.currentToy.type]; modalToySelect.innerHTML = activeToy ? `<option value="${state.currentToy.type}">${activeToy.name} · 心情 +${activeToy.mood} · 剩余 ${state.currentToy.uses} 次</option>` : ''; modalToySelect.style.display = activeToy ? 'inline-block' : 'none';
       document.getElementById('modalCatFeed').style.display = cat.sick ? 'none' : 'inline-block'; document.getElementById('modalCatPlay').style.display = activeToy ? 'inline-block' : 'none';
@@ -1412,7 +1516,7 @@
       addLog(`将${oldName}改名为${cat.name}。`); saveState();
       document.getElementById('modalOverlay').style.display = 'none'; activeCatDetailId = null; render();
     }
-    function feedOne(id, type) { const cat = state.cats.find(x => x.id === id); const food = foodCatalog[type]; if (!cat || !food) return; if (!state.foodInventory[type]) { openShopPurchase('food', type); return; } state.foodInventory[type] -= 1; ensureCatPreferences(cat); const preferred = cat.preferences.food === type; cat.hunger = clamp(cat.hunger - food.hunger); cat.health = clamp(cat.health + food.health); cat.mood = clamp(cat.mood + food.mood + (preferred ? 4 : 0)); addBond(cat, 3 + (preferred ? 1 : 0)); addLog(`单独给${cat.name}喂了${food.name}，恢复 ${food.hunger} 点饱腹${preferred ? '，这是它喜欢的口味，额外提升了心情和亲密度' : ''}，也增进了亲密度。`); document.getElementById('modalOverlay').style.display = 'none'; render(); }
+    function feedOne(id, type) { const cat = state.cats.find(x => x.id === id); const food = foodCatalog[type]; if (!cat || !food) return; if (!state.foodInventory[type]) { openShopPurchase('food', type); return; } state.foodInventory[type] -= 1; ensureCatPreferences(cat); const preferred = cat.preferences.food === type; const feedAmount = food.hunger * (1 + Number(getCatTrait(cat).feedBonus || 0)); cat.hunger = clamp(cat.hunger - feedAmount); cat.health = clamp(cat.health + food.health); cat.mood = clamp(cat.mood + food.mood + (preferred ? 4 : 0)); addBond(cat, 3 + (preferred ? 1 : 0)); addLog(`单独给${cat.name}喂了${food.name}，恢复 ${Math.round(feedAmount)} 点饱腹${preferred ? '，这是它喜欢的口味，额外提升了心情和亲密度' : ''}，也增进了亲密度。`); document.getElementById('modalOverlay').style.display = 'none'; render(); }
     function playOne(id, type = state.currentToy.type) { const cat = state.cats.find(x => x.id === id); const toy = toyCatalog[type]; if (!cat || !toy) return; if (state.currentToy.type !== type || state.currentToy.uses <= 0) { openShopPurchase('toy', type); return; } const usedToy = useToyForPlay(); if (!usedToy) return; ensureCatPreferences(cat); const preferred = cat.preferences.toy === type; cat.mood = clamp(cat.mood + usedToy.mood + (preferred ? 5 : 0)); cat.health = clamp(cat.health + 2); addBond(cat, 6 + (preferred ? 2 : 0)); addLog(`使用${usedToy.name}单独陪${cat.name}玩了一会儿${preferred ? '，这是它最喜欢的玩具' : ''}，关系更亲近了。`); document.getElementById('modalOverlay').style.display = 'none'; render(); }
     function toggleParent(id) {
       const cat = state.cats.find(x => x.id === id); if (cat?.dispatchLine) { toast('派遣中的猫不能参与繁育。'); return; } if (!cat.adult) { toast('幼猫需要长大后才能参与繁育。'); return; }
@@ -1434,8 +1538,9 @@
     function getDispatchRewardScale(count) {
       return count >= 3 ? 1 : count === 2 ? .75 : .5;
     }
-    function scaleDispatchReward(reward, count) {
-      const factor = getDispatchRewardScale(count);
+    function scaleDispatchReward(reward, count, cats = []) {
+      const traitBonus = Array.isArray(cats) && cats.length ? cats.reduce((sum, cat) => sum + Number(getCatTrait(cat).dispatchBonus || 0), 0) / cats.length : 0;
+      const factor = getDispatchRewardScale(count) * (1 + traitBonus);
       const scaled = { coins: reward.coins ? Math.floor(reward.coins * factor) : 0, reputation: reward.reputation ? Math.max(1, Math.floor(reward.reputation * factor)) : 0 };
       if (reward.food) scaled.food = Object.fromEntries(Object.entries(reward.food).map(([key, value]) => [key, Math.max(1, Math.floor(value * factor))]));
       if (reward.breeding) scaled.breeding = Object.fromEntries(Object.entries(reward.breeding).map(([key, value]) => [key, Math.max(1, Math.floor(value * factor))]));
@@ -1462,7 +1567,8 @@
         const options = available.map(cat => `<button class="dispatch-pick" data-dispatch-pick-line="${line.id}" data-dispatch-pick-cat="${cat.id}">🐈 ${cat.name}<small>${cat.bloodline} · ${cat.color}${cat.pattern}</small></button>`).join('');
         const picker = pickerOpen ? `<div class="dispatch-picker"><div class="dispatch-picker-title">点击猫咪加入派遣名单，可选择 1～3 只</div>${selectedRows || '<small class="dispatch-picker-title">尚未选择猫咪</small>'}${options || '<small class="dispatch-picker-title">暂无更多可派遣的成年猫</small>'}</div>` : '';
         const chosenCount = selected.filter(Boolean).length;
-        const previewReward = scaleDispatchReward(line.reward, chosenCount || 1);
+        const previewCats = selected.map(catId => state.cats.find(cat => cat.id === Number(catId))).filter(Boolean);
+        const previewReward = scaleDispatchReward(line.reward, chosenCount || 1, previewCats);
         const rewardText = completed ? formatDispatchReward(line.rewardEarned || scaleDispatchReward(line.reward, assigned.length || 1)) : formatDispatchReward(previewReward);
         const stateText = active ? `进行中 · 剩余 ${Math.ceil(line.remainingHours)} 小时 · 已派遣 ${assigned.length}/3` : completed ? `任务完成 · ${assigned.length} 只猫 · 可领取 ${rewardText}` : `已选择 ${chosenCount}/3 · 预计奖励 ${chosenCount ? rewardText : '选择猫咪后计算'}`;
         const action = active ? '' : completed ? `<button class="btn small primary" data-claim-dispatch="${line.id}">领取奖励</button>` : `<button class="btn small" data-dispatch-open="${line.id}">${pickerOpen ? '收起选择列表' : '选择猫咪（可选 1～3 只）'}</button><button class="btn small primary" data-start-dispatch="${line.id}" ${chosenCount < 1 ? 'disabled' : ''}>开始派遣</button>`;
@@ -1492,7 +1598,7 @@
       const selected = (Array.isArray(dispatchSelections[id]) ? dispatchSelections[id] : []).filter(catId => Number.isFinite(Number(catId))).map(Number).slice(0, 3);
       if (!selected.length || selected.length > 3 || new Set(selected).size !== selected.length) { toast('每条派遣线需要选择 1～3 只成年猫。'); return; }
       const cats = selected.map(catId => state.cats.find(cat => cat.id === catId)).filter(Boolean); if (cats.length !== selected.length || cats.some(cat => !cat.adult || cat.sick || cat.inCafe || cat.dispatchLine || getTreatmentForCat(cat.id))) { toast('所选猫咪当前无法派遣，请重新选择。'); render(); return; }
-      line.catIds = selected; line.assignedCount = selected.length; line.rewardEarned = scaleDispatchReward(line.reward, selected.length); line.remainingHours = line.hours; line.completed = false; line.claimed = false; delete dispatchSelections[id]; delete dispatchOpenSlots[id]; cats.forEach(cat => { cat.dispatchLine = id; }); addLog(`${line.label}已出发，派遣 ${selected.length} 只猫，收益按人数系数 ${getDispatchRewardScale(selected.length) * 100}% 计算，预计 ${line.hours} 小时后完成。`); render();
+      line.catIds = selected; line.assignedCount = selected.length; line.rewardEarned = scaleDispatchReward(line.reward, selected.length, cats); line.remainingHours = line.hours; line.completed = false; line.claimed = false; delete dispatchSelections[id]; delete dispatchOpenSlots[id]; cats.forEach(cat => { cat.dispatchLine = id; }); addLog(`${line.label}已出发，派遣 ${selected.length} 只猫，收益按人数系数 ${getDispatchRewardScale(selected.length) * 100}% 计算，预计 ${line.hours} 小时后完成。`); render();
     }
     function advanceDispatch(hours) { ensureDispatchState(); state.dispatch.lines.forEach(line => { if (line.remainingHours > 0) { line.remainingHours = Math.max(0, line.remainingHours - hours); if (line.remainingHours <= 0) { line.completed = true; line.catIds.forEach(id => { const cat = state.cats.find(item => item.id === id); if (cat) cat.dispatchLine = null; }); addLog(`${line.label}已完成，可以领取派遣奖励。`); } } }); }
     function claimDispatch(id) { const line = getDispatchLine(id); if (!line || !line.completed || line.claimed) return; const reward=line.rewardEarned || scaleDispatchReward(line.reward, line.assignedCount || line.catIds?.length || 1); state.coins += reward.coins || 0; state.reputation += reward.reputation || 0; Object.entries(reward.food||{}).forEach(([key,value])=>{ state.foodInventory[key]=(state.foodInventory[key]||0)+value; }); if(reward.toy) state.currentToy={ type:'ball', uses: toyCatalog.ball.uses }; Object.entries(reward.breeding||{}).forEach(([key,value])=>{ state.breedingInventory[key]=(state.breedingInventory[key]||0)+value; }); line.claimed=true; line.completed=false; line.catIds=[]; line.assignedCount=0; line.rewardEarned=null; delete dispatchSelections[id]; delete dispatchOpenSlots[id]; addLog(`领取了${line.label}奖励：${formatDispatchReward(reward)}。`); render(); }
@@ -1588,7 +1694,7 @@
       ['parentA','parentB'].forEach((id, index) => { const el = document.getElementById(id); el.onclick = () => openParentSelector(index); });
       const forecast = document.getElementById('breedForecast');
       if (breedingPlan) { const [a,b] = breedingPlan.parents.map(id => state.cats.find(x => x.id === id)); forecast.textContent = a && b ? `繁育进行中：${a.name} × ${b.name}，剩余 ${Math.ceil(breedingPlan.remainingHours)} 小时。两只父母猫暂时锁定。` : '繁育进行中'; return; }
-      if (parents.length === 2 && parents[0] && parents[1]) { const [a,b] = parents.map(id => state.cats.find(x => x.id === id)); const score = getStats().breeding; const success = clamp(35 + score * .6, 35, 96); const minQ = Math.max(1, Math.min(a.quality, b.quality) - 1); const maxQ = Math.min(5, Math.max(a.quality, b.quality) + (score >= 85 ? 1 : 0)); forecast.textContent = `预计继承 ${a.color} / ${b.color} 色系和 ${a.pattern} / ${b.pattern} 花纹。预计品质 ${qualityCatalog[minQ].name}～${qualityCatalog[maxQ].name}，猫咖收益 ${qualityCatalog[minQ].rate}～${qualityCatalog[maxQ].rate} 金币/分钟。环境评分 ${score}，预计成功率约 ${success}%。`; } else forecast.textContent = '选择两只成年猫后，这里会显示可继承的颜色、花纹和猫咖收益范围。';
+      if (parents.length === 2 && parents[0] && parents[1]) { const [a,b] = parents.map(id => state.cats.find(x => x.id === id)); const score = getStats().breeding; const success = clamp(35 + score * .6, 35, 96); const roomTier = getUnlockedCatTier(); const minQ = Math.max(1, Math.min(roomTier, Math.min(a.quality, b.quality) - 1)); const maxQ = Math.min(roomTier, Math.max(a.quality, b.quality) + (score >= 85 ? 1 : 0)); forecast.textContent = `预计继承 ${a.color} / ${b.color} 色系和 ${a.pattern} / ${b.pattern} 花纹。预计品质 ${qualityCatalog[minQ].name}～${qualityCatalog[maxQ].name}，猫咖收益 ${qualityCatalog[minQ].rate}～${qualityCatalog[maxQ].rate} 金币/分钟。环境评分 ${score}，预计成功率约 ${success}%。`; } else forecast.textContent = '选择两只成年猫后，这里会显示可继承的颜色、花纹和猫咖收益范围。';
     }
     function renderAdvice(stats) {
       const notes = [];
@@ -1625,7 +1731,7 @@
       const foodType = document.getElementById('foodSelect').value; const food = foodCatalog[foodType]; const count = state.cats.length;
       if (!count) { toast('猫舍里还没有猫咪。'); return; }
       if ((state.foodInventory[foodType] || 0) < count) { openShopPurchase('food', foodType); toast(`${food.name}库存不足，需要 ${count} 份，请先补充。`); return; }
-      state.foodInventory[foodType] -= count; progressTask('feed', 1); state.cats.forEach(cat => { ensureCatPreferences(cat); const preferred = cat.preferences.food === foodType; cat.hunger = clamp(cat.hunger - food.hunger); cat.health = clamp(cat.health + food.health); cat.mood = clamp(cat.mood + food.mood + (preferred ? 4 : 0)); addBond(cat, 1 + (preferred ? 1 : 0)); }); addLog(`使用${food.name}照顾了全部 ${count} 只猫咪，消耗 ${count} 份库存，也让大家感受到你的照顾。`); render();
+      state.foodInventory[foodType] -= count; progressTask('feed', 1); state.cats.forEach(cat => { ensureCatPreferences(cat); const preferred = cat.preferences.food === foodType; const feedAmount = food.hunger * (1 + Number(getCatTrait(cat).feedBonus || 0)); cat.hunger = clamp(cat.hunger - feedAmount); cat.health = clamp(cat.health + food.health); cat.mood = clamp(cat.mood + food.mood + (preferred ? 4 : 0)); addBond(cat, 1 + (preferred ? 1 : 0)); }); addLog(`使用${food.name}照顾了全部 ${count} 只猫咪，消耗 ${count} 份库存，也让大家感受到你的照顾。`); render();
     }
     function cleanRoom() {
       const cost = getCleaningCost();
@@ -1692,7 +1798,7 @@
       state.roomHygiene = clamp(state.roomHygiene - hours * (.55 + state.cats.length * .14) * cleanerFactor * staffCleanerFactor * litterFactor);
       state.cats.forEach(cat => {
         if (getTreatmentForCat(cat.id)) return;
-        if (cat.dispatchLine) { cat.hunger = clamp(cat.hunger + hours * 2.6); cat.mood = clamp(cat.mood - hours * .2); return; }
+        if (cat.dispatchLine) { cat.hunger = clamp(cat.hunger + hours * 2.6 * Number(getCatTrait(cat).dispatchHungerFactor || 1)); cat.mood = clamp(cat.mood - hours * .2); return; }
         cat.hunger = clamp(cat.hunger + hours * 2.1);
         cat.mood = clamp(cat.mood - hours * (cat.inCafe ? .28 : .45) + countFurniture('bed') * .2 * getFacilityPower('bed') + getCatFurniturePreferenceBonus(cat));
         cat.hygiene = clamp(state.roomHygiene + countFurniture('litter') * 4 * getFacilityPower('litter'));
@@ -1715,10 +1821,11 @@
         breedingPlan.remainingHours = Math.max(0, breedingPlan.remainingHours - hours);
         if (breedingPlan.remainingHours <= 0) {
           const success = clamp(breedingPlan.startScore * .7 + (100 - avgHunger) * .3, 20, 96);
-          if ((breedingPlan.firstTime || Math.random() * 100 <= success) && parentsCats.length === 2) {
-            const [a,b] = parentsCats; const useA = Math.random() < .5; const color = useA ? a.color : b.color; const pattern = Math.random() < .28 ? (a.pattern === b.pattern ? a.pattern : `${a.pattern}混合`) : (Math.random() < .5 ? a.pattern : b.pattern); const personalities = [a.personality, b.personality, '好奇']; const quality = Math.max(1, Math.min(5, Math.round((a.quality + b.quality) / 2 + (breedingPlan.startScore - 70) / 35 + (Math.random() * 1.6 - .8)))); const kitten = { id: Date.now(), name: ['小云','小金','奶糖','芝麻','月饼'][Math.floor(Math.random()*5)], bloodline: a.bloodline === b.bloodline ? a.bloodline : '混合血统', color, pattern, personality: personalities[Math.floor(Math.random()*personalities.length)], preferences: { food: Math.random() < .5 ? a.preferences?.food : b.preferences?.food, toy: Math.random() < .5 ? a.preferences?.toy : b.preferences?.toy, furniture: Math.random() < .5 ? a.preferences?.furniture : b.preferences?.furniture }, quality, bond: 8, bondMilestones: [], adult: false, age: 0, growthHours: breedingPlan.firstTime ? 12 : 24, health: clamp((a.health+b.health)/2 + (breedingPlan.startScore-70)/5 + (Math.random()*12-6)), mood: clamp((a.mood+b.mood)/2 + 8), hunger: 12, hygiene: getStats().hygiene, value: Math.floor((a.value+b.value)/2 + breedingPlan.startScore + quality * 30), inCafe: false, sick: false, sickSinceHours: null };
+          if ((breedingPlan.firstTime || Math.random() * 100 <= success) && parentsCats.length === 2 && canAddCat()) {
+            const [a,b] = parentsCats; const useA = Math.random() < .5; const color = useA ? a.color : b.color; const pattern = Math.random() < .28 ? (a.pattern === b.pattern ? a.pattern : `${a.pattern}混合`) : (Math.random() < .5 ? a.pattern : b.pattern); const personalities = [a.personality, b.personality, '好奇']; const roomTier = getUnlockedCatTier(); const quality = Math.max(1, Math.min(roomTier, Math.round((a.quality + b.quality) / 2 + (breedingPlan.startScore - 70) / 35 + (Math.random() * 1.6 - .8)))); const kitten = { id: Date.now(), name: ['小云','小金','奶糖','芝麻','月饼'][Math.floor(Math.random()*5)], bloodline: a.bloodline === b.bloodline ? a.bloodline : '混合血统', color, pattern, personality: personalities[Math.floor(Math.random()*personalities.length)], trait: makeInheritedTrait(a, b, quality, Date.now()), preferences: { food: Math.random() < .5 ? a.preferences?.food : b.preferences?.food, toy: Math.random() < .5 ? a.preferences?.toy : b.preferences?.toy, furniture: Math.random() < .5 ? a.preferences?.furniture : b.preferences?.furniture }, tier: quality, traits: [], trait: makeInheritedTrait(a, b, quality, Date.now()), quality, bond: 8, bondMilestones: [], adult: false, age: 0, growthHours: breedingPlan.firstTime ? 12 : 24, health: clamp((a.health+b.health)/2 + (breedingPlan.startScore-70)/5 + (Math.random()*12-6)), mood: clamp((a.mood+b.mood)/2 + 8), hunger: 12, hygiene: getStats().hygiene, value: Math.floor((a.value+b.value)/2 + breedingPlan.startScore + quality * 30), inCafe: false, sick: false, sickSinceHours: null };
             state.cats.push(kitten); progressTask('breed', 1, 'weekly'); addLog(`${a.name}和${b.name}繁育成功，迎来了${kitten.name}。品质 ${qualityCatalog[quality].name}，初始猫咖收益 ${qualityCatalog[quality].rate} 金币/分钟。`);
-          } else addLog(`${parentsCats[0]?.name || '父母猫'}和${parentsCats[1]?.name || '父母猫'}本次繁育未成功，建议下次注意饱腹和环境。`);
+          } else if (!canAddCat()) addLog(`猫舍已达到 ${getCatRosterLimit()} 只管理上限，本次繁育暂未迎来幼猫，请先扩建猫舍或送出猫咪。`);
+          else addLog(`${parentsCats[0]?.name || '父母猫'}和${parentsCats[1]?.name || '父母猫'}本次繁育未成功，建议下次注意饱腹和环境。`);
           state.breedingCount = Number(state.breedingCount || 0) + 1;
           breedingPlan = null; state.breedingPlan = null;
         } else state.breedingPlan = breedingPlan;
@@ -1868,13 +1975,15 @@
     }
     function breed() {
       if (breedingPlan) { toast('当前已有繁育计划，请等待完成或手动取消。'); return; }
+      if (!canAddCat()) { toast(`猫舍当前最多容纳 ${getCatRosterLimit()} 只猫，请先扩建或送出猫咪。`); return; }
       if (parents.length < 2 || !parents[0] || !parents[1] || parents[0] === parents[1]) { toast('请先从列表选择两只不同的成年猫。'); return; }
       const stats = getStats(); const [a,b] = parents.map(id => state.cats.find(x => x.id === id));
       if (!a || !b) { toast('父母选择已失效，请重新选择两只猫。'); parents = []; render(); return; }
       if ([a,b].some(cat => cat.inCafe)) { toast('父母猫正在猫咖营业，请先撤下后再安排繁育。'); return; }
       if ([a,b].some(cat => cat.health < 55 || cat.mood < 45)) { toast('父母猫的健康或心情太低，先照顾一段时间吧。'); return; }
       const firstTime = state.breedingCount < 1;
-      breedingPlan = { parents: [a.id, b.id], remainingHours: getBreedingHours(), startScore: stats.breeding, firstTime };
+      const parentTraitBonus = (Number(getCatTrait(a).breedingBonus || 0) + Number(getCatTrait(b).breedingBonus || 0)) / 2;
+      breedingPlan = { parents: [a.id, b.id], remainingHours: getBreedingHours(), startScore: clamp(stats.breeding + parentTraitBonus), firstTime };
       state.breedingPlan = breedingPlan; a.mood = clamp(a.mood - 6); b.mood = clamp(b.mood - 6); parents = []; addLog(`${a.name}和${b.name}进入繁育期，预计 ${getBreedingHours()} 小时后迎来幼猫${firstTime ? '（首次繁育有新手保底）' : ''}。`); render();
     }
     function cancelBreed() {
