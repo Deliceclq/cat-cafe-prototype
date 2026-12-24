@@ -284,6 +284,99 @@
     @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
     @media (max-width: 620px) { .app { padding: 14px; } header { align-items: flex-start; flex-direction: column; } .stats { grid-template-columns: repeat(2, 1fr); } .toolbar { grid-template-columns: 1fr; } .furniture-list { grid-template-columns: repeat(2, 1fr); } .kennel { gap: 5px; } .cell { min-height: 52px; font-size: 20px; } .section-head { align-items: flex-start; flex-wrap: wrap; } .cafe-head-actions { width: 100%; display: grid; grid-template-columns: 1fr 1fr; } .cafe-head-actions .btn { width: 100%; } .cafe-earnings { align-items: stretch; flex-direction: column; } .cafe-earnings .btn { width: 100%; } .cat-top { flex-wrap: wrap; } .cat-actions { width: 100%; margin-left: 0; display: grid; grid-template-columns: repeat(3, 1fr); } .cat-actions .btn { min-width: 0; padding-left: 5px; padding-right: 5px; } }
   </style>
+  <style>
+/* Scene coordinates and behavior belong to the cafe module. */
+.cafe-room.cafe-live-room { display: block; min-width: 0; }
+.cafe-viewport { position: relative; width: 100%; aspect-ratio: 5 / 4; overflow: hidden; border-radius: 17px; background: #f0e9d8; isolation: isolate; touch-action: none; user-select: none; }
+.cafe-world { position: absolute; left: 0; top: 0; transform-origin: top left; overflow: hidden; will-change: transform; }
+.cafe-wall { position: absolute; inset: 0 0 auto; height: 250px; background: linear-gradient(115deg, #e6e8d9, #f5f0e3 65%); border-bottom: 9px solid #b6b89d; }
+.cafe-wall::before { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 98px, #c5c7ad30 99px 101px); }
+.cafe-floor { position: absolute; inset: 250px 0 0; background: repeating-linear-gradient(0deg, transparent 0 61px, #c29f7533 62px 64px), repeating-linear-gradient(90deg, #ead6b8 0 130px, #e6cfac 131px 132px, #eedcbe 133px 265px); }
+.cafe-floor::after { content: ""; position: absolute; width: 215px; height: 225px; left: 86px; top: 0; background: linear-gradient(160deg, #fff6c74d, #fffae005); transform: skewX(-26deg); }
+.cafe-floor-rug { position: absolute; left: 260px; top: 360px; width: 275px; height: 155px; border: 7px solid #f5e9d4; border-radius: 50%; background: #b9c2a4; opacity: .65; transform: rotate(-8deg); }
+.cafe-wall-sign { position: absolute; left: 328px; top: 83px; width: 235px; padding: 18px 15px; border: 2px solid #b09d7a; border-radius: 8px; color: #6b7059; font-size: 19px; letter-spacing: 1.4px; text-align: center; transform: rotate(-2deg); box-shadow: 0 4px 0 #bcac8922; }
+.cafe-wall-sign span { display: block; margin-top: 7px; font-size: 16px; letter-spacing: 3px; color: #928572; }
+.cafe-fixture { position: absolute; transform: translate(-50%, -100%); pointer-events: none; border: 0; padding: 0; background: transparent; color: inherit; }
+.cafe-fixture svg, .cafe-bed-rim svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.cafe-fixture > svg, .cafe-bed-rim > svg { transform: scaleX(var(--furniture-facing, 1)); pointer-events: none; }
+.cafe-is-editing .cafe-fixture { pointer-events: auto; cursor: grab; border-radius: 10px; }
+.cafe-is-editing .cafe-fixture:active { cursor: grabbing; }
+.cafe-is-editing .cafe-fixture.selected { filter: drop-shadow(0 0 5px #78b793); }
+.cafe-is-editing .cafe-fixture:focus-visible { outline: 3px solid #dc91a2; outline-offset: 3px; }
+.cafe-is-editing .cafe-ghost { opacity: .7; pointer-events: none; }
+.cafe-editor-grid { display: none; position: absolute; left: 42px; right: 42px; top: 270px; bottom: 40px; background: repeating-linear-gradient(0deg, transparent 0 19px, #819a7a26 19px 20px), repeating-linear-gradient(90deg, transparent 0 19px, #819a7a26 19px 20px); pointer-events: none; z-index: 1; }
+.cafe-is-editing .cafe-editor-grid { display: block; }
+.cafe-placement-outline { position: absolute; pointer-events: none; border: 3px solid #559e6d; background: #81bf7f33; border-radius: 6px; box-sizing: border-box; }
+.cafe-placement-outline.invalid { border-color: #c76161; background: #f198983d; }
+.cafe-door { position: absolute; left: 42px; top: 537px; width: 56px; height: 56px; border: 2px dashed #a89c7a; border-radius: 50%; color: #9e8d6d; font-size: 17px; display: grid; place-items: center; }
+.cafe-bed-rim { position: absolute; width: 156px; height: 98px; transform: translate(-50%, -100%); pointer-events: none; }
+.cafe-actor { position: absolute; top: 0; left: 0; width: max(82px, calc(44px / var(--cafe-scale, 1))); height: max(78px, calc(44px / var(--cafe-scale, 1))); padding: 0; border: 0; border-radius: 50%; background: none; color: #65544b; cursor: pointer; touch-action: manipulation; will-change: transform; }
+.cafe-actor-body { position: absolute; left: 50%; margin-left: -43px; bottom: -2px; width: 86px; height: 75px; transform: scaleX(var(--cat-facing, 1)); transform-origin: center bottom; pointer-events: none; }
+.cafe-sprite { width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 1px 0 #ffffff50); }
+.cafe-sprite-tail { transform-origin: 69px 57px; animation: cafe-tail-sway 3s ease-in-out infinite alternate; }
+.cafe-sprite-head { transform-origin: 34px 48px; }
+.cafe-eyes-closed { display: none; }
+.cafe-actor-shadow { position: absolute; left: -28px; top: -5px; width: 56px; height: 13px; border-radius: 50%; background: #756a50; pointer-events: none; z-index: 1; will-change: transform; }
+.cafe-actor-name { position: absolute; left: 50%; top: calc(100% + 7px); transform: translateX(-50%); white-space: nowrap; padding: 2px 6px; border-radius: 99px; background: #fffdf4e8; border: 1px solid #d3c5aa; color: #746552; font-size: calc(10px / var(--cafe-scale, 1)); line-height: 1.4; pointer-events: none; opacity: 0; transition: opacity .15s; }
+.cafe-actor:hover .cafe-actor-name, .cafe-actor:focus-visible .cafe-actor-name { opacity: 1; }
+.cafe-actor:focus-visible { outline: 3px solid #d8829e; outline-offset: 3px; }
+.cafe-actor:focus { z-index: 2001 !important; }
+.cafe-actor-sleep { display: none; position: absolute; bottom: 66px; left: 65%; font-size: 22px; color: #929c90; pointer-events: none; }
+.cafe-actor[data-state="walking"] .cafe-sprite { animation: cafe-step .34s ease-in-out infinite alternate; }
+.cafe-actor[data-state="walking"] .cafe-paw-a { transform-origin: 36px 57px; animation: cafe-paw .34s ease-in-out infinite alternate; }
+.cafe-actor[data-state="walking"] .cafe-paw-b { transform-origin: 62px 57px; animation: cafe-paw .34s ease-in-out infinite alternate-reverse; }
+.cafe-actor[data-state="jumping"] .cafe-sprite { transform: rotate(-8deg) scale(.97, 1.08); }
+.cafe-actor[data-state="sleeping"] .cafe-sprite-body, .cafe-actor[data-state="watching"] .cafe-sprite-body { transform: translate(0, 9px) scale(1, .86); transform-origin: center bottom; }
+.cafe-actor[data-state="sleeping"] .cafe-sprite-head { transform: translate(0, 12px) rotate(-8deg); }
+.cafe-actor[data-state="sleeping"] .cafe-eyes-open { display: none; }
+.cafe-actor[data-state="sleeping"] .cafe-eyes-closed { display: block; }
+.cafe-actor[data-state="sleeping"] .cafe-actor-sleep { display: block; animation: cafe-sleep 2.4s ease-in-out infinite; }
+.cafe-actor[data-state="sleeping"] .cafe-paw, .cafe-actor[data-state="watching"] .cafe-paw { opacity: 0; }
+.cafe-actor[data-state="sniffing"] .cafe-sprite-head { animation: cafe-sniff .8s ease-in-out infinite alternate; }
+.cafe-empty { position: absolute; top: 51%; left: 50%; width: 75%; transform: translate(-50%, -30%); padding: 15px 12px; text-align: center; color: #776c57; background: #fffdf0db; border: 1px solid #e5d9bd; border-radius: 16px; z-index: 2; pointer-events: none; }
+.cafe-empty > span { display: block; margin-bottom: 5px; color: #d2a258; font-size: 26px; }
+.cafe-empty strong { display: block; font-size: 14px; }
+.cafe-empty p { margin-top: 6px; color: #95836d; font-size: 11px; }
+.cafe-scene-caption { display: flex; align-items: center; gap: 6px; padding: 12px 1px 9px; font-size: 11px; color: #85705f; }
+.cafe-live-dot { width: 6px; height: 6px; border-radius: 50%; background: #93aa85; flex: 0 0 auto; }
+.cafe-activity { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.cafe-activity-chip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 5px 8px; border: 1px solid #e6d9c5; background: #fff9f0; border-radius: 10px; color: #8d7c68; font-size: 10px; line-height: 1.5; }
+.cafe-activity-chip strong { color: #6a735e; font-weight: 600; }
+.cafe-shift-slots { display: flex; flex-wrap: wrap; gap: 7px; }
+.cafe-shift-slot { display: flex; align-items: center; justify-content: center; gap: 7px; flex: 1 1 110px; min-height: 44px; padding: 9px; background: #fff8e9; color: #947956; border: 1px dashed #cdb99b; border-radius: 12px; font-size: 12px; }
+.cafe-shift-slot.filled { background: #f3f1e3; border-style: solid; color: #647156; }
+.cafe-shift-slot:hover { background: #fffdf2; }
+.cafe-shift-slot:focus-visible { outline: 2px solid #cd8094; outline-offset: 2px; }
+.cafe-live-room [hidden] { display: none !important; }
+.cafe-camera-controls { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-bottom: 8px; }
+.cafe-control { min-height: 40px; min-width: 36px; padding: 8px 10px; border: 1px solid #ddccb2; border-radius: 10px; background: #fff9ec; color: #776349; font: inherit; font-size: 11px; touch-action: manipulation; }
+.cafe-control:disabled { opacity: .45; cursor: not-allowed; }
+.cafe-control:focus-visible { outline: 2px solid #cb8597; outline-offset: 2px; }
+.cafe-control.active { background: #e4ebd7; border-color: #86a17b; color: #586c4a; }
+.cafe-zoom-label { min-width: 34px; font-size: 10px; color: #8c7c66; text-align: center; }
+.cafe-room-label { margin-left: auto; font-size: 10px; color: #8c7c66; }
+.cafe-edit-panel { padding: 10px 0 3px; }
+.cafe-edit-actions { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+.cafe-selected-label { width: 100%; margin: 0 0 4px; color: #71644f; font-size: 12px; font-weight: 600; }
+.cafe-placement-feedback { min-height: 30px; padding: 8px 1px; color: #63825a; font-size: 11px; line-height: 1.6; }
+.cafe-placement-feedback.invalid { color: #b25656; }
+.cafe-furniture-palette { display: flex; gap: 5px; flex-wrap: wrap; }
+.cafe-furniture-palette .cafe-control { font-size: 10px; }
+@keyframes cafe-step { from { transform: translateY(0) rotate(-2deg); } to { transform: translateY(-3px) rotate(2deg); } }
+@keyframes cafe-paw { from { transform: rotate(-16deg); } to { transform: rotate(16deg); } }
+@keyframes cafe-tail-sway { from { transform: rotate(-7deg); } to { transform: rotate(8deg); } }
+@keyframes cafe-sleep { 0%, 100% { opacity: .35; transform: translateY(0); } 60% { opacity: 1; transform: translateY(-8px); } }
+@keyframes cafe-sniff { from { transform: rotate(0); } to { transform: translate(-3px, 4px) rotate(-8deg); } }
+@media (max-width: 620px) {
+  .cafe-scene { margin-left: 12px; margin-right: 12px; padding: 10px; }
+  .cafe-scene-caption { font-size: 10px; }
+  .cafe-shift-slot { flex-basis: 90px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cafe-live-room *, .cafe-live-room *::before, .cafe-live-room *::after { animation: none !important; transition: none !important; }
+}
+
+</style>
 </head>
 <body>
   <div class="auth-overlay" id="authOverlay">
@@ -374,7 +467,7 @@
 
       <section class="right-column">
         <div class="card">
-          <div class="section-head"><div><h2>猫咖营业区</h2><p id="cafeModeText">查看当前布局，点击“开始装饰”调整咖啡桌位置</p></div><div class="cafe-head-actions"><button class="btn small green" id="startCafeDecoratingBtn">开始装饰</button><button class="btn small primary" id="saveCafeLayoutBtn" style="display:none">保存布局</button><button class="btn small" id="cancelCafeLayoutBtn" style="display:none">取消</button><button class="btn small" id="buyCafeSlotBtn">增购营业位（演示）</button><button class="btn small green" id="expandCafeBtn">扩张猫咖</button></div></div>
+          <div class="section-head"><div><h2>猫咖营业区</h2><p id="cafeModeText">安排猫咪上岗，看看它们自在的一天</p></div><div class="cafe-head-actions"><button class="btn small green" id="startCafeDecoratingBtn">开始装饰</button><button class="btn small primary" id="saveCafeLayoutBtn" style="display:none">保存布局</button><button class="btn small" id="cancelCafeLayoutBtn" style="display:none">取消</button><button class="btn small" id="buyCafeSlotBtn">增购营业位（演示）</button><button class="btn small green" id="expandCafeBtn">扩张猫咖</button></div></div>
           <div class="cafe-scene"><div class="cafe-room" id="cafeRoom"></div><div class="cafe-summary"><span id="cafeSlotsText">营业位 0 / 0</span><strong id="cafeRateText">0 金币 / 分钟</strong></div><div class="cafe-earnings"><span>实时待收取 <strong id="cafePendingText">0 金币</strong></span><button class="btn small gold" id="collectCafeBtn">收取金币</button></div></div>
           <div class="notice" id="cafeNotice"></div>
         </div>
@@ -461,6 +554,1122 @@
   </div>
 
   <script>
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else (root.CatCafe = root.CatCafe || {}).navigation = api;
+})(globalThis, function () {
+  'use strict';
+
+  const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+
+  function createNavigation(bounds, obstacles, radius = 14, step = 20) {
+    const walls = obstacles.map(rect => ({
+      x: rect.x - radius, y: rect.y - radius,
+      width: rect.width + radius * 2, height: rect.height + radius * 2
+    }));
+    const inside = (point, rect) => point.x >= rect.x && point.x <= rect.x + rect.width &&
+      point.y >= rect.y && point.y <= rect.y + rect.height;
+    const isWalkable = point => point.x >= bounds.left && point.x <= bounds.right &&
+      point.y >= bounds.top && point.y <= bounds.bottom && !walls.some(rect => inside(point, rect));
+
+    function segmentClear(a, b) {
+      if (!isWalkable(a) || !isWalkable(b)) return false;
+      return !walls.some(rect => {
+        let low = 0;
+        let high = 1;
+        for (const [origin, delta, min, max] of [
+          [a.x, b.x - a.x, rect.x, rect.x + rect.width],
+          [a.y, b.y - a.y, rect.y, rect.y + rect.height]
+        ]) {
+          if (Math.abs(delta) < .0001) {
+            if (origin < min || origin > max) return false;
+          } else {
+            const first = (min - origin) / delta;
+            const last = (max - origin) / delta;
+            low = Math.max(low, Math.min(first, last));
+            high = Math.min(high, Math.max(first, last));
+            if (low > high) return false;
+          }
+        }
+        return low <= high;
+      });
+    }
+
+    const columns = Math.floor((bounds.right - bounds.left) / step) + 1;
+    const rows = Math.floor((bounds.bottom - bounds.top) / step) + 1;
+    const nodes = Array.from({ length: columns * rows }, (_, index) => ({
+      x: bounds.left + (index % columns) * step,
+      y: bounds.top + Math.floor(index / columns) * step,
+      index
+    }));
+    const free = nodes.filter(isWalkable);
+    const freeIndexes = new Set(free.map(point => point.index));
+
+    function nearestFree(point) {
+      return free.reduce((best, next) => !best || distance(point, next) < distance(point, best) ? next : best, null);
+    }
+
+    function nearestVisible(point) {
+      const col = Math.round((point.x - bounds.left) / step);
+      const row = Math.round((point.y - bounds.top) / step);
+      for (let radius = 0; radius <= Math.max(columns, rows); radius += 1) {
+        const candidates = [];
+        for (let y = Math.max(0, row - radius); y <= Math.min(rows - 1, row + radius); y += 1) {
+          for (let x = Math.max(0, col - radius); x <= Math.min(columns - 1, col + radius); x += 1) {
+            if (radius && Math.abs(x - col) !== radius && Math.abs(y - row) !== radius) continue;
+            const node = nodes[y * columns + x];
+            if (freeIndexes.has(node.index) && segmentClear(point, node)) candidates.push(node);
+          }
+        }
+        if (candidates.length) return candidates.sort((a, b) => distance(point, a) - distance(point, b))[0];
+      }
+      return null;
+    }
+
+    function findPath(start, end) {
+      if (!isWalkable(start) || !isWalkable(end)) return null;
+      if (segmentClear(start, end)) return [{ x: end.x, y: end.y }];
+      const from = nearestVisible(start);
+      const to = nearestVisible(end);
+      if (!from || !to) return null;
+      // A* only explores the part of an expanded room needed for this route.
+      const open = [];
+      function push(entry) {
+        open.push(entry);
+        let index = open.length - 1;
+        while (index) {
+          const parent = Math.floor((index - 1) / 2);
+          if (open[parent].score <= entry.score) break;
+          open[index] = open[parent]; index = parent;
+        }
+        open[index] = entry;
+      }
+      function pop() {
+        const first = open[0];
+        const last = open.pop();
+        if (open.length) {
+          let index = 0;
+          while (index * 2 + 1 < open.length) {
+            let child = index * 2 + 1;
+            if (child + 1 < open.length && open[child + 1].score < open[child].score) child += 1;
+            if (last.score <= open[child].score) break;
+            open[index] = open[child]; index = child;
+          }
+          open[index] = last;
+        }
+        return first;
+      }
+      const heuristic = index => (Math.abs(index % columns - to.index % columns) +
+        Math.abs(Math.floor(index / columns) - Math.floor(to.index / columns))) * step;
+      push({ index: from.index, score: heuristic(from.index) });
+      const cost = new Map([[from.index, 0]]);
+      const previous = new Map([[from.index, null]]);
+      const closed = new Set();
+      while (open.length) {
+        const { index } = pop();
+        if (closed.has(index)) continue;
+        closed.add(index);
+        if (index === to.index) break;
+        const col = index % columns;
+        const row = Math.floor(index / columns);
+        const neighbors = [];
+        if (col > 0) neighbors.push(index - 1);
+        if (col + 1 < columns) neighbors.push(index + 1);
+        if (row > 0) neighbors.push(index - columns);
+        if (row + 1 < rows) neighbors.push(index + columns);
+        for (const neighbor of neighbors) {
+          if (closed.has(neighbor) || !freeIndexes.has(neighbor) ||
+              !segmentClear(nodes[index], nodes[neighbor])) continue;
+          const nextCost = cost.get(index) + step;
+          if (nextCost >= (cost.get(neighbor) ?? Infinity)) continue;
+          cost.set(neighbor, nextCost);
+          previous.set(neighbor, index);
+          push({ index: neighbor, score: nextCost + heuristic(neighbor) });
+        }
+      }
+      if (!previous.has(to.index)) return null;
+      const reversed = [];
+      for (let index = to.index; index !== null; index = previous.get(index)) reversed.push(nodes[index]);
+      const route = [start, ...reversed.reverse(), end];
+      const simplified = [];
+      let cursor = 0;
+      while (cursor < route.length - 1) {
+        let next = route.length - 1;
+        while (next > cursor + 1 && !segmentClear(route[cursor], route[next])) next -= 1;
+        simplified.push({ x: route[next].x, y: route[next].y });
+        cursor = next;
+      }
+      return simplified;
+    }
+
+    return { isWalkable, segmentClear, nearestFree, findPath, points: free, distance };
+  }
+
+  return { createNavigation, distance };
+});
+
+</script>
+  <script>
+(function (root, factory) {
+  const navigation = typeof module === 'object' && module.exports
+    ? require('./cafe-navigation') : root.CatCafe.navigation;
+  const api = factory(navigation);
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else (root.CatCafe = root.CatCafe || {}).layout = api;
+})(globalThis, function (navigation) {
+  'use strict';
+  const VERSION = 2;
+  const SNAP = 20;
+  const definitions = {
+    display: { kind: 'table', name: '咖啡桌', width: 132, depth: 64, visualWidth: 174, visualHeight: 105,
+      approach: { x: 0, y: 62 }, perch: { x: 0, y: 62, height: 0 }, action: 'sniffing', label: '闻闻咖啡的香气', duration: [3, 6] },
+    cafeTower: { kind: 'tower', name: '猫咖猫爬架', width: 96, depth: 80, visualWidth: 140, visualHeight: 211,
+      approach: { x: -84, y: 65 }, perch: { x: 0, y: 20, height: 154 }, action: 'perching', label: '在猫爬架上发呆', duration: [5, 10] },
+    cafeBed: { kind: 'bed', name: '猫咖软窝', width: 118, depth: 68, visualWidth: 156, visualHeight: 98,
+      approach: { x: 90, y: 50 }, perch: { x: 0, y: 10, height: 12 }, action: 'sleeping', label: '窝在猫窝里小憩', duration: [11, 19] },
+    cafeWindow: { kind: 'window', name: '阳光窗台', width: 180, depth: 28, visualWidth: 210, visualHeight: 184, wall: true,
+      approach: { x: 0, y: 62 }, perch: { x: 0, y: 30, height: 36 }, action: 'watching', label: '趴在窗边看风景', duration: [9, 15] },
+    cafePlant: { kind: 'plant', name: '绿植盆栽', width: 52, depth: 44, visualWidth: 66, visualHeight: 108,
+      approach: { x: 0, y: 52 }, perch: { x: 0, y: 52, height: 0 }, action: 'sniffing', label: '闻闻绿叶的味道', duration: [3, 6] }
+  };
+  const catalog = {
+    cafeTower: { name: '猫咖猫爬架', emoji: '🪵', cost: 320, desc: '让猫咪攀跳和在高处休息，可自由移动和旋转', tag: '猫咖', size: 1, sceneOnly: true, upgrades: [] },
+    cafeBed: { name: '猫咖软窝', emoji: '🧺', cost: 180, desc: '供猫咪钻进去小憩，可自由移动和旋转', tag: '猫咖', size: 1, sceneOnly: true, upgrades: [] },
+    cafeWindow: { name: '阳光窗台', emoji: '🪟', cost: 220, desc: '沿后墙摆放，让猫咪跳上窗台看风景', tag: '猫咖', size: 1, sceneOnly: true, upgrades: [] },
+    cafePlant: { name: '绿植盆栽', emoji: '🪴', cost: 90, desc: '为猫咖增添绿意，猫咪会走近闻闻叶子', tag: '猫咖', size: 1, sceneOnly: true, upgrades: [] }
+  };
+  const starterInventory = { cafeTower: 1, cafeBed: 1, cafeWindow: 1 };
+  const clone = value => JSON.parse(JSON.stringify(value));
+  const snap = value => Math.round(value / SNAP) * SNAP;
+  const normalizeRotation = value => ((Math.round((Number(value) || 0) / 90) * 90) % 360 + 360) % 360;
+
+  function dimensions(level = 1) {
+    const tier = Math.max(1, Math.min(3, Math.floor(Number(level) || 1)));
+    return { width: 800 + (tier - 1) * 320, height: 640 + (tier - 1) * 200,
+      bounds: { left: 42, right: 758 + (tier - 1) * 320, top: 270, bottom: 600 + (tier - 1) * 200 },
+      wallY: 240, entrance: { x: 70, y: 565 } };
+  }
+
+  function hydrate(raw) {
+    if (raw && raw.version === VERSION && Array.isArray(raw.items)) {
+      const used = new Set();
+      const items = raw.items.filter(item => item && typeof item.type === 'string').map((item, index) => {
+        let id = typeof item.id === 'string' && item.id ? item.id : `item-${index + 1}`;
+        while (used.has(id)) id += '-copy';
+        used.add(id);
+        return { id, type: item.type, x: Number.isFinite(Number(item.x)) ? Number(item.x) : 400,
+          y: Number.isFinite(Number(item.y)) ? Number(item.y) : 400, rotation: normalizeRotation(item.rotation) };
+      });
+      return { version: VERSION, nextId: Math.max(items.length + 1, Math.floor(Number(raw.nextId) || 1)), items };
+    }
+    const items = [
+      { id: 'starter-window', type: 'cafeWindow', x: 174, y: 240, rotation: 0 },
+      { id: 'starter-tower', type: 'cafeTower', x: 690, y: 330, rotation: 0 },
+      { id: 'starter-bed', type: 'cafeBed', x: 125, y: 465, rotation: 0 }
+    ];
+    Object.entries(raw && typeof raw === 'object' ? raw : { 1: 'display' }).forEach(([key, type]) => {
+      const index = Number(key);
+      if (!Number.isInteger(index) || index < 0 || typeof type !== 'string') return;
+      items.push({ id: `legacy-${key}`, type, x: 248 + index % 4 * 88 + 88,
+        y: 330 + Math.floor(index / 4) * 110, rotation: 0 });
+    });
+    return { version: VERSION, nextId: items.length + 1, items };
+  }
+
+  function count(layout, type) {
+    if (layout?.version === VERSION && Array.isArray(layout.items)) return layout.items.filter(item => item.type === type).length;
+    return Object.values(layout || {}).filter(value => value === type).length;
+  }
+
+  function rotatePoint(point, rotation) {
+    switch (normalizeRotation(rotation)) {
+      case 90: return { ...point, x: -point.y, y: point.x };
+      case 180: return { ...point, x: -point.x, y: -point.y };
+      case 270: return { ...point, x: point.y, y: -point.x };
+      default: return { ...point };
+    }
+  }
+
+  function fixture(item) {
+    const def = definitions[item.type];
+    if (!def) return null;
+    const sideways = item.rotation % 180 !== 0;
+    const width = sideways ? def.depth : def.width;
+    const depth = sideways ? def.width : def.depth;
+    const localApproach = rotatePoint(def.approach, item.rotation);
+    const localPerch = rotatePoint(def.perch, item.rotation);
+    const approach = { x: item.x + localApproach.x, y: item.y + localApproach.y };
+    const perch = { x: item.x + localPerch.x, y: item.y + localPerch.y, height: def.perch.height };
+    const visualHeight = Math.max(def.visualHeight + (depth - def.depth) / 2,
+      def.kind === 'tower' ? item.y + depth / 2 - (perch.y - perch.height) + 22 : 0);
+    return { id: item.id, type: item.type, kind: def.kind, name: def.name, rotation: item.rotation, wall: !!def.wall,
+      x: item.x, y: item.y + depth / 2, anchor: { x: item.x, y: item.y },
+      width: width + (def.visualWidth - def.width), height: visualHeight,
+      depth: item.y + depth / 2,
+      obstacle: { x: item.x - width / 2, y: item.y - depth / 2, width, height: depth },
+      approach, perch, action: def.action, label: def.label, duration: def.duration };
+  }
+
+  function world(raw, level = 1) {
+    const layout = hydrate(raw);
+    const room = dimensions(level);
+    const fixtures = layout.items.map(fixture).filter(Boolean);
+    return { ...room, fixtures, obstacles: fixtures.map(item => item.obstacle),
+      key: JSON.stringify([room.width, room.height, layout.items]) };
+  }
+
+  function overlaps(a, b, gap = 6) {
+    return a.x < b.x + b.width + gap && a.x + a.width + gap > b.x &&
+      a.y < b.y + b.height + gap && a.y + a.height + gap > b.y;
+  }
+
+  function validate(raw, level = 1, checkPaths = true) {
+    const layout = hydrate(raw);
+    const room = world(layout, level);
+    const errors = [];
+    layout.items.forEach(item => {
+      if (!definitions[item.type]) errors.push('存在尚未支持的家具，请先收回。');
+    });
+    for (const item of room.fixtures) {
+      const rect = item.obstacle;
+      if (item.wall ? item.anchor.y !== room.wallY || item.rotation !== 0 :
+          rect.y < room.bounds.top || rect.y + rect.height > room.bounds.bottom) {
+        errors.push(item.wall ? `${item.name}需要沿后墙摆放。` : `${item.name}超出地板范围。`);
+      }
+      if (rect.x < room.bounds.left || rect.x + rect.width > room.bounds.right) errors.push(`${item.name}超出房间边界。`);
+      if (Math.abs(item.anchor.x - room.entrance.x) < rect.width / 2 + 32 &&
+          Math.abs(item.anchor.y - room.entrance.y) < rect.height / 2 + 32) errors.push('请留出门口的通道。');
+    }
+    for (let i = 0; i < room.fixtures.length; i += 1) {
+      for (let j = i + 1; j < room.fixtures.length; j += 1) {
+        if (overlaps(room.fixtures[i].obstacle, room.fixtures[j].obstacle)) {
+          errors.push(`${room.fixtures[i].name}与${room.fixtures[j].name}重叠了。`);
+        }
+      }
+    }
+    if (!errors.length && checkPaths) {
+      const nav = navigation.createNavigation(room.bounds, room.obstacles);
+      for (const item of room.fixtures) {
+        if (!nav.findPath(room.entrance, item.approach)) {
+          errors.push(`${item.name}的互动入口被挡住了，请留出通道。`);
+          break;
+        }
+      }
+    }
+    return { valid: errors.length === 0, message: errors[0] || '位置可用', errors, room };
+  }
+
+  function move(raw, id, point, level, rotation) {
+    const layout = hydrate(raw);
+    const item = layout.items.find(value => value.id === id);
+    if (!item) return { valid: false, message: '家具已不存在。' };
+    const def = definitions[item.type];
+    item.x = snap(point.x);
+    item.y = def?.wall ? dimensions(level).wallY : snap(point.y);
+    if (rotation !== undefined) item.rotation = normalizeRotation(rotation);
+    const result = validate(layout, level);
+    return { ...result, layout };
+  }
+
+  function add(raw, type, point, level) {
+    const layout = hydrate(raw);
+    let id = `item-${layout.nextId++}`;
+    while (layout.items.some(item => item.id === id)) id = `item-${layout.nextId++}`;
+    layout.items.push({ id, type, x: snap(point.x),
+      y: definitions[type]?.wall ? dimensions(level).wallY : snap(point.y), rotation: 0 });
+    return { ...validate(layout, level), layout, id };
+  }
+
+  return { VERSION, SNAP, definitions, catalog, starterInventory, clone, snap, dimensions, hydrate, count,
+    fixture, world, validate, move, add, normalizeRotation, rotatePoint };
+});
+
+</script>
+  <script>
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else (root.CatCafe = root.CatCafe || {}).camera = api;
+})(globalThis, function () {
+  'use strict';
+  function createCamera() {
+    let viewportWidth = 800;
+    let viewportHeight = 640;
+    let worldWidth = 800;
+    let worldHeight = 640;
+    let zoom = 1;
+    let x = 0;
+    let y = 0;
+    const baseScale = () => Math.min(viewportWidth / 800, viewportHeight / 640);
+    const scale = () => baseScale() * zoom;
+    const minZoom = () => Math.min(1, 800 / worldWidth, 640 / worldHeight);
+    function clamp() {
+      const width = worldWidth * scale();
+      const height = worldHeight * scale();
+      x = width < viewportWidth ? (viewportWidth - width) / 2 : Math.max(viewportWidth - width, Math.min(0, x));
+      y = height < viewportHeight ? (viewportHeight - height) / 2 : Math.max(viewportHeight - height, Math.min(0, y));
+    }
+    function toWorld(point) { return { x: (point.x - x) / scale(), y: (point.y - y) / scale() }; }
+    function toScreen(point) { return { x: point.x * scale() + x, y: point.y * scale() + y }; }
+    function zoomAt(nextZoom, point = { x: viewportWidth / 2, y: viewportHeight / 2 }) {
+      const before = toWorld(point);
+      zoom = Math.max(minZoom(), Math.min(3.5, nextZoom));
+      x = point.x - before.x * scale();
+      y = point.y - before.y * scale();
+      clamp();
+    }
+    return {
+      get scale() { return scale(); }, get zoom() { return zoom; }, get x() { return x; }, get y() { return y; },
+      setViewport(width, height) {
+        const center = toWorld({ x: viewportWidth / 2, y: viewportHeight / 2 });
+        viewportWidth = width; viewportHeight = height;
+        x = viewportWidth / 2 - center.x * scale(); y = viewportHeight / 2 - center.y * scale(); clamp();
+      },
+      setWorld(width, height) { worldWidth = width; worldHeight = height; clamp(); },
+      pan(dx, dy) { x += dx; y += dy; clamp(); },
+      zoomAt, toWorld, toScreen,
+      fit() { zoom = minZoom(); x = 0; y = 0; clamp(); },
+      reset() { zoom = 1; x = 0; y = 0; clamp(); },
+      visible(point, margin = 160) {
+        const screen = toScreen(point);
+        return screen.x >= -margin * scale() && screen.y >= -margin * scale() &&
+          screen.x <= viewportWidth + margin * scale() && screen.y <= viewportHeight + margin * scale();
+      }
+    };
+  }
+  return { createCamera };
+});
+
+</script>
+  <script>
+(function (root, factory) {
+  const layout = typeof module === 'object' && module.exports ? require('./cafe-layout') : root.CatCafe.layout;
+  const api = factory(layout);
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else (root.CatCafe = root.CatCafe || {}).sceneData = api;
+})(globalThis, function (layout) {
+  'use strict';
+  return { WIDTH: 800, HEIGHT: 640, createWorld: (saved, catalog, level = 1) => layout.world(saved, level) };
+});
+
+</script>
+  <script>
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else (root.CatCafe = root.CatCafe || {}).behavior = api;
+})(globalThis, function () {
+  'use strict';
+
+  function createSimulation(world, navigation, random = Math.random) {
+    const actors = new Map();
+    const reservations = new Map();
+    const range = (min, max) => min + random() * (max - min);
+    let elapsed = 0;
+
+    function release(actor) {
+      if (actor.target && reservations.get(actor.target.id) === actor.id) reservations.delete(actor.target.id);
+      actor.target = null;
+      actor.path = [];
+    }
+
+    function syncCats(cats) {
+      const ids = new Set(cats.map(cat => cat.id));
+      actors.forEach((actor, id) => {
+        if (ids.has(id)) return;
+        release(actor);
+        actors.delete(id);
+      });
+      cats.forEach((cat, index) => {
+        if (actors.has(cat.id)) { actors.get(cat.id).cat = cat; return; }
+        const spawn = navigation.nearestFree({ x: 68 + index * 64, y: 530 - index % 2 * 30 });
+        if (!spawn) return;
+        actors.set(cat.id, {
+          id: cat.id, cat, x: spawn.x, y: spawn.y, height: 0, facing: 1,
+          state: 'idle', wait: .5 + index * .7, path: [], target: null, jump: null,
+          cooldowns: new Map(), lastTarget: null, label: '歇一会儿'
+        });
+      });
+    }
+
+    function weight(actor, fixture) {
+      let value = 3;
+      if (fixture.id === actor.lastTarget) value *= .15;
+      if (fixture.kind === 'table') value *= .45;
+      if (actor.cat.personality === '活泼' && fixture.kind === 'tower') value *= 3;
+      if (actor.cat.personality === '好奇' && fixture.kind === 'table') value *= 3;
+      if (['安静', '胆小'].includes(actor.cat.personality) && ['window', 'bed'].includes(fixture.kind)) value *= 2;
+      if (Number(actor.cat.mood) < 45 && fixture.kind === 'bed') value *= 2;
+      return value;
+    }
+
+    function choose(actor) {
+      // Sample candidates before pathfinding; a room full of furniture need not
+      // run one path search for every item whenever a cat chooses an activity.
+      const options = world.fixtures.filter(fixture => !reservations.has(fixture.id) &&
+        (actor.cooldowns.get(fixture.id) || 0) <= elapsed)
+        .map(fixture => ({ fixture, weight: weight(actor, fixture) }));
+      options.push({ fixture: null, weight: 3 });
+      let selected = null;
+      for (let attempt = 0; attempt < 8 && options.length; attempt += 1) {
+        let pick = random() * options.reduce((sum, option) => sum + option.weight, 0);
+        const index = options.findIndex(option => { pick -= option.weight; return pick <= 0; });
+        const [candidate] = options.splice(index < 0 ? options.length - 1 : index, 1);
+        if (!candidate.fixture) break;
+        const path = navigation.findPath(actor, candidate.fixture.approach);
+        if (path) { selected = { fixture: candidate.fixture, path }; break; }
+      }
+      for (let attempt = 0; attempt < 6 && navigation.points.length; attempt += 1) {
+        if (selected) break;
+        const point = navigation.points[Math.floor(random() * navigation.points.length)];
+        if (navigation.distance(actor, point) < 80) continue;
+        const path = navigation.findPath(actor, point);
+        if (path) { selected = { fixture: null, path }; break; }
+      }
+      if (!selected) { actor.wait = range(1, 3); return; }
+      actor.target = selected.fixture;
+      actor.path = selected.path;
+      actor.state = 'walking';
+      actor.label = actor.target ? `走向${actor.target.name}` : '随意散步';
+      if (actor.target) reservations.set(actor.target.id, actor.id);
+    }
+
+    function startJump(actor, returning = false) {
+      const to = returning ? { ...actor.target.approach, height: 0 } : actor.target.perch;
+      actor.jump = { from: { x: actor.x, y: actor.y, height: actor.height }, to, progress: 0, returning };
+      actor.state = 'jumping';
+      actor.label = returning ? '轻轻跳回地面' : `跳上${actor.target.name}`;
+      actor.facing = facingForVelocity(to.x - actor.x, actor.facing);
+    }
+
+    function arrive(actor) {
+      if (!actor.target) {
+        actor.state = 'idle'; actor.wait = range(1, 3); actor.label = '歇一会儿';
+      } else if (actor.target.perch.height) startJump(actor);
+      else {
+        actor.state = actor.target.action; actor.wait = range(...actor.target.duration);
+        actor.label = actor.target.label;
+      }
+    }
+
+    function finishInteraction(actor) {
+      actor.lastTarget = actor.target.id;
+      actor.cooldowns.set(actor.target.id, elapsed + range(8, 16));
+      release(actor);
+      actor.state = 'idle'; actor.wait = range(.6, 1.8); actor.label = '歇一会儿';
+    }
+
+    function step(delta) {
+      const dt = Math.max(0, Math.min(.1, Number(delta) || 0));
+      elapsed += dt;
+      actors.forEach(actor => {
+        if (actor.state === 'walking') {
+          const previousX = actor.x;
+          let budget = dt * (actor.cat.personality === '活泼' ? 92 : 70);
+          while (actor.path.length && budget > 0) {
+            const to = actor.path[0];
+            const remaining = navigation.distance(actor, to);
+            if (remaining <= budget) {
+              actor.x = to.x; actor.y = to.y; actor.path.shift(); budget -= remaining;
+            } else {
+              actor.x += (to.x - actor.x) / remaining * budget;
+              actor.y += (to.y - actor.y) / remaining * budget;
+              budget = 0;
+            }
+          }
+          actor.facing = facingForVelocity(actor.x - previousX, actor.facing);
+          if (!actor.path.length) arrive(actor);
+        } else if (actor.state === 'jumping') {
+          const jump = actor.jump;
+          jump.progress = Math.min(1, jump.progress + dt / .85);
+          const t = jump.progress;
+          actor.x = jump.from.x + (jump.to.x - jump.from.x) * t;
+          actor.y = jump.from.y + (jump.to.y - jump.from.y) * t;
+          actor.height = jump.from.height + (jump.to.height - jump.from.height) * t + Math.sin(t * Math.PI) * 52;
+          if (t >= 1) {
+            actor.height = jump.to.height;
+            actor.jump = null;
+            if (jump.returning) finishInteraction(actor);
+            else {
+              actor.state = actor.target.action; actor.label = actor.target.label;
+              actor.wait = range(...actor.target.duration);
+            }
+          }
+        } else {
+          actor.wait -= dt;
+          if (actor.wait > 0) return;
+          if (actor.target) {
+            if (actor.height > 0) startJump(actor, true);
+            else finishInteraction(actor);
+          } else choose(actor);
+        }
+      });
+    }
+
+    function updateWorld(nextWorld, nextNavigation) {
+      if (world.key === nextWorld.key) return;
+      world = nextWorld;
+      navigation = nextNavigation;
+      reservations.clear();
+      actors.forEach(actor => {
+        const point = navigation.nearestFree(actor.target?.approach || actor);
+        release(actor);
+        actor.jump = null; actor.height = 0; actor.state = 'idle'; actor.wait = range(.5, 1.5);
+        actor.label = '看看新的布置';
+        if (point) { actor.x = point.x; actor.y = point.y; }
+      });
+    }
+
+    return { actors, reservations, syncCats, step, updateWorld };
+  }
+
+  // Logical facing is +1 for right; the SVG artwork faces left at scaleX(1).
+  function facingForVelocity(dx, previous = 1) { return Math.abs(dx) > .001 ? Math.sign(dx) : previous; }
+  function spriteScale(facing) { return facing < 0 ? 1 : -1; }
+  return { createSimulation, facingForVelocity, spriteScale };
+});
+
+</script>
+  <script>
+(function (root) {
+  'use strict';
+  const cafe = root.CatCafe;
+  const instances = new WeakMap();
+  let gradientId = 0;
+  function element(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  function button(text, action, label = text) {
+    const node = element('button', 'cafe-control', text);
+    node.type = 'button'; node.setAttribute('aria-label', label);
+    node.addEventListener('click', action);
+    return node;
+  }
+  function catSprite(cat) {
+    const palettes = { 蓝: ['#91a4af', '#dce6e9'], 灰: ['#9a9caa', '#e4e2e8'], 金: ['#dca65c', '#fff1d6'],
+      奶油: ['#e5c6a5', '#fff5e8'], 银: ['#bbc5c6', '#f8faf8'], 棕: ['#ad8066', '#efdbbb'] };
+    const [coat, cream] = palettes[cat.color] || palettes.金;
+    return `<svg viewBox="0 0 92 80" aria-hidden="true" class="cafe-sprite">
+      <g class="cafe-sprite-tail"><path d="M67 56 Q88 58 80 35 Q76 28 73 36 Q71 42 76 47" fill="none" stroke="${coat}" stroke-width="8" stroke-linecap="round"/></g>
+      <g class="cafe-sprite-body"><ellipse cx="51" cy="52" rx="25" ry="16" fill="${coat}"/><ellipse cx="43" cy="57" rx="14" ry="10" fill="${cream}"/>
+      <path class="cafe-paw cafe-paw-a" d="M33 57v14h10V58" fill="${coat}"/><path class="cafe-paw cafe-paw-b" d="M57 58v13h11V56" fill="${coat}"/>
+      <path d="M49 40l3 7m8-6 2 6m-17 5 4 2" stroke="${cream}" stroke-width="3" stroke-linecap="round" opacity=".7"/></g>
+      <g class="cafe-sprite-head"><path d="M15 32 14 11 30 22 44 16 54 10 55 33" fill="${coat}" stroke="${coat}" stroke-width="3" stroke-linejoin="round"/>
+      <path d="m18 18 1 11 8-5m24-7-7 7 8 4" fill="#e4a6a0"/><ellipse cx="34" cy="36" rx="23" ry="20" fill="${coat}"/>
+      <ellipse cx="32" cy="46" rx="14" ry="9" fill="${cream}"/><path d="m28 42 4 3 4-3" fill="#bf827c"/>
+      <g class="cafe-eyes-open" fill="#493f40"><ellipse cx="23" cy="35" rx="2.1" ry="3"/><ellipse cx="42" cy="35" rx="2.1" ry="3"/></g>
+      <path class="cafe-eyes-closed" d="m19 35 4 2 4-2m11 0 4 2 4-2" fill="none" stroke="#493f40" stroke-width="2" stroke-linecap="round"/>
+      <path d="M32 46v3m-12-5-11-2m11 6-11 1m35-5 11-2m-11 6 11 1" stroke="#796b64" stroke-width="1.3" stroke-linecap="round"/>
+      <path d="m29 21 2 6m7-7-1 7" stroke="${cream}" stroke-width="3" stroke-linecap="round"/></g></svg>`;
+  }
+  function fixtureSprite(kind, fixture) {
+    if (kind === 'window') {
+      const sky = `cafe-sky-${++gradientId}`;
+      return `<svg viewBox="0 0 220 190" aria-hidden="true"><defs><linearGradient id="${sky}" x2="0" y2="1"><stop stop-color="#bbd9d3"/><stop offset="1" stop-color="#eef3d8"/></linearGradient></defs>
+      <rect x="12" y="8" width="196" height="163" rx="48" fill="#c5ab8d"/><rect x="20" y="14" width="180" height="151" rx="41" fill="url(#${sky})"/>
+      <circle cx="155" cy="48" r="18" fill="#fff6ce"/><path d="M21 139q47-52 94-6 50-51 85 0v30H21" fill="#a7bea0"/><path d="M22 152q59-33 89-8 55-22 88 0v22H22" fill="#829e81"/>
+      <path d="M110 16v149M22 88h176" stroke="#f6ebd6" stroke-width="8"/><path d="M4 166h212v12H4z" fill="#f1dcb7"/>
+      <path d="M9 28q-21 62 4 127h15q-16-77 7-132m176 5q21 62-4 127h-15q16-77-7-132" fill="#e9e0cc"/></svg>`;
+    }
+    if (kind === 'tower') {
+      let px = fixture ? 70 + (fixture.perch.x - fixture.x) / fixture.width * 140 : 66;
+      if (fixture?.rotation >= 180) px = 140 - px;
+      const py = fixture ? (fixture.perch.y - fixture.perch.height - fixture.y + fixture.height) / fixture.height * 211 : 35;
+      return `<svg viewBox="0 0 140 211" aria-hidden="true">
+      <ellipse cx="70" cy="201" rx="62" ry="9" fill="#ad916c" opacity=".15"/><rect x="19" y="185" width="104" height="14" rx="8" fill="#c7a174"/>
+      <rect x="${px - 24}" y="${py + 7}" width="16" height="${182 - py}" rx="7" fill="#d8bd93"/><path d="M44 65h12m-12 9h12m-12 9h12m-12 9h12m-12 9h12m-12 9h12m-12 9h12m-12 9h12m-12 9h12m-12 9h12m-12 9h12m-12 9h12" stroke="#b79973" stroke-width="2"/>
+      <rect x="89" y="110" width="13" height="79" rx="6" fill="#c4a57e"/><rect x="64" y="110" width="63" height="13" rx="6" fill="#b79772"/><ellipse cx="94" cy="107" rx="34" ry="10" fill="#e2d3ad"/>
+      <ellipse cx="${px}" cy="${py + 5}" rx="49" ry="16" fill="#88a78d"/><ellipse cx="${px}" cy="${py}" rx="49" ry="14" fill="#b2c9a7"/><ellipse cx="${px}" cy="${py}" rx="40" ry="9" fill="#cddcbb"/>
+      <path d="M116 48v28" stroke="#a98b67" stroke-width="2"/><circle cx="116" cy="81" r="7" fill="#d6977e"/>
+      <path d="M30 155q30-24 57 0v30H30z" fill="#e0c8a5"/><path d="M45 185v-14a12 12 0 0 1 24 0v14" fill="#9b7e61"/></svg>`;
+    }
+    if (kind === 'bed') return `<svg viewBox="0 0 156 98" aria-hidden="true"><ellipse cx="78" cy="84" rx="69" ry="10" fill="#ad916c" opacity=".16"/>
+      <path d="M11 48q0-35 66-35t68 35l-8 32H21z" fill="#ad866e"/><ellipse cx="78" cy="47" rx="66" ry="28" fill="#d7b097"/>
+      <ellipse cx="78" cy="49" rx="51" ry="19" fill="#f0d8c3"/><path d="M38 48q39-22 79 0" fill="none" stroke="#dfbdae" stroke-width="5"/></svg>`;
+    if (kind === 'plant') return `<svg viewBox="0 0 66 108" aria-hidden="true"><ellipse cx="33" cy="101" rx="27" ry="6" fill="#9d8d6a" opacity=".18"/>
+      <path d="M17 69h34l-5 29H22z" fill="#bd9179"/><path d="M33 74V19" stroke="#7a916d" stroke-width="4"/>
+      <path d="M32 56Q0 52 7 25q33 3 25 31m3-17Q59 0 64 25 61 47 35 49M31 25Q18-4 30 2q20 7 8 29" fill="#8eaa83"/><path d="M17 69h34" stroke="#d5b39a" stroke-width="7"/></svg>`;
+    return `<svg viewBox="0 0 180 105" aria-hidden="true"><ellipse cx="90" cy="93" rx="69" ry="9" fill="#927653" opacity=".13"/>
+      <path d="m49 42-6 45m88-45 6 45" stroke="#a4805d" stroke-width="9" stroke-linecap="round"/>
+      <ellipse cx="90" cy="40" rx="78" ry="29" fill="#a78362"/><ellipse cx="90" cy="33" rx="78" ry="27" fill="#dfbd8c"/><ellipse cx="90" cy="30" rx="71" ry="22" fill="#ead0a5"/>
+      <ellipse cx="68" cy="30" rx="16" ry="6" fill="#c49d75"/><path d="M57 15h20v13q-10 13-20 0z" fill="#f9f3dd"/><path d="M78 17q16 0 0 10" fill="none" stroke="#f9f3dd" stroke-width="4"/>
+      <ellipse cx="113" cy="37" rx="17" ry="6" fill="#c49d75"/><path d="m101 34 9-17 17 17z" fill="#a37659"/><path d="m105 32 6-11 12 11z" fill="#f7dfb3"/></svg>`;
+  }
+
+  function createScene(host, options) {
+    const camera = cafe.camera.createCamera();
+    const viewport = element('div', 'cafe-viewport');
+    viewport.setAttribute('aria-label', '猫咖活动场景，可移动视野和缩放');
+    const worldNode = element('div', 'cafe-world');
+    worldNode.innerHTML = '<div class="cafe-wall"></div><div class="cafe-floor"></div><div class="cafe-floor-rug"></div><div class="cafe-wall-sign">THE LITTLE CAT CAFÉ<span>慢慢来，猫咪也是。</span></div><div class="cafe-door">入口</div><div class="cafe-editor-grid"></div>';
+    const outline = element('div', 'cafe-placement-outline');
+    outline.hidden = true; worldNode.append(outline);
+    const empty = element('div', 'cafe-empty');
+    empty.append(element('span', '', '☀'), element('strong', '', '阳光和猫窝都准备好了'), element('p', '', '在下方安排猫咪上岗，看看它们的一天。'));
+    viewport.append(worldNode, empty);
+    const controls = element('div', 'cafe-camera-controls');
+    const scaleText = element('span', 'cafe-zoom-label');
+    const roomText = element('span', 'cafe-room-label');
+    controls.append(button('−', () => zoom(camera.zoom / 1.25), '缩小场景'), scaleText,
+      button('＋', () => zoom(camera.zoom * 1.25), '放大场景'),
+      button('全景', () => { camera.fit(); paintCamera(); }), button('入口', () => { camera.reset(); paintCamera(); }), roomText);
+    const editPanel = element('div', 'cafe-edit-panel');
+    const selectedLabel = element('strong', 'cafe-selected-label', '点选家具后可移动、旋转或收回');
+    const rotateButton = button('旋转 90°', rotateSelected);
+    const recallButton = button('收回家具', recallSelected);
+    const deselectButton = button('取消选择', () => { selected = null; current.onPlacement(null); showSelection(); });
+    const actions = element('div', 'cafe-edit-actions');
+    actions.append(selectedLabel, rotateButton, recallButton, deselectButton);
+    const feedback = element('div', 'cafe-placement-feedback', '拖动家具，或点选家具后点击目标位置。窗台沿后墙摆放。');
+    feedback.setAttribute('role', 'status');
+    const palette = element('div', 'cafe-furniture-palette');
+    editPanel.append(actions, feedback, palette);
+    const footer = element('div', 'cafe-scene-caption', '单指拖动视野 · 双指缩放 · 点击猫咪可撤下');
+    const activity = element('div', 'cafe-activity');
+    activity.setAttribute('aria-label', '猫咪当前活动');
+    const slots = element('div', 'cafe-shift-slots');
+    slots.setAttribute('aria-label', '猫咖营业阵容');
+    host.classList.add('cafe-live-room');
+    host.replaceChildren(controls, viewport, editPanel, footer, activity, slots);
+
+    const fixtures = new Map();
+    const visuals = new Map();
+    const pointers = new Map();
+    let current = options;
+    let world, simulation;
+    let selected = null;
+    let gesture = null;
+    let pinch = null;
+    let placementGhost = null;
+    let ignoreClickUntil = 0;
+    let frame = null, lastTime = 0, inView = true, hovered = false, focused = false;
+    let pauseForClick = false, slotsKey = '', activityKey = '', paletteKey = '';
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+    function localPoint(event) {
+      const rect = viewport.getBoundingClientRect();
+      return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    }
+    function hint(message, invalid = false) {
+      feedback.textContent = message; feedback.classList.toggle('invalid', invalid);
+    }
+    function currentLayout() { return cafe.layout.hydrate(current.editing ? current.layout : current.savedLayout); }
+    function applyFixture(node, fixture) {
+      node.style.left = `${fixture.x}px`; node.style.top = `${fixture.y}px`;
+      node.style.width = `${fixture.width}px`; node.style.height = `${fixture.height}px`;
+      node.style.zIndex = String(fixture.kind === 'bed' ? Math.round(fixture.depth - 60) : Math.round(fixture.depth));
+      node.style.setProperty('--furniture-facing', fixture.rotation >= 180 ? -1 : 1);
+      node.dataset.rotation = String(fixture.rotation);
+    }
+    function showOutline(item, valid = true) {
+      if (!current.editing || !item) { outline.hidden = true; return; }
+      const fixture = cafe.layout.fixture(item);
+      if (!fixture) { outline.hidden = true; return; }
+      const rect = fixture.obstacle;
+      outline.hidden = false;
+      outline.style.cssText = `left:${rect.x}px;top:${rect.y}px;width:${rect.width}px;height:${rect.height}px;z-index:2000`;
+      outline.classList.toggle('invalid', !valid);
+    }
+    function showSelection() {
+      const item = currentLayout().items.find(item => item.id === selected);
+      if (!item) selected = null;
+      const def = item && cafe.layout.definitions[item.type];
+      selectedLabel.textContent = item ? `${def?.name || item.type} · 朝向 ${item.rotation}°` :
+        current.placement ? `待摆放：${current.catalog[current.placement]?.name || ''}，点击场景选择位置` : '点选家具后可移动、旋转或收回';
+      rotateButton.disabled = !item || !!def?.wall;
+      recallButton.disabled = !item;
+      deselectButton.disabled = !item && !current.placement;
+      fixtures.forEach((entry, id) => entry.node.classList.toggle('selected', current.editing && id === selected));
+      if (!gesture || gesture.kind !== 'placement' && (gesture.kind !== 'item' || !gesture.moved)) showOutline(item);
+    }
+    function commit(result) {
+      if (!result.valid) { hint(result.message, true); restorePreview(); return false; }
+      current.onLayoutChange(result.layout);
+      hint('位置已调整，点击“保存布局”后正式生效。');
+      return true;
+    }
+    function rotateSelected() {
+      const item = currentLayout().items.find(item => item.id === selected);
+      if (item) commit(cafe.layout.move(currentLayout(), item.id, item, current.level, item.rotation + 90));
+    }
+    function recallSelected() {
+      const layout = currentLayout();
+      layout.items = layout.items.filter(item => item.id !== selected);
+      selected = null; current.onLayoutChange(layout); hint('已放回库存，保存布局后生效。');
+    }
+    function restorePreview() {
+      placementGhost?.remove(); placementGhost = null;
+      world.fixtures.forEach(fixture => {
+        const entry = fixtures.get(fixture.id);
+        if (entry) { applyFixture(entry.node, fixture); if (entry.rim) { applyFixture(entry.rim, fixture); entry.rim.style.zIndex = String(Math.round(fixture.depth)); } }
+      });
+      showSelection();
+    }
+    function previewNew(point) {
+      const type = current.placement;
+      if (!type) return;
+      const item = { id: 'placement-preview', type, x: cafe.layout.snap(point.x),
+        y: cafe.layout.definitions[type]?.wall ? world.wallY : cafe.layout.snap(point.y), rotation: 0 };
+      const fixture = cafe.layout.fixture(item);
+      if (!fixture) return;
+      if (!placementGhost) {
+        placementGhost = element('div', `cafe-fixture cafe-fixture-${fixture.kind} cafe-ghost`);
+        placementGhost.innerHTML = fixtureSprite(fixture.kind, fixture); worldNode.append(placementGhost);
+      }
+      applyFixture(placementGhost, fixture);
+      const layout = currentLayout(); layout.items.push(item);
+      const result = cafe.layout.validate(layout, current.level, false);
+      showOutline(item, result.valid); hint(result.message, !result.valid);
+    }
+    function paintCamera() {
+      worldNode.style.transform = `translate(${camera.x}px, ${camera.y}px) scale(${camera.scale})`;
+      viewport.style.setProperty('--cafe-scale', camera.scale);
+      scaleText.textContent = `${Math.round(camera.zoom * 100)}%`;
+      fixtures.forEach((entry, id) => {
+        const fixture = entry.fixture;
+        if (fixture) entry.node.hidden = !camera.visible(fixture.anchor, fixture.height) && id !== selected;
+        if (entry.rim) entry.rim.hidden = entry.node.hidden;
+      });
+      if (simulation) draw();
+    }
+    function zoom(value) { camera.zoomAt(value); paintCamera(); }
+
+    function updateFixtures() {
+      const ids = new Set(world.fixtures.map(item => item.id));
+      fixtures.forEach((entry, id) => {
+        if (ids.has(id)) return;
+        entry.node.remove(); entry.rim?.remove(); fixtures.delete(id);
+      });
+      world.fixtures.forEach(fixture => {
+        let entry = fixtures.get(fixture.id);
+        if (!entry) {
+          const node = element('button', `cafe-fixture cafe-fixture-${fixture.kind}`);
+          node.type = 'button'; node.dataset.furnitureId = fixture.id;
+          node.innerHTML = fixtureSprite(fixture.kind, fixture);
+          node.addEventListener('click', event => {
+            if (current.editing && event.detail === 0) { selected = fixture.id; current.onPlacement(null); showSelection(); }
+          });
+          worldNode.append(node);
+          entry = { node, rim: null, rotation: fixture.rotation }; fixtures.set(fixture.id, entry);
+          if (fixture.kind === 'bed') {
+            entry.rim = element('div', 'cafe-bed-rim');
+            entry.rim.innerHTML = '<svg viewBox="0 0 156 98" aria-hidden="true"><path d="M12 49q66 43 132 0l-7 31q-60 25-116 0z" fill="#bf9479"/><path d="M15 55q64 34 126 0" fill="none" stroke="#dfbaa1" stroke-width="6" stroke-linecap="round"/></svg>';
+            worldNode.append(entry.rim);
+          }
+        }
+        entry.node.setAttribute('aria-label', `${fixture.name}，朝向 ${fixture.rotation} 度${current.editing ? '，选择并移动家具' : ''}`);
+        if (entry.rotation !== fixture.rotation) {
+          entry.rotation = fixture.rotation; entry.node.innerHTML = fixtureSprite(fixture.kind, fixture);
+        }
+        entry.fixture = fixture;
+        entry.node.tabIndex = current.editing ? 0 : -1;
+        applyFixture(entry.node, fixture);
+        if (entry.rim) {
+          applyFixture(entry.rim, fixture);
+          entry.rim.style.zIndex = String(Math.round(fixture.depth));
+        }
+      });
+    }
+    function makeActor(actor) {
+      const node = element('button', 'cafe-actor');
+      node.type = 'button'; node.dataset.catId = String(actor.id);
+      const body = element('span', 'cafe-actor-body'); body.innerHTML = catSprite(actor.cat);
+      const name = element('span', 'cafe-actor-name', actor.cat.name);
+      node.append(body, name, element('span', 'cafe-actor-sleep', 'z z'));
+      const shadow = element('span', 'cafe-actor-shadow');
+      node.addEventListener('pointerenter', event => { if (event.pointerType === 'mouse') { hovered = true; schedule(); } });
+      node.addEventListener('pointerleave', () => { hovered = false; schedule(); });
+      node.addEventListener('focus', () => { focused = true; schedule(); });
+      node.addEventListener('blur', () => { focused = false; schedule(); });
+      node.addEventListener('click', () => {
+        if (current.editing || Date.now() < ignoreClickUntil) return;
+        pauseForClick = true; schedule(); current.onCatClick(actor.id);
+      });
+      worldNode.append(shadow, node);
+      visuals.set(actor.id, { node, body, name, shadow, coat: actor.cat.color });
+    }
+    function draw() {
+      simulation.actors.forEach(actor => {
+        const visual = visuals.get(actor.id);
+        const visible = camera.visible({ x: actor.x, y: actor.y - actor.height });
+        visual.node.hidden = current.editing || !visible;
+        visual.shadow.hidden = current.editing || !visible;
+        if (!visible) return;
+        visual.node.style.transform = `translate(${actor.x}px, ${actor.y - actor.height}px) translate(-50%, -100%)`;
+        visual.node.style.zIndex = String(Math.round(actor.target && actor.height > 0
+          ? actor.target.depth + (actor.target.kind === 'bed' ? -1 : 1) : actor.y));
+        const stateKey = `${actor.state}:${actor.cat.name}:${actor.label}`;
+        if (visual.stateKey !== stateKey) {
+          visual.stateKey = stateKey; visual.node.dataset.state = actor.state; visual.node.dataset.activity = actor.label;
+          visual.node.setAttribute('aria-label', `${actor.cat.name}，${actor.label}，点击查看营业操作`);
+        }
+        visual.body.style.setProperty('--cat-facing', cafe.behavior.spriteScale(actor.facing));
+        visual.node.dataset.facing = String(actor.facing);
+        visual.shadow.style.transform = `translate(${actor.x}px, ${actor.y}px) scale(${Math.max(.45, 1 - actor.height / 280)})`;
+      });
+      const key = [...simulation.actors.values()].map(actor => `${actor.id}:${actor.cat.name}:${actor.label}`).join('|');
+      if (key !== activityKey) {
+        activityKey = key;
+        activity.replaceChildren(...[...simulation.actors.values()].map(actor => {
+          const chip = element('span', 'cafe-activity-chip');
+          chip.append(element('strong', '', actor.cat.name), element('span', '', actor.label)); return chip;
+        }));
+      }
+    }
+    function allowed() {
+      return !current.editing && !current.paused && !pauseForClick && !hovered && !focused && pointers.size === 0 &&
+        !document.hidden && inView && !reducedMotion.matches && simulation.actors.size > 0;
+    }
+    function animate(now) {
+      frame = null;
+      if (!allowed()) { lastTime = 0; return; }
+      simulation.step(lastTime ? (now - lastTime) / 1000 : 0); lastTime = now; draw();
+      frame = requestAnimationFrame(animate);
+    }
+    function schedule() {
+      if (!allowed()) {
+        if (frame !== null) cancelAnimationFrame(frame);
+        frame = null; lastTime = 0;
+      } else if (frame === null) frame = requestAnimationFrame(animate);
+    }
+    function update(options) {
+      const wasEditing = current.editing;
+      current = options; pauseForClick = !!current.paused;
+      if (wasEditing !== current.editing) {
+        pointers.clear(); gesture = null; pinch = null;
+        placementGhost?.remove(); placementGhost = null;
+      }
+      const nextWorld = cafe.sceneData.createWorld(current.editing ? current.layout : current.savedLayout, current.catalog, current.level);
+      if (!world || world.key !== nextWorld.key) {
+        world = nextWorld;
+        const nav = cafe.navigation.createNavigation(world.bounds, world.obstacles);
+        if (simulation) simulation.updateWorld(world, nav);
+        else simulation = cafe.behavior.createSimulation(world, nav);
+        worldNode.style.width = `${world.width}px`; worldNode.style.height = `${world.height}px`;
+        camera.setWorld(world.width, world.height); updateFixtures();
+      }
+      host.classList.toggle('cafe-is-editing', current.editing);
+      worldNode.classList.toggle('editing', current.editing);
+      if (wasEditing !== current.editing) updateFixtures();
+      simulation.syncCats(current.cats);
+      visuals.forEach((visual, id) => {
+        if (simulation.actors.has(id)) return;
+        if (document.activeElement === visual.node) focused = false;
+        if (visual.node.matches(':hover')) hovered = false;
+        visual.node.remove(); visual.shadow.remove(); visuals.delete(id);
+      });
+      simulation.actors.forEach(actor => {
+        if (!visuals.has(actor.id)) makeActor(actor);
+        const visual = visuals.get(actor.id);
+        visual.name.textContent = actor.cat.name;
+        if (visual.coat !== actor.cat.color) { visual.body.innerHTML = catSprite(actor.cat); visual.coat = actor.cat.color; }
+      });
+      empty.hidden = current.cats.length > 0 || current.editing;
+      editPanel.hidden = !current.editing; activity.hidden = current.editing; slots.hidden = current.editing;
+      roomText.textContent = `Lv.${current.level} · ${world.width} × ${world.height}`;
+      const nextPaletteKey = JSON.stringify([current.placement, Object.keys(current.catalog)
+        .filter(key => current.catalog[key].tag === '猫咖').map(key => [key, current.unplaced(key)])]);
+      if (nextPaletteKey !== paletteKey) {
+        paletteKey = nextPaletteKey;
+        palette.replaceChildren(...Object.entries(current.catalog).filter(([, item]) => item.tag === '猫咖').map(([key, item]) => {
+          const count = current.unplaced(key);
+          const node = button(`${item.emoji} ${item.name} ×${count}`, () => {
+            selected = null; current.onPlacement(current.placement === key ? null : key);
+            hint('点击场景选择摆放位置；绿色表示可用，红色表示需要调整。');
+            if (current.placement) viewport.scrollIntoView({ block: 'center', behavior: 'auto' });
+          });
+          node.disabled = count <= 0; node.classList.toggle('active', current.placement === key);
+          return node;
+        }));
+      }
+      const nextSlotsKey = JSON.stringify([current.slots, current.cats.map(cat => [cat.id, cat.name])]);
+      if (nextSlotsKey !== slotsKey) {
+        slotsKey = nextSlotsKey;
+        slots.replaceChildren(...Array.from({ length: current.slots }, (_, i) => {
+          const cat = current.cats[i];
+          const node = element('button', `cafe-shift-slot${cat ? ' filled' : ''}`);
+          node.type = 'button'; node.append(element('span', '', cat ? '🐾' : '＋'), element('span', '', cat ? cat.name : '安排猫咪'));
+          node.setAttribute('aria-label', cat ? `${cat.name}的营业位，查看撤下操作` : `空营业位 ${i + 1}，选择上岗猫咪`);
+          node.addEventListener('click', () => cat ? current.onCatClick(cat.id) : current.onAssign()); return node;
+        }));
+      }
+      if (!current.editing) { selected = null; outline.hidden = true; }
+      showSelection(); paintCamera(); schedule();
+    }
+
+    function pointerDown(event) {
+      if (event.button !== 0 && event.pointerType === 'mouse') return;
+      const point = localPoint(event);
+      pointers.set(event.pointerId, point);
+      if (pointers.size >= 2) {
+        const [a, b] = [...pointers.values()];
+        restorePreview(); gesture = null;
+        pinch = { distance: Math.hypot(a.x - b.x, a.y - b.y), zoom: camera.zoom,
+          center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+        ignoreClickUntil = Date.now() + 500;
+        pointers.forEach((_, id) => viewport.setPointerCapture(id));
+        event.preventDefault(); schedule(); return;
+      }
+      const furniture = event.target.closest('[data-furniture-id]');
+      const hit = furniture?.getBoundingClientRect();
+      // Touch browsers may retarget a tap on nearby floor to a small button.
+      // Placement owns the gesture, and selection requires an actual visual hit.
+      const visualHit = hit && event.clientX >= hit.left && event.clientX <= hit.right &&
+        event.clientY >= hit.top && event.clientY <= hit.bottom;
+      const item = current.editing && !current.placement && furniture && visualHit &&
+        currentLayout().items.find(item => item.id === furniture.dataset.furnitureId);
+      if (item) {
+        selected = item.id; current.onPlacement(null);
+        const at = camera.toWorld(point);
+        gesture = { kind: 'item', item: { ...item }, start: point, last: point,
+          offset: { x: at.x - item.x, y: at.y - item.y }, moved: false };
+        showSelection();
+      } else {
+        gesture = { kind: current.editing && current.placement ? 'placement' : 'pan', start: point, last: point, moved: false };
+        if (gesture.kind === 'placement') previewNew(camera.toWorld(point));
+      }
+      if (!event.target.closest('.cafe-actor') || current.editing) viewport.setPointerCapture(event.pointerId);
+      schedule();
+    }
+    function pointerMove(event) {
+      if (!pointers.has(event.pointerId)) return;
+      const point = localPoint(event); pointers.set(event.pointerId, point);
+      if (pinch && pointers.size >= 2) {
+        const [a, b] = [...pointers.values()];
+        const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        const distance = Math.hypot(a.x - b.x, a.y - b.y);
+        camera.zoomAt(pinch.zoom * distance / Math.max(1, pinch.distance), center);
+        camera.pan(center.x - pinch.center.x, center.y - pinch.center.y); pinch.center = center;
+        paintCamera(); event.preventDefault(); return;
+      }
+      if (!gesture || pinch) return;
+      if (Math.hypot(point.x - gesture.start.x, point.y - gesture.start.y) > 5) gesture.moved = true;
+      if (gesture.kind === 'item' && gesture.moved) {
+        const at = camera.toWorld(point);
+        const item = { ...gesture.item, x: cafe.layout.snap(at.x - gesture.offset.x),
+          y: cafe.layout.definitions[gesture.item.type]?.wall ? world.wallY : cafe.layout.snap(at.y - gesture.offset.y) };
+        gesture.preview = item;
+        const layout = currentLayout(); layout.items = layout.items.map(value => value.id === item.id ? item : value);
+        const result = cafe.layout.validate(layout, current.level, false);
+        const fixture = cafe.layout.fixture(item);
+        const entry = fixtures.get(item.id);
+        applyFixture(entry.node, fixture);
+        if (entry.rim) { applyFixture(entry.rim, fixture); entry.rim.style.zIndex = String(Math.round(fixture.depth)); }
+        showOutline(item, result.valid);
+        hint(result.valid ? '松手放下家具，保存后生效。' : result.message, !result.valid);
+      } else if (gesture.kind === 'placement') {
+        previewNew(camera.toWorld(point));
+      } else if (gesture.kind === 'pan' && gesture.moved) {
+        if (document.activeElement?.classList.contains('cafe-actor')) document.activeElement.blur();
+        camera.pan(point.x - gesture.last.x, point.y - gesture.last.y); paintCamera();
+      }
+      gesture.last = point;
+      if (gesture.moved) { ignoreClickUntil = Date.now() + 500; event.preventDefault(); }
+    }
+    function pointerUp(event) {
+      if (!pointers.has(event.pointerId)) return;
+      const point = localPoint(event); pointers.delete(event.pointerId);
+      if (pinch) {
+        ignoreClickUntil = Date.now() + 500;
+        if (!pointers.size) { pinch = null; gesture = null; }
+      } else if (gesture) {
+        const action = gesture; gesture = null;
+        if (action.kind === 'item' && action.moved && action.preview) {
+          commit(cafe.layout.move(currentLayout(), action.item.id, action.preview, current.level));
+        } else if ((action.kind === 'placement' || action.kind === 'pan' && !action.moved) && current.editing) {
+          const at = camera.toWorld(point);
+          if (current.placement) {
+            placementGhost?.remove(); placementGhost = null;
+            if (current.unplaced(current.placement) <= 0) hint('库存不足，请先去用品商店购买。', true);
+            else {
+              const result = cafe.layout.add(currentLayout(), current.placement, at, current.level);
+              if (commit(result)) { selected = result.id; current.onPlacement(null); showSelection(); }
+            }
+          } else if (selected) commit(cafe.layout.move(currentLayout(), selected, at, current.level));
+        }
+      }
+      if (viewport.hasPointerCapture(event.pointerId)) viewport.releasePointerCapture(event.pointerId);
+      schedule();
+    }
+    function pointerCancel(event) {
+      pointers.delete(event.pointerId); gesture = null; pinch = null; restorePreview(); schedule();
+    }
+    function releaseOutside(event) {
+      if (pointers.has(event.pointerId)) pointerCancel(event);
+    }
+    function windowBlur() {
+      pointers.clear(); gesture = null; pinch = null; hovered = false;
+      restorePreview(); schedule();
+    }
+    function wheel(event) {
+      const point = localPoint(event);
+      if (event.ctrlKey) { camera.zoomAt(camera.zoom * Math.exp(-event.deltaY * .005), point); event.preventDefault(); }
+      else if (world.width * camera.scale > viewport.clientWidth + 1 || world.height * camera.scale > viewport.clientHeight + 1) {
+        camera.pan(-event.deltaX, -event.deltaY); event.preventDefault();
+      } else return;
+      paintCamera();
+    }
+    function keyboard(event) {
+      if (!current.editing || !selected) return;
+      const item = currentLayout().items.find(item => item.id === selected);
+      if (!item) return;
+      const offsets = { ArrowLeft: [-20, 0], ArrowRight: [20, 0], ArrowUp: [0, -20], ArrowDown: [0, 20] };
+      if (offsets[event.key]) {
+        event.preventDefault(); const [dx, dy] = offsets[event.key];
+        commit(cafe.layout.move(currentLayout(), item.id, { x: item.x + dx, y: item.y + dy }, current.level));
+      } else if (event.key.toLowerCase() === 'r' && !cafe.layout.definitions[item.type]?.wall) { event.preventDefault(); rotateSelected(); }
+      else if (event.key === 'Delete') { event.preventDefault(); recallSelected(); }
+      else if (event.key === 'Escape') { selected = null; current.onPlacement(null); showSelection(); }
+    }
+    viewport.addEventListener('pointerdown', pointerDown);
+    viewport.addEventListener('pointermove', pointerMove);
+    viewport.addEventListener('pointerup', pointerUp);
+    viewport.addEventListener('pointercancel', pointerCancel);
+    viewport.addEventListener('lostpointercapture', releaseOutside);
+    viewport.addEventListener('wheel', wheel, { passive: false });
+    worldNode.addEventListener('keydown', keyboard);
+    window.addEventListener('pointerup', releaseOutside);
+    window.addEventListener('pointercancel', releaseOutside);
+    window.addEventListener('blur', windowBlur);
+    const resize = new ResizeObserver(entries => {
+      const rect = entries[0].contentRect;
+      if (rect.width && rect.height) { camera.setViewport(rect.width, rect.height); paintCamera(); }
+    });
+    resize.observe(viewport);
+    const visible = new IntersectionObserver(entries => { inView = entries[0].isIntersecting; schedule(); });
+    visible.observe(viewport);
+    const visibilityChanged = () => {
+      if (document.hidden) { pointers.clear(); gesture = null; pinch = null; }
+      schedule();
+    };
+    document.addEventListener('visibilitychange', visibilityChanged);
+    reducedMotion.addEventListener('change', visibilityChanged);
+    update(options);
+    return { update, destroy() {
+      if (frame !== null) cancelAnimationFrame(frame);
+      resize.disconnect(); visible.disconnect();
+      document.removeEventListener('visibilitychange', visibilityChanged);
+      reducedMotion.removeEventListener('change', visibilityChanged);
+      window.removeEventListener('pointerup', releaseOutside);
+      window.removeEventListener('pointercancel', releaseOutside);
+      window.removeEventListener('blur', windowBlur);
+      host.replaceChildren();
+    } };
+  }
+  cafe.scene = { render(host, options) {
+    let entry = instances.get(host);
+    if (entry && entry.session !== options.session) { entry.scene.destroy(); instances.delete(host); entry = null; }
+    if (!entry) { entry = { session: options.session, scene: createScene(host, options) }; instances.set(host, entry); }
+    else entry.scene.update(options);
+  } };
+})(window);
+
+</script>
+  <script>
     const APP_VERSION = '1.3.0';
     const STORAGE_KEY = 'cat-house-prototype-v1';
     const CAFE_OFFLINE_CAP_MINUTES = 12 * 60;
@@ -497,6 +1706,7 @@
       nursery: { name: '育幼箱', emoji: '🧸', cost: 300, desc: '提高幼猫成长和安全感', tag: '育幼', size: 2, upgrades: [0, 300, 620] },
       display: { name: '咖啡桌', emoji: '☕', cost: 260, desc: '提升猫咖氛围和装修完成度', tag: '猫咖', size: 2, upgrades: [0, 260, 520] }
     };
+    Object.assign(furnitureCatalog, CatCafe.layout.catalog);
     const foodCatalog = {
       economy: { name: '经济粮', cost: 15, hunger: 30, health: 2, mood: 1, desc: '基础饱腹，价格便宜' },
       standard: { name: '标准粮', cost: 30, hunger: 52, health: 6, mood: 4, desc: '均衡恢复，适合日常照护' },
@@ -608,7 +1818,7 @@
     function createDefaultState() { return {
       coins: 1200, reputation: 0, day: 1, hours: 0, roomHygiene: 84, roomLevel: 1, cafeLevel: 1,
       facilityLevels: { litter: 1, tree: 1, bed: 1, cleaner: 1, nursery: 1, display: 1 },
-      furnitureInventory: { litter: 1, tree: 1, bed: 1, cleaner: 0, nursery: 0, display: 1 },
+      furnitureInventory: { litter: 1, tree: 1, bed: 1, cleaner: 0, nursery: 0, display: 1, ...CatCafe.layout.starterInventory },
       foodInventory: { economy: 6, standard: 6, premium: 2 },
       currentToy: { type: 'ball', uses: 5 },
       breedingInventory: { nutrition: 0, essence: 0 },
@@ -618,7 +1828,7 @@
       dispatch: { lines: [] },
       staff: { cleaner: 0, caretaker: 0, cashier: 0, wageHours: 0, caretakerProgress: 0 },
       tasks: { daily: { period: 0, items: [] }, weekly: { period: 0, items: [] } }, breedingCount: 0,
-      layout: { 1: 'litter', 7: 'tree', 13: 'bed' }, cafeLayout: { 1: 'display' }, cats: initialCats.map(cat => ({ ...cat })),
+      layout: { 1: 'litter', 7: 'tree', 13: 'bed' }, cafeLayout: CatCafe.layout.hydrate(), cats: initialCats.map(cat => ({ ...cat })),
       logs: ['欢迎来到猫舍。先摆好设施，再安排今天的照护。'], events: [], selectedCell: null
     }; }
     let state = createDefaultState();
@@ -697,8 +1907,8 @@
       next.currentToy = next.currentToy && toyCatalog[next.currentToy.type] ? next.currentToy : { ...base.currentToy };
       next.breedingInventory = Object.assign({}, base.breedingInventory, next.breedingInventory || {});
       next.layout = next.layout && typeof next.layout === 'object' ? next.layout : { ...base.layout };
-      next.cafeLayout = next.cafeLayout && typeof next.cafeLayout === 'object' ? next.cafeLayout : { ...base.cafeLayout };
-      Object.keys(furnitureCatalog).forEach(type => { const placed = Object.values(next.layout).filter(item => item === type).length + Object.values(next.cafeLayout).filter(item => item === type).length; next.furnitureInventory[type] = Math.max(placed, Number(next.furnitureInventory[type] || 0)); });
+      next.cafeLayout = CatCafe.layout.hydrate(next.cafeLayout);
+      Object.keys(furnitureCatalog).forEach(type => { const placed = Object.values(next.layout).filter(item => item === type).length + CatCafe.layout.count(next.cafeLayout, type); next.furnitureInventory[type] = Math.max(placed, Number(next.furnitureInventory[type] || 0)); });
       next.cats = Array.isArray(next.cats) && next.cats.length ? next.cats : base.cats.map(cat => ({ ...cat }));
       next.logs = Array.isArray(next.logs) ? next.logs : [...base.logs];
       next.encyclopedia = Object.assign({ bloodlines: [], colors: [], patterns: [], qualities: [] }, next.encyclopedia || {});
@@ -825,9 +2035,9 @@
     function getLayoutObject() { return decorating && draftLayout ? draftLayout : state.layout; }
     function getCafeLayoutObject() { return cafeDecorating && draftCafeLayout ? draftCafeLayout : (state.cafeLayout || {}); }
     function furnitureStartAt(layout, index) { const entries = Object.entries(layout || {}); for (const [start, type] of entries) { const first = Number(start); const size = getFurnitureSize(type); if (index >= first && index < first + size) return { start: first, type, size }; } return null; }
-    function canPlaceFurniture(layout, index, type, ignoreStart = null, gridSize = getGridSize()) { const size = getFurnitureSize(type); const columns = gridSize === getCafeGridSize() ? 4 : 6; const row = Math.floor(index / columns); if (index < 0 || index + size > gridSize || Math.floor((index + size - 1) / columns) !== row) return false; for (let i = 0; i < size; i += 1) { const occupied = furnitureStartAt(layout, index + i); if (occupied && occupied.start !== ignoreStart) return false; } return true; }
+    function canPlaceFurniture(layout, index, type, ignoreStart = null, gridSize = getGridSize()) { const size = getFurnitureSize(type); const columns = 6; const row = Math.floor(index / columns); if (index < 0 || index + size > gridSize || Math.floor((index + size - 1) / columns) !== row) return false; for (let i = 0; i < size; i += 1) { const occupied = furnitureStartAt(layout, index + i); if (occupied && occupied.start !== ignoreStart) return false; } return true; }
     function countFurniture(type) { return Object.values(state.layout).filter(x => x === type).length; }
-    function countFurnitureInLayout(layout, type) { return Object.values(layout || {}).filter(x => x === type).length; }
+    function countFurnitureInLayout(layout, type) { return CatCafe.layout.count(layout, type); }
     function countPlacedFurniture(type) { return countFurniture(type) + countFurnitureInLayout(state.cafeLayout, type); }
     function countPlacedFurnitureInCurrentLayouts(type) { return countFurnitureInLayout(getLayoutObject(), type) + countFurnitureInLayout(getCafeLayoutObject(), type); }
     function countDraftFurniture(type) { return Object.values(getLayoutObject()).filter(x => x === type).length; }
@@ -838,6 +2048,7 @@
     function getFacilityPower(type) { return [1, 1.22, 1.48][getFacilityLevel(type) - 1]; }
     function getFacilityPowerAtLevel(level) { return [1, 1.22, 1.48][Math.max(1, Math.min(3, Number(level) || 1)) - 1]; }
     function getFurnitureEffectText(type, level = getFacilityLevel(type)) {
+      if (furnitureCatalog[type]?.sceneOnly) return furnitureCatalog[type].desc;
       const power = getFacilityPowerAtLevel(level);
       const percent = value => `${Number(value * 100).toFixed(1).replace(/\.0$/, '')}%`;
       if (type === 'litter') return `卫生评分 +${(8 * power).toFixed(1).replace(/\.0$/, '')}/个 · 卫生消耗减缓 ${percent(.08 * power)}/个`;
@@ -853,7 +2064,6 @@
     function getGridSize() { return state.roomLevel === 1 ? 24 : state.roomLevel === 2 ? 30 : 36; }
     function getExpansionCost() { return [0, 900, 1800][state.roomLevel] || 0; }
     function getCafeSlots() { return ([0, 2, 4, 6][state.cafeLevel] || 6) + state.cafeBonusSlots; }
-    function getCafeGridSize() { return 12; }
     function getCafeExpansionCost() { return [0, 800, 1800, 3600][state.cafeLevel] || 0; }
     function getBreedingHours() { return state.breedingCount < 1 ? 8 : 24; }
     function getCleaningCost() { return 25 + state.roomLevel * 20 + state.cats.length * 12; }
@@ -1049,6 +2259,9 @@
     function cancelCafeDecorating() { cafeDecorating = false; draftCafeLayout = null; placementMode = null; placementScene = 'kennel'; draggingFurniture = null; render(); }
     function saveCafeDecorating() {
       if (!cafeDecorating || !draftCafeLayout) return;
+      const result = CatCafe.layout.validate(draftCafeLayout, state.cafeLevel);
+      if (!result.valid) { toast(result.message); return; }
+      settleCafeIncome();
       state.cafeLayout = JSON.parse(JSON.stringify(draftCafeLayout)); cafeDecorating = false; draftCafeLayout = null; placementMode = null; placementScene = 'kennel'; draggingFurniture = null; addLog('保存了猫咖家具布局，新的摆放效果已经生效。'); render(); toast('猫咖布局已保存并生效。');
     }
     function renderKennel() {
@@ -1079,16 +2292,17 @@
       element.style.animationDelay = `${index * -1.4}s`;
     }
     function moveDraftFurniture(index) {
-      const activeDraft = placementScene === 'cafe' ? draftCafeLayout : draftLayout;
-      if (!draggingFurniture || !activeDraft) return; const { start, type } = draggingFurniture; const gridSize = placementScene === 'cafe' ? getCafeGridSize() : getGridSize(); if (!canPlaceFurniture(activeDraft, index, type, start, gridSize)) { toast('这个位置放不下该家具，红色格子不可用。'); return; }
-      delete activeDraft[start]; activeDraft[index] = type; draggingFurniture = null; placementMode = null; placementScene === 'cafe' ? renderCafe() : renderKennel(); renderFurniture();
+      if (!decorating || !draggingFurniture || !draftLayout) return;
+      const { start, type } = draggingFurniture;
+      if (!canPlaceFurniture(draftLayout, index, type, start)) { toast('这个位置放不下该家具，红色格子不可用。'); return; }
+      delete draftLayout[start]; draftLayout[index] = type; draggingFurniture = null; placementMode = null; renderKennel(); renderFurniture();
     }
     function onCellClick(index) {
-      if (!decorating && !cafeDecorating) return;
-      const isCafe = placementScene === 'cafe'; const layout = isCafe ? (draftCafeLayout || {}) : (draftLayout || {}); const gridSize = isCafe ? getCafeGridSize() : getGridSize();
+      if (!decorating) return;
+      const layout = draftLayout || {}; const gridSize = getGridSize();
       if (placementMode) {
         const item = furnitureCatalog[placementMode];
-        if ((isCafe && item.tag !== '猫咖') || (!isCafe && item.tag === '猫咖')) { toast(isCafe ? '猫咖只能摆放猫咖用品。' : '猫咖用品请在猫咖区域摆放。'); placementMode = null; render(); return; }
+        if (item.tag === '猫咖') { toast('猫咖用品请在猫咖区域摆放。'); placementMode = null; render(); return; }
         if (!canPlaceFurniture(layout, index, placementMode, null, gridSize)) { toast('这个位置放不下该家具，红色格子不可用。'); return; }
         if (getUnplacedFurnitureInCurrentLayouts(placementMode) <= 0) { toast(`你还没有未摆放的${item.name}，请先去商店购买。`); placementMode = null; render(); return; }
         layout[index] = placementMode; placementMode = null; state.selectedCell = index; render(); return;
@@ -1105,8 +2319,8 @@
         const owned = getOwnedFurniture(key); const unplaced = getUnplacedFurnitureInCurrentLayouts(key);
         if (ownedOnly && owned <= 0) return;
         const currentEffect = getFurnitureEffectText(key, level);
-        const nextEffect = level >= 3 ? '已达到最高效果' : `升级后 · ${getFurnitureEffectText(key, level + 1)}`;
-        const upgradeButton = `<button class="btn small" ${level >= 3 || !placed ? 'disabled' : ''}>${level >= 3 ? '已满级' : placed ? `升级 ${money(upgradeCost)}` : '先摆放'}</button>`;
+        const nextEffect = item.sceneOnly ? '互动设施 · 可移动、收回；地面家具可旋转' : level >= 3 ? '已达到最高效果' : `升级后 · ${getFurnitureEffectText(key, level + 1)}`;
+        const upgradeButton = item.sceneOnly ? '' : `<button class="btn small" ${level >= 3 || !placed ? 'disabled' : ''}>${level >= 3 ? '已满级' : placed ? `升级 ${money(upgradeCost)}` : '先摆放'}</button>`;
         card.innerHTML = `<div class="emoji">${item.emoji}</div><h3>${item.name}</h3><p>${item.desc}</p><span class="level">设施等级 Lv.${level} · 已拥有 ×${owned} · 已摆放 ${placed} · 可摆放 ${unplaced}</span><span class="effect">当前效果 · ${currentEffect}</span><span class="next-effect">${nextEffect}</span>${ownedOnly ? '<span class="cost">来自我的物品</span>' : `<span class="cost">${money(item.cost)} / 件</span>`}<div class="furniture-actions">${ownedOnly ? `<button class="btn small ${placementMode === key ? 'primary' : ''}" ${unplaced <= 0 ? 'disabled' : ''}>${unplaced <= 0 ? '已全部摆放' : placementMode === key ? '点击空白格' : '选择摆放'}</button>${upgradeButton}` : `<button class="btn small primary" data-shop-detail-kind="furniture" data-shop-detail-key="${key}">查看购买详情</button>`}</div>`;
         const buttons = card.querySelectorAll('button');
         if (ownedOnly) buttons[0].addEventListener('click', () => {
@@ -1198,6 +2412,7 @@
       });
     }
     function upgradeFurniture(type) {
+      if (furnitureCatalog[type]?.sceneOnly) return;
       const level = getFacilityLevel(type); const cost = getUpgradeCost(type);
       if (level >= 3) { toast('这个设施已经满级。'); return; }
       if (!countPlacedFurniture(type)) { toast('先摆放一个设施，再进行升级。'); return; }
@@ -1215,31 +2430,25 @@
     }
     function renderCafe() {
       settleCafeIncome();
-      const room = document.getElementById('cafeRoom'); const assigned = cafeCats(); const slots = getCafeSlots(); room.innerHTML = '';
+      const room = document.getElementById('cafeRoom'); const assigned = cafeCats(); const slots = getCafeSlots();
       const modeText = document.getElementById('cafeModeText'); const start = document.getElementById('startCafeDecoratingBtn'); const save = document.getElementById('saveCafeLayoutBtn'); const cancel = document.getElementById('cancelCafeLayoutBtn');
       if (cafeDecorating) {
-        placementScene = 'cafe'; room.classList.add('editing');
-        if (modeText) modeText.textContent = '编辑中，拖动家具或选择家具后点击绿色格子，保存后才会生效';
+        placementScene = 'cafe';
+        if (modeText) modeText.textContent = '直接拖动家具，或点选后点击目标位置；保存后生效';
         if (start) start.style.display = 'none'; if (save) save.style.display = 'inline-block'; if (cancel) cancel.style.display = 'inline-block';
-        const layout = draftCafeLayout || {};
-        for (let i = 0; i < getCafeGridSize(); i += 1) {
-          const cell = document.createElement('button'); const occupied = furnitureStartAt(layout, i); const item = occupied ? occupied.type : null; const valid = placementMode ? (furnitureCatalog[placementMode]?.tag === '猫咖' && canPlaceFurniture(layout, i, placementMode, draggingFurniture?.start ?? null, getCafeGridSize())) : true;
-          cell.className = `cafe-cell${placementMode ? (valid ? ' can-place' : ' cannot-place') : ''}${occupied && occupied.start !== i ? ' occupied-extension' : ''}`;
-          if (item && occupied.start === i) { cell.innerHTML = `${furnitureCatalog[item].emoji}<span class="cell-name">${furnitureCatalog[item].name} · ${occupied.size}格</span>`; cell.draggable = true; cell.addEventListener('dragstart', event => { draggingFurniture = { start: occupied.start, type: item }; placementScene = 'cafe'; event.dataTransfer.effectAllowed = 'move'; }); }
-          else if (occupied) cell.innerHTML = '<span style="opacity:.35;font-size:12px">占用</span>'; else cell.innerHTML = '<span style="opacity:.25;font-size:14px">＋</span>';
-          cell.addEventListener('dragover', event => { if (draggingFurniture) { event.preventDefault(); cell.classList.add(canPlaceFurniture(layout, i, draggingFurniture.type, draggingFurniture.start, getCafeGridSize()) ? 'can-place' : 'cannot-place'); } });
-          cell.addEventListener('dragleave', () => cell.classList.remove('drop-target'));
-          cell.addEventListener('drop', event => { event.preventDefault(); if (draggingFurniture) moveDraftFurniture(i); });
-          cell.addEventListener('click', () => onCellClick(i)); room.appendChild(cell);
-        }
       } else {
-        placementScene = 'kennel'; room.classList.remove('editing');
-        if (modeText) modeText.textContent = '查看当前布局，点击“开始装饰”调整咖啡桌位置';
+        if (modeText) modeText.textContent = '猫咪会散步、跳上猫爬架、趴窗台和回窝休息';
         if (start) start.style.display = 'inline-block'; if (save) save.style.display = 'none'; if (cancel) cancel.style.display = 'none';
-        Object.entries(state.cafeLayout || {}).forEach(([startIndex, type]) => { const card = document.createElement('div'); card.className = 'cafe-seat filled'; card.innerHTML = `<div class="seat-cat">${furnitureCatalog[type]?.emoji || '☕'}</div><strong>${furnitureCatalog[type]?.name || type}</strong><small>占用 ${getFurnitureSize(type)} 格</small>`; room.appendChild(card); });
-        assigned.forEach((cat, index) => { const avatar = document.createElement('div'); avatar.className = 'cafe-cat'; avatar.innerHTML = `<span class="cat-emoji">🐈</span><span>${cat.name}</span>`; avatar.style.left = `${10 + ((index * 29) % 70)}%`; avatar.style.top = `${18 + ((index * 37) % 58)}%`; avatar.style.animationDuration = `${7 + index * 1.3}s`; avatar.style.animationDelay = `${index * -1.4}s`; avatar.title = `点击${cat.name}查看营业操作`; avatar.style.pointerEvents = 'auto'; avatar.addEventListener('click', () => openCafeCatActions(cat.id)); room.appendChild(avatar); });
-        for (let i = 0; i < slots; i += 1) { const cat = assigned[i]; const seat = document.createElement('div'); seat.className = 'cafe-seat' + (cat ? ' filled' : ''); seat.innerHTML = cat ? `<div class="seat-cat">🐈</div><strong>${cat.name}</strong><small>${qualityCatalog[cat.quality].name} · ${qualityCatalog[cat.quality].rate} 金币/分钟</small>` : '<div class="seat-cat" style="opacity:.25">☕</div><small>空营业位</small>'; room.appendChild(seat); if (cat) { seat.style.cursor = 'pointer'; seat.title = `点击${cat.name}查看营业操作`; seat.addEventListener('click', () => openCafeCatActions(cat.id)); } else { seat.style.cursor = 'pointer'; seat.title = '点击选择上岗猫咪'; seat.addEventListener('click', openCafeSelector); } }
       }
+      CatCafe.scene.render(room, {
+        session: currentAccount, cats: assigned, slots, catalog: furnitureCatalog, level: state.cafeLevel,
+        savedLayout: state.cafeLayout || {}, layout: draftCafeLayout || {}, editing: cafeDecorating,
+        placement: placementMode, unplaced: getUnplacedFurnitureInCurrentLayouts,
+        paused: document.getElementById('modalOverlay').style.display === 'grid',
+        onCatClick: openCafeCatActions, onAssign: openCafeSelector,
+        onPlacement: type => { placementMode = type; renderCafe(); },
+        onLayoutChange: layout => { draftCafeLayout = layout; renderCafe(); renderFurniture(); }
+      });
       document.getElementById('cafeSlotsText').textContent = `营业位 ${assigned.length} / ${slots}`;
       document.getElementById('cafeRateText').textContent = `${formatCafeRate(cafeRate())} 金币 / 分钟`;
       document.getElementById('cafePendingText').textContent = money(state.cafePending);
@@ -1262,9 +2471,10 @@
       cat.inCafe = true; addLog(`${cat.name}上岗猫咖，每分钟预计获得 ${qualityCatalog[cat.quality].rate} 金币。`); render();
     }
     function expandCafe() {
+      if (cafeDecorating) { toast('请先保存或取消当前猫咖布局，再扩张。'); return; }
       if (state.cafeLevel >= 3) { toast('猫咖已经达到当前原型的最高等级。'); return; }
       const cost = getCafeExpansionCost(); if (state.coins < cost) { toast(`扩张猫咖需要 ${money(cost)}，先让猫咪营业赚取金币吧。`); return; }
-      state.coins -= cost; state.cafeLevel += 1; addLog(`猫咖扩张到 Lv.${state.cafeLevel}，新增营业位。`); render();
+      state.coins -= cost; state.cafeLevel += 1; addLog(`猫咖扩张到 Lv.${state.cafeLevel}，新增场地和营业位，家具保留原位置。`); render();
     }
     function buyCafeSlot() {
       if (state.cafeBonusSlots >= CAFE_BONUS_SLOT_CAP) { toast('演示版营业位已达到加购上限。'); return; }

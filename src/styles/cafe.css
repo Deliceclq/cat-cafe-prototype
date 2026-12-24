@@ -1,0 +1,90 @@
+/* Scene coordinates and behavior belong to the cafe module. */
+.cafe-room.cafe-live-room { display: block; min-width: 0; }
+.cafe-viewport { position: relative; width: 100%; aspect-ratio: 5 / 4; overflow: hidden; border-radius: 17px; background: #f0e9d8; isolation: isolate; touch-action: none; user-select: none; }
+.cafe-world { position: absolute; left: 0; top: 0; transform-origin: top left; overflow: hidden; will-change: transform; }
+.cafe-wall { position: absolute; inset: 0 0 auto; height: 250px; background: linear-gradient(115deg, #e6e8d9, #f5f0e3 65%); border-bottom: 9px solid #b6b89d; }
+.cafe-wall::before { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, transparent 0 98px, #c5c7ad30 99px 101px); }
+.cafe-floor { position: absolute; inset: 250px 0 0; background: repeating-linear-gradient(0deg, transparent 0 61px, #c29f7533 62px 64px), repeating-linear-gradient(90deg, #ead6b8 0 130px, #e6cfac 131px 132px, #eedcbe 133px 265px); }
+.cafe-floor::after { content: ""; position: absolute; width: 215px; height: 225px; left: 86px; top: 0; background: linear-gradient(160deg, #fff6c74d, #fffae005); transform: skewX(-26deg); }
+.cafe-floor-rug { position: absolute; left: 260px; top: 360px; width: 275px; height: 155px; border: 7px solid #f5e9d4; border-radius: 50%; background: #b9c2a4; opacity: .65; transform: rotate(-8deg); }
+.cafe-wall-sign { position: absolute; left: 328px; top: 83px; width: 235px; padding: 18px 15px; border: 2px solid #b09d7a; border-radius: 8px; color: #6b7059; font-size: 19px; letter-spacing: 1.4px; text-align: center; transform: rotate(-2deg); box-shadow: 0 4px 0 #bcac8922; }
+.cafe-wall-sign span { display: block; margin-top: 7px; font-size: 16px; letter-spacing: 3px; color: #928572; }
+.cafe-fixture { position: absolute; transform: translate(-50%, -100%); pointer-events: none; border: 0; padding: 0; background: transparent; color: inherit; }
+.cafe-fixture svg, .cafe-bed-rim svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.cafe-fixture > svg, .cafe-bed-rim > svg { transform: scaleX(var(--furniture-facing, 1)); pointer-events: none; }
+.cafe-is-editing .cafe-fixture { pointer-events: auto; cursor: grab; border-radius: 10px; }
+.cafe-is-editing .cafe-fixture:active { cursor: grabbing; }
+.cafe-is-editing .cafe-fixture.selected { filter: drop-shadow(0 0 5px #78b793); }
+.cafe-is-editing .cafe-fixture:focus-visible { outline: 3px solid #dc91a2; outline-offset: 3px; }
+.cafe-is-editing .cafe-ghost { opacity: .7; pointer-events: none; }
+.cafe-editor-grid { display: none; position: absolute; left: 42px; right: 42px; top: 270px; bottom: 40px; background: repeating-linear-gradient(0deg, transparent 0 19px, #819a7a26 19px 20px), repeating-linear-gradient(90deg, transparent 0 19px, #819a7a26 19px 20px); pointer-events: none; z-index: 1; }
+.cafe-is-editing .cafe-editor-grid { display: block; }
+.cafe-placement-outline { position: absolute; pointer-events: none; border: 3px solid #559e6d; background: #81bf7f33; border-radius: 6px; box-sizing: border-box; }
+.cafe-placement-outline.invalid { border-color: #c76161; background: #f198983d; }
+.cafe-door { position: absolute; left: 42px; top: 537px; width: 56px; height: 56px; border: 2px dashed #a89c7a; border-radius: 50%; color: #9e8d6d; font-size: 17px; display: grid; place-items: center; }
+.cafe-bed-rim { position: absolute; width: 156px; height: 98px; transform: translate(-50%, -100%); pointer-events: none; }
+.cafe-actor { position: absolute; top: 0; left: 0; width: max(82px, calc(44px / var(--cafe-scale, 1))); height: max(78px, calc(44px / var(--cafe-scale, 1))); padding: 0; border: 0; border-radius: 50%; background: none; color: #65544b; cursor: pointer; touch-action: manipulation; will-change: transform; }
+.cafe-actor-body { position: absolute; left: 50%; margin-left: -43px; bottom: -2px; width: 86px; height: 75px; transform: scaleX(var(--cat-facing, 1)); transform-origin: center bottom; pointer-events: none; }
+.cafe-sprite { width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 1px 0 #ffffff50); }
+.cafe-sprite-tail { transform-origin: 69px 57px; animation: cafe-tail-sway 3s ease-in-out infinite alternate; }
+.cafe-sprite-head { transform-origin: 34px 48px; }
+.cafe-eyes-closed { display: none; }
+.cafe-actor-shadow { position: absolute; left: -28px; top: -5px; width: 56px; height: 13px; border-radius: 50%; background: #756a50; pointer-events: none; z-index: 1; will-change: transform; }
+.cafe-actor-name { position: absolute; left: 50%; top: calc(100% + 7px); transform: translateX(-50%); white-space: nowrap; padding: 2px 6px; border-radius: 99px; background: #fffdf4e8; border: 1px solid #d3c5aa; color: #746552; font-size: calc(10px / var(--cafe-scale, 1)); line-height: 1.4; pointer-events: none; opacity: 0; transition: opacity .15s; }
+.cafe-actor:hover .cafe-actor-name, .cafe-actor:focus-visible .cafe-actor-name { opacity: 1; }
+.cafe-actor:focus-visible { outline: 3px solid #d8829e; outline-offset: 3px; }
+.cafe-actor:focus { z-index: 2001 !important; }
+.cafe-actor-sleep { display: none; position: absolute; bottom: 66px; left: 65%; font-size: 22px; color: #929c90; pointer-events: none; }
+.cafe-actor[data-state="walking"] .cafe-sprite { animation: cafe-step .34s ease-in-out infinite alternate; }
+.cafe-actor[data-state="walking"] .cafe-paw-a { transform-origin: 36px 57px; animation: cafe-paw .34s ease-in-out infinite alternate; }
+.cafe-actor[data-state="walking"] .cafe-paw-b { transform-origin: 62px 57px; animation: cafe-paw .34s ease-in-out infinite alternate-reverse; }
+.cafe-actor[data-state="jumping"] .cafe-sprite { transform: rotate(-8deg) scale(.97, 1.08); }
+.cafe-actor[data-state="sleeping"] .cafe-sprite-body, .cafe-actor[data-state="watching"] .cafe-sprite-body { transform: translate(0, 9px) scale(1, .86); transform-origin: center bottom; }
+.cafe-actor[data-state="sleeping"] .cafe-sprite-head { transform: translate(0, 12px) rotate(-8deg); }
+.cafe-actor[data-state="sleeping"] .cafe-eyes-open { display: none; }
+.cafe-actor[data-state="sleeping"] .cafe-eyes-closed { display: block; }
+.cafe-actor[data-state="sleeping"] .cafe-actor-sleep { display: block; animation: cafe-sleep 2.4s ease-in-out infinite; }
+.cafe-actor[data-state="sleeping"] .cafe-paw, .cafe-actor[data-state="watching"] .cafe-paw { opacity: 0; }
+.cafe-actor[data-state="sniffing"] .cafe-sprite-head { animation: cafe-sniff .8s ease-in-out infinite alternate; }
+.cafe-empty { position: absolute; top: 51%; left: 50%; width: 75%; transform: translate(-50%, -30%); padding: 15px 12px; text-align: center; color: #776c57; background: #fffdf0db; border: 1px solid #e5d9bd; border-radius: 16px; z-index: 2; pointer-events: none; }
+.cafe-empty > span { display: block; margin-bottom: 5px; color: #d2a258; font-size: 26px; }
+.cafe-empty strong { display: block; font-size: 14px; }
+.cafe-empty p { margin-top: 6px; color: #95836d; font-size: 11px; }
+.cafe-scene-caption { display: flex; align-items: center; gap: 6px; padding: 12px 1px 9px; font-size: 11px; color: #85705f; }
+.cafe-live-dot { width: 6px; height: 6px; border-radius: 50%; background: #93aa85; flex: 0 0 auto; }
+.cafe-activity { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.cafe-activity-chip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 5px 8px; border: 1px solid #e6d9c5; background: #fff9f0; border-radius: 10px; color: #8d7c68; font-size: 10px; line-height: 1.5; }
+.cafe-activity-chip strong { color: #6a735e; font-weight: 600; }
+.cafe-shift-slots { display: flex; flex-wrap: wrap; gap: 7px; }
+.cafe-shift-slot { display: flex; align-items: center; justify-content: center; gap: 7px; flex: 1 1 110px; min-height: 44px; padding: 9px; background: #fff8e9; color: #947956; border: 1px dashed #cdb99b; border-radius: 12px; font-size: 12px; }
+.cafe-shift-slot.filled { background: #f3f1e3; border-style: solid; color: #647156; }
+.cafe-shift-slot:hover { background: #fffdf2; }
+.cafe-shift-slot:focus-visible { outline: 2px solid #cd8094; outline-offset: 2px; }
+.cafe-live-room [hidden] { display: none !important; }
+.cafe-camera-controls { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-bottom: 8px; }
+.cafe-control { min-height: 40px; min-width: 36px; padding: 8px 10px; border: 1px solid #ddccb2; border-radius: 10px; background: #fff9ec; color: #776349; font: inherit; font-size: 11px; touch-action: manipulation; }
+.cafe-control:disabled { opacity: .45; cursor: not-allowed; }
+.cafe-control:focus-visible { outline: 2px solid #cb8597; outline-offset: 2px; }
+.cafe-control.active { background: #e4ebd7; border-color: #86a17b; color: #586c4a; }
+.cafe-zoom-label { min-width: 34px; font-size: 10px; color: #8c7c66; text-align: center; }
+.cafe-room-label { margin-left: auto; font-size: 10px; color: #8c7c66; }
+.cafe-edit-panel { padding: 10px 0 3px; }
+.cafe-edit-actions { display: flex; gap: 5px; flex-wrap: wrap; align-items: center; }
+.cafe-selected-label { width: 100%; margin: 0 0 4px; color: #71644f; font-size: 12px; font-weight: 600; }
+.cafe-placement-feedback { min-height: 30px; padding: 8px 1px; color: #63825a; font-size: 11px; line-height: 1.6; }
+.cafe-placement-feedback.invalid { color: #b25656; }
+.cafe-furniture-palette { display: flex; gap: 5px; flex-wrap: wrap; }
+.cafe-furniture-palette .cafe-control { font-size: 10px; }
+@keyframes cafe-step { from { transform: translateY(0) rotate(-2deg); } to { transform: translateY(-3px) rotate(2deg); } }
+@keyframes cafe-paw { from { transform: rotate(-16deg); } to { transform: rotate(16deg); } }
+@keyframes cafe-tail-sway { from { transform: rotate(-7deg); } to { transform: rotate(8deg); } }
+@keyframes cafe-sleep { 0%, 100% { opacity: .35; transform: translateY(0); } 60% { opacity: 1; transform: translateY(-8px); } }
+@keyframes cafe-sniff { from { transform: rotate(0); } to { transform: translate(-3px, 4px) rotate(-8deg); } }
+@media (max-width: 620px) {
+  .cafe-scene { margin-left: 12px; margin-right: 12px; padding: 10px; }
+  .cafe-scene-caption { font-size: 10px; }
+  .cafe-shift-slot { flex-basis: 90px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cafe-live-room *, .cafe-live-room *::before, .cafe-live-room *::after { animation: none !important; transition: none !important; }
+}

@@ -81,7 +81,14 @@ src/
     level: 1,
     slots: [],
     pendingCoins: 0,
-    lastCollectedAt: 0
+    lastCollectedAt: 0,
+    layout: {
+      version: 2,
+      nextId: 5,
+      items: [
+        { id: 'starter-tower', type: 'cafeTower', x: 690, y: 330, rotation: 0 }
+      ]
+    }
   },
   kennel: {
     roomLevel: 1,
@@ -102,6 +109,10 @@ src/
 ```
 
 迁移期间可以继续兼容旧的扁平字段。新代码不要再把猫咖字段和猫舍字段写到对方命名空间中。
+
+当前已接入的猫咖布局仍通过扁平字段 `state.cafeLayout` 保存，数据结构为上述 `layout`，由 `src/cafe/cafe-layout.js` 统一定义和迁移。旧的 `{ 格子编号: 家具类型 }` 存档会转换为独立实例。只有创建默认存档、载入迁移和保存猫咖布局时写入该字段；编辑中的改动只写临时方案。库存沿用共享 `furnitureInventory`，新增猫咖用品类型为 `cafeTower`、`cafeBed`、`cafeWindow` 和 `cafePlant`。
+
+家具占地与互动点定义在猫咖目录中，位置和旋转由实例保存；窗台属于墙面家具。地图尺寸从猫咖等级计算，扩张不重排旧实例。镜头平移和缩放是临时视图状态，不写入经营存档。经营收益继续使用共享时钟，场景动画只负责表现。
 
 ## 四、模块之间只通过这些接口通信
 
