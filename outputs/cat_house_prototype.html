@@ -82,6 +82,12 @@
     .cat-top p { margin-top: 2px; color: var(--muted); font-size: 11px; }
     .cat-growth { margin-top: 4px; color: #8d7180; font-size: 11px; }
     .cat-status { display: inline-block; margin-left: 5px; padding: 2px 6px; border-radius: 999px; background: #fde4e4; color: #b34d59; font-size: 10px; font-weight: 700; }
+    .cat-status.cafe { background:#fff0cf; color:#a06b1d; }
+    .cat-status.treatment { background:#e8f0ff; color:#5278b4; }
+    .cat-status.breeding { background:#f1e8ff; color:#8054a8; }
+    .cat-status.dispatch { background:#ffe8f1; color:#b44d79; }
+    .cat-status.sick { background:#fde4e4; color:#b34d59; }
+    .cat-status.idle { background:#edf5ee; color:#4a9460; }
     .cat-actions { margin-left: auto; display: flex; gap: 6px; }
     .cat-bars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 10px; }
     .mini-label { display: flex; justify-content: space-between; color: var(--muted); font-size: 10px; }
@@ -418,7 +424,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '1.1.0';
+    const APP_VERSION = '1.1.1';
     const STORAGE_KEY = 'cat-house-prototype-v1';
     const CAFE_OFFLINE_CAP_MINUTES = 12 * 60;
     const CAFE_OFFLINE_REPORT_THRESHOLD_MINUTES = 1;
@@ -1106,15 +1112,28 @@
         const adultText = cat.adult ? '成年' : `幼猫 · ${cat.age || 0} 天`;
         const q = qualityCatalog[cat.quality];
         const growth = cat.adult ? '' : `<div class="cat-growth">自动育幼 · 剩余 ${Math.max(0, Math.ceil(cat.growthHours || 0))} 小时</div>`;
-        const status = cat.sick ? '<span class="cat-status">生病</span>' : '';
         const locked = breedingPlan && breedingPlan.parents.includes(cat.id);
         const treatment = getTreatmentForCat(cat.id); const dispatch = getDispatchForCat(cat.id);
+        const status = getCatStatusLabels(cat).map(item => `<span class="cat-status ${item.className}">${item.label}</span>`).join('');
         const sellLabel = cat.sick ? (treatment ? '治疗中' : '送入治疗室') : dispatch ? '派遣中' : locked ? '繁育锁定中' : '出售';
-        card.innerHTML = `<div class="cat-top"><div class="cat-avatar">${cat.adult ? '🐈' : '🐾'}</div><div><h3>${cat.name}${status}${dispatch ? '<span class="cat-status">派遣中</span>' : ''}</h3><p>${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality} · ${adultText}</p><div class="quality" style="color:${q.color}"><span class="quality-dots">${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}</span> ${q.name} · ${q.rate} 金币/分钟</div>${growth}</div><div class="cat-actions"><button class="btn small" ${locked || dispatch || (cat.sick && Boolean(treatment)) ? 'disabled' : ''}>${sellLabel}</button></div></div><div class="cat-bars"><div><div class="mini-label"><span>健康</span><b>${clamp(cat.health)}</b></div><div class="bar green"><i style="width:${clamp(cat.health)}%"></i></div></div><div><div class="mini-label"><span>心情</span><b>${clamp(cat.mood)}</b></div><div class="bar pink"><i style="width:${clamp(cat.mood)}%"></i></div></div><div><div class="mini-label"><span>饱腹</span><b>${clamp(100-cat.hunger)}</b></div><div class="bar yellow"><i style="width:${clamp(100-cat.hunger)}%"></i></div></div><div><div class="mini-label"><span>亲密度</span><b>${clamp(cat.bond ?? 0)}</b></div><div class="bar pink"><i style="width:${clamp(cat.bond ?? 0)}%"></i></div></div></div>`;
+        card.innerHTML = `<div class="cat-top"><div class="cat-avatar">${cat.adult ? '🐈' : '🐾'}</div><div><h3>${cat.name}${status}</h3><p>${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality} · ${adultText}</p><div class="quality" style="color:${q.color}"><span class="quality-dots">${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}</span> ${q.name} · ${q.rate} 金币/分钟</div>${growth}</div><div class="cat-actions"><button class="btn small" ${locked || dispatch || (cat.sick && Boolean(treatment)) ? 'disabled' : ''}>${sellLabel}</button></div></div><div class="cat-bars"><div><div class="mini-label"><span>健康</span><b>${clamp(cat.health)}</b></div><div class="bar green"><i style="width:${clamp(cat.health)}%"></i></div></div><div><div class="mini-label"><span>心情</span><b>${clamp(cat.mood)}</b></div><div class="bar pink"><i style="width:${clamp(cat.mood)}%"></i></div></div><div><div class="mini-label"><span>饱腹</span><b>${clamp(100-cat.hunger)}</b></div><div class="bar yellow"><i style="width:${clamp(100-cat.hunger)}%"></i></div></div><div><div class="mini-label"><span>亲密度</span><b>${clamp(cat.bond ?? 0)}</b></div><div class="bar pink"><i style="width:${clamp(cat.bond ?? 0)}%"></i></div></div></div>`;
         const buttons = card.querySelectorAll('button'); buttons[0].addEventListener('click', () => cat.sick ? sendCatToTreatment(cat.id) : sellCat(cat.id));
         card.addEventListener('click', e => { if (!e.target.closest('button,select')) openCatDetail(cat.id); });
         list.appendChild(card);
       });
+    }
+    function getCatStatusLabels(cat) {
+      if (!cat) return [];
+      const labels = [];
+      const treatment = getTreatmentForCat(cat.id);
+      const dispatch = getDispatchForCat(cat.id);
+      if (cat.inCafe) labels.push({ label: '猫咖工作中', className: 'cafe' });
+      if (treatment) labels.push({ label: '治疗中', className: 'treatment' });
+      if (breedingPlan?.parents?.includes(cat.id)) labels.push({ label: '繁育中', className: 'breeding' });
+      if (dispatch) labels.push({ label: '派遣中', className: 'dispatch' });
+      if (cat.sick) labels.push({ label: '生病', className: 'sick' });
+      if (!labels.length) labels.push({ label: '空闲', className: 'idle' });
+      return labels;
     }
     function getCafeUnavailableReason(cat) {
       if (!cat.adult) return '幼猫未成年';
@@ -1195,7 +1214,8 @@
       const q = qualityCatalog[cat.quality]; const locked = breedingPlan && breedingPlan.parents.includes(cat.id); const dispatch = getDispatchForCat(cat.id);
       document.getElementById('modalTitle').textContent = `${cat.name} · 猫咪详情`;
       document.getElementById('modalIntro').textContent = `${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality}`;
-      document.getElementById('modalList').className = ''; document.getElementById('modalList').innerHTML = [`品质：${q.name}（${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}）`, `亲密度：${clamp(cat.bond ?? 0)} · ${getBondLevel(cat.bond ?? 0)}`, `健康 ${clamp(cat.health)} · 心情 ${clamp(cat.mood)} · 饱腹 ${clamp(100-cat.hunger)}`, `状态：${cat.sick ? (getTreatmentForCat(cat.id) ? `治疗中，剩余 ${Math.ceil(getTreatmentForCat(cat.id).remainingHours)} 小时` : '生病，等待送入治疗室') : '健康'}`, `猫咖：${cat.inCafe ? '正在营业，' + q.rate + ' 金币/分钟' : '未上岗'}`, `派遣：${dispatch ? `${dispatch.label || '派遣任务'}，剩余 ${Math.ceil(dispatch.remainingHours)} 小时` : '未派遣'}`, `繁育：${locked ? `进行中，剩余 ${Math.ceil(breedingPlan.remainingHours)} 小时` : '未参与'}`, cat.adult ? '成长：成年猫' : `成长：幼猫自动育幼，剩余 ${Math.ceil(cat.growthHours || 0)} 小时`].map(x => `<li>${x}</li>`).join('');
+      const statusSummary = getCatStatusLabels(cat).map(item => item.label).join('、');
+      document.getElementById('modalList').className = ''; document.getElementById('modalList').innerHTML = [`品质：${q.name}（${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}）`, `亲密度：${clamp(cat.bond ?? 0)} · ${getBondLevel(cat.bond ?? 0)}`, `当前状态：${statusSummary}`, `健康 ${clamp(cat.health)} · 心情 ${clamp(cat.mood)} · 饱腹 ${clamp(100-cat.hunger)}`, `治疗：${getTreatmentForCat(cat.id) ? `治疗中，剩余 ${Math.ceil(getTreatmentForCat(cat.id).remainingHours)} 小时` : '未治疗'}`, `猫咖：${cat.inCafe ? '正在营业，' + q.rate + ' 金币/分钟' : '未上岗'}`, `派遣：${dispatch ? `${dispatch.label || '派遣任务'}，剩余 ${Math.ceil(dispatch.remainingHours)} 小时` : '未派遣'}`, `繁育：${locked ? `进行中，剩余 ${Math.ceil(breedingPlan.remainingHours)} 小时` : '未参与'}`, cat.adult ? '成长：成年猫' : `成长：幼猫自动育幼，剩余 ${Math.ceil(cat.growthHours || 0)} 小时`].map(x => `<li>${x}</li>`).join('');
       const modalFoodSelect = document.getElementById('modalFoodSelect'); modalFoodSelect.innerHTML = Object.entries(foodCatalog).map(([key, food]) => `<option value="${key}">${food.name} · 库存 ${state.foodInventory[key] || 0}</option>`).join(''); modalFoodSelect.style.display = cat.sick ? 'none' : 'inline-block';
       const modalToySelect = document.getElementById('modalToySelect'); const activeToy = toyCatalog[state.currentToy.type]; modalToySelect.innerHTML = activeToy ? `<option value="${state.currentToy.type}">${activeToy.name} · 心情 +${activeToy.mood} · 剩余 ${state.currentToy.uses} 次</option>` : ''; modalToySelect.style.display = activeToy ? 'inline-block' : 'none';
       document.getElementById('modalCatFeed').style.display = cat.sick ? 'none' : 'inline-block'; document.getElementById('modalCatPlay').style.display = activeToy ? 'inline-block' : 'none';
