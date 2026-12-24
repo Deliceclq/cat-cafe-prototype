@@ -294,12 +294,13 @@
 
         <div class="card">
           <div class="section-head"><div><h2>用品商店</h2><p>分类购买猫咖和猫舍用品，逐步提升经营效率</p></div></div>
-          <div class="shop-tabs"><button class="shop-tab" data-shop-tab="cafe">猫咖用品</button><button class="shop-tab active" data-shop-tab="furniture">猫舍家具</button><button class="shop-tab" data-shop-tab="food">猫舍食物</button><button class="shop-tab" data-shop-tab="toy">猫舍玩具</button><button class="shop-tab" data-shop-tab="breeding">繁育用品</button></div>
+          <div class="shop-tabs"><button class="shop-tab" data-shop-tab="cafe">猫咖用品</button><button class="shop-tab active" data-shop-tab="furniture">猫舍家具</button><button class="shop-tab" data-shop-tab="food">猫舍食物</button><button class="shop-tab" data-shop-tab="toy">猫舍玩具</button><button class="shop-tab" data-shop-tab="breeding">繁育用品</button><button class="shop-tab" data-shop-tab="treatment">治疗用品</button></div>
           <div id="shopPanelCafe" class="shop-panel"><div class="furniture-list" id="cafeSupplyList"></div></div>
           <div id="shopPanelFurniture" class="shop-panel active"><div class="furniture-list" id="furnitureList"></div></div>
           <div id="shopPanelFood" class="shop-panel"><div id="shopFoodList" class="furniture-list"></div></div>
           <div id="shopPanelToy" class="shop-panel"><div id="shopToyList" class="furniture-list"></div></div>
           <div id="shopPanelBreeding" class="shop-panel"><div id="shopBreedingList" class="furniture-list"></div></div>
+          <div id="shopPanelTreatment" class="shop-panel"><div id="shopTreatmentList" class="furniture-list"></div></div>
         </div>
 
         <div class="card">
@@ -340,7 +341,7 @@
           <div class="notice">派遣期间猫咪不能上猫咖、繁育或出售，推进时间会持续消耗它们的饱腹。</div>
         </div>
         <div class="card">
-          <div class="section-head"><div><h2>治疗室</h2><p>生病猫必须送入治疗室，最多同时治疗 3 只</p></div><span class="pill" id="treatmentCapacityText">0 / 3</span></div>
+          <div class="section-head"><div><h2>治疗室</h2><p>生病猫必须送入治疗室，可升级容量并使用治疗加速道具</p></div><div style="display:flex;align-items:center;gap:8px"><span class="pill" id="treatmentCapacityText">0 / 3</span><button class="btn small" id="upgradeTreatmentBtn">升级治疗室</button></div></div>
           <div id="treatmentRoom" class="treatment-slots"></div>
           <div class="notice">送治会消耗金币并等待一段时间。生病超过 72 小时仍未送治，猫咪会死亡。</div>
         </div>
@@ -404,12 +405,20 @@
       <p id="modalIntro"></p>
       <ul id="modalList"></ul>
       <div id="catProgressPreview" class="cat-preview" style="display:none"></div>
+      <div id="shopPurchaseControls" style="display:none;margin:0 0 16px;padding:12px;border:1px solid var(--line);border-radius:14px;background:#fff8fb">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <label for="shopPurchaseQty" style="font-size:12px;color:var(--muted)">购买数量</label>
+          <input id="shopPurchaseQty" type="number" min="1" max="99" value="1" style="width:90px;padding:9px;border:1px solid var(--line);border-radius:10px;background:#fff;color:var(--ink);font-weight:700" />
+        </div>
+        <div id="shopPurchaseTotal" style="margin-top:8px;color:var(--pink-deep);font-size:12px;font-weight:700"></div>
+        <button class="btn primary" id="shopPurchaseConfirm" style="width:100%;margin-top:10px">确认购买</button>
+      </div>
       <div class="modal-actions"><select id="modalFoodSelect" style="display:none;max-width:150px"></select><button class="btn small" id="modalCatFeed" style="display:none">单独喂食</button><select id="modalToySelect" style="display:none;max-width:150px"></select><button class="btn small" id="modalCatPlay" style="display:none">单独陪玩</button><button class="btn small" id="modalCatRename" style="display:none">修改名字</button><button class="btn small danger" id="modalCatTreat" style="display:none">送入治疗室</button><button class="btn small" id="modalChoiceA" style="display:none"></button><button class="btn small" id="modalChoiceB" style="display:none"></button><button class="btn primary" id="closeModal">收下奖励</button></div>
     </div>
   </div>
 
   <script>
-    const APP_VERSION = '1.0.1';
+    const APP_VERSION = '1.1.0';
     const STORAGE_KEY = 'cat-house-prototype-v1';
     const CAFE_OFFLINE_CAP_MINUTES = 12 * 60;
     const CAFE_OFFLINE_REPORT_THRESHOLD_MINUTES = 1;
@@ -493,6 +502,10 @@
       nutrition: { name: '繁育营养膏', cost: 180, hours: 4, desc: '减少 4 小时繁育时间' },
       essence: { name: '快速繁育精华', cost: 360, hours: 8, desc: '减少 8 小时繁育时间' }
     };
+    const treatmentCatalog = {
+      medicine: { name: '治疗加速药剂', cost: 140, hours: 3, desc: '让一只治疗中的猫咪减少 3 小时治疗时间' },
+      intensive: { name: '快速康复针剂', cost: 260, hours: 6, desc: '让一只治疗中的猫咪减少 6 小时治疗时间' }
+    };
     const initialCats = [
       { id: 1, name: '团团', bloodline: '英短系', color: '蓝', pattern: '纯色', personality: '粘人', quality: 2, bond: 12, bondMilestones: [], adult: true, health: 88, mood: 78, hunger: 20, hygiene: 84, value: 220, inCafe: false },
       { id: 2, name: '金豆', bloodline: '英短系', color: '金', pattern: '渐层', personality: '活泼', quality: 3, bond: 12, bondMilestones: [], adult: true, health: 82, mood: 72, hunger: 26, hygiene: 84, value: 260, inCafe: false },
@@ -531,7 +544,8 @@
       currentToy: { type: 'ball', uses: 5 },
       breedingInventory: { nutrition: 0, essence: 0 },
       cafeLastCollectedAt: Date.now(), cafePending: 0, cafeBonusSlots: 0,
-      treatmentRoom: { capacity: 3, treatments: [] },
+      treatmentRoom: { level: 1, capacity: 3, treatments: [] },
+      treatmentInventory: { medicine: 0, intensive: 0 },
       dispatch: { lines: [] },
       staff: { cleaner: 0, caretaker: 0, cashier: 0, wageHours: 0, caretakerProgress: 0 },
       tasks: { daily: { period: 0, items: [] }, weekly: { period: 0, items: [] } }, breedingCount: 0,
@@ -548,6 +562,11 @@
     state.currentToy = state.currentToy || { type: 'ball', uses: Number.isFinite(state.toyUses) ? state.toyUses : 5 };
     if (!toyCatalog[state.currentToy.type]) state.currentToy = { type: 'ball', uses: 5 };
     state.breedingInventory = Object.assign({ nutrition: 0, essence: 0 }, state.breedingInventory || {});
+    state.treatmentRoom = state.treatmentRoom && typeof state.treatmentRoom === 'object' ? state.treatmentRoom : { level: 1, capacity: 3, treatments: [] };
+    state.treatmentRoom.level = Math.max(1, Math.min(3, Number(state.treatmentRoom.level || 1)));
+    state.treatmentRoom.capacity = 2 + state.treatmentRoom.level;
+    state.treatmentRoom.treatments = Array.isArray(state.treatmentRoom.treatments) ? state.treatmentRoom.treatments : [];
+    state.treatmentInventory = Object.assign({ medicine: 0, intensive: 0 }, state.treatmentInventory || {});
     state.encyclopedia = Object.assign({ bloodlines: [], colors: [], patterns: [], qualities: [] }, state.encyclopedia || {});
     Object.keys(state.encyclopedia).forEach(key => { state.encyclopedia[key] = Array.isArray(state.encyclopedia[key]) ? state.encyclopedia[key].map(String) : []; });
       state.cafeLastCollectedAt = Number(state.cafeLastCollectedAt || Date.now());
@@ -579,6 +598,7 @@
     let pendingChoice = null;
     let selectorMode = null;
     let activeShopTab = 'furniture';
+    let shopPurchaseDraft = null;
     let activeTaskTab = 'daily';
     let dispatchSelections = {};
     // The currently open slot in each idle dispatch line.  Slot indexes are 0..2.
@@ -611,9 +631,11 @@
       next.events.forEach(event => { event.status = event.status || (next.pendingEvents.some(item => item.id === event.id) ? 'pending' : 'resolved'); event.options = Array.isArray(event.options) ? event.options : []; });
       next.dispatch = next.dispatch && typeof next.dispatch === 'object' ? next.dispatch : { lines: [] };
       next.dispatch.lines = Array.isArray(next.dispatch.lines) ? next.dispatch.lines : [];
-      next.treatmentRoom = next.treatmentRoom && typeof next.treatmentRoom === 'object' ? next.treatmentRoom : { capacity: 3, treatments: [] };
-      next.treatmentRoom.capacity = 3;
+      next.treatmentRoom = next.treatmentRoom && typeof next.treatmentRoom === 'object' ? next.treatmentRoom : { level: 1, capacity: 3, treatments: [] };
+      next.treatmentRoom.level = Math.max(1, Math.min(3, Number(next.treatmentRoom.level || 1)));
+      next.treatmentRoom.capacity = 2 + next.treatmentRoom.level;
       next.treatmentRoom.treatments = Array.isArray(next.treatmentRoom.treatments) ? next.treatmentRoom.treatments.filter(item => item && item.catId != null && Number(item.remainingHours) > 0) : [];
+      next.treatmentInventory = Object.assign({ medicine: 0, intensive: 0 }, next.treatmentInventory || {});
       next.staff = Object.assign({ cleaner: 0, caretaker: 0, cashier: 0, wageHours: 0, caretakerProgress: 0 }, next.staff || {});
       next.staff.cleaner = Math.max(0, Math.min(1, Number(next.staff.cleaner || 0))); next.staff.caretaker = Math.max(0, Math.min(1, Number(next.staff.caretaker || 0))); next.staff.cashier = Math.max(0, Math.min(1, Number(next.staff.cashier || 0))); next.staff.wageHours = Number(next.staff.wageHours || 0); next.staff.caretakerProgress = Number(next.staff.caretakerProgress || 0);
       next.tasks = next.tasks && typeof next.tasks === 'object' ? next.tasks : { daily: { period: 0, items: [] }, weekly: { period: 0, items: [] } };
@@ -937,40 +959,81 @@
         const owned = getOwnedFurniture(key); const unplaced = getUnplacedFurniture(key);
         if (ownedOnly && owned <= 0) return;
         const upgradeButton = `<button class="btn small" ${level >= 3 || !placed ? 'disabled' : ''}>${level >= 3 ? '已满级' : placed ? `升级 ${money(upgradeCost)}` : '先摆放'}</button>`;
-        card.innerHTML = `<div class="emoji">${item.emoji}</div><h3>${item.name}</h3><p>${item.desc}</p><span class="level">已拥有 ×${owned} · 已摆放 ${placed} · 可摆放 ${unplaced}</span>${ownedOnly ? '<span class="cost">来自我的物品</span>' : `<span class="cost">${money(item.cost)} / 件</span>`}<div class="furniture-actions">${ownedOnly ? `<button class="btn small ${placementMode === key ? 'primary' : ''}" ${unplaced <= 0 ? 'disabled' : ''}>${unplaced <= 0 ? '已全部摆放' : placementMode === key ? '点击空白格' : '选择摆放'}</button>${upgradeButton}` : `<button class="btn small primary" data-buy-furniture="${key}">购买 1 件</button>`}</div>`;
+        card.innerHTML = `<div class="emoji">${item.emoji}</div><h3>${item.name}</h3><p>${item.desc}</p><span class="level">已拥有 ×${owned} · 已摆放 ${placed} · 可摆放 ${unplaced}</span>${ownedOnly ? '<span class="cost">来自我的物品</span>' : `<span class="cost">${money(item.cost)} / 件</span>`}<div class="furniture-actions">${ownedOnly ? `<button class="btn small ${placementMode === key ? 'primary' : ''}" ${unplaced <= 0 ? 'disabled' : ''}>${unplaced <= 0 ? '已全部摆放' : placementMode === key ? '点击空白格' : '选择摆放'}</button>${upgradeButton}` : `<button class="btn small primary" data-shop-detail-kind="furniture" data-shop-detail-key="${key}">查看购买详情</button>`}</div>`;
         const buttons = card.querySelectorAll('button');
         if (ownedOnly) buttons[0].addEventListener('click', () => { placementMode = placementMode === key ? null : key; render(); });
-        else buttons[0].addEventListener('click', () => buyFurniture(key));
+        else buttons[0].addEventListener('click', () => openShopPurchase('furniture', key));
         if (buttons[1]) buttons[1].addEventListener('click', () => upgradeFurniture(key));
         list.appendChild(card);
       });
       if (!list.children.length) list.innerHTML = `<div class="notice">${ownedOnly ? '还没有未摆放的家具，先去商店购买。' : '这个分类暂时没有商品。'}</div>`;
     }
-    function buyFurniture(type) { const item = furnitureCatalog[type]; if (!item) return; if (state.coins < item.cost) { toast(`购买${item.name}需要 ${money(item.cost)}。`); return; } settleCafeIncome(); state.coins -= item.cost; state.furnitureInventory[type] = getOwnedFurniture(type) + 1; progressTask('buy', 1); addLog(`购买了 1 件${item.name}，已放入“我的物品”。`); render(); }
+    function getShopPurchaseEntry(kind, key) {
+      const catalog = kind === 'furniture' ? furnitureCatalog : kind === 'food' ? foodCatalog : kind === 'toy' ? toyCatalog : kind === 'breeding' ? breedingCatalog : treatmentCatalog;
+      const item = catalog[key]; if (!item) return null;
+      return { kind, key, item, name: item.name, unit: kind === 'furniture' ? '件' : kind === 'food' ? '份' : kind === 'toy' ? '件' : '个' };
+    }
+    function openShopPurchase(kind, key) {
+      const entry = getShopPurchaseEntry(kind, key); if (!entry) return;
+      shopPurchaseDraft = entry;
+      const item = entry.item;
+      document.getElementById('modalTitle').textContent = `购买${entry.name}`;
+      document.getElementById('modalIntro').textContent = `${item.desc || ''} · 单价 ${money(item.cost)} / ${entry.unit}`;
+      const detail = kind === 'food' ? `饱腹 +${item.hunger} · 健康 +${item.health} · 心情 +${item.mood}` : kind === 'toy' ? `每件可使用 ${item.uses} 次 · 每次心情 +${item.mood}` : kind === 'breeding' ? `繁育中使用，可减少 ${item.hours} 小时` : kind === 'treatment' ? `治疗中使用，可减少 ${item.hours} 小时` : `当前已拥有 ${getOwnedFurniture(key)} 件`;
+      document.getElementById('modalList').className = '';
+      document.getElementById('modalList').innerHTML = `<li>${detail}</li><li>选择数量后一次购买，金币会按数量扣除。</li>`;
+      ['modalCatFeed','modalCatPlay','modalCatRename','modalCatTreat','modalFoodSelect','modalToySelect','modalChoiceA','modalChoiceB','catProgressPreview'].forEach(id => { document.getElementById(id).style.display = 'none'; });
+      const controls = document.getElementById('shopPurchaseControls'); controls.style.display = 'block';
+      const qty = document.getElementById('shopPurchaseQty'); qty.value = '1'; qty.max = '99';
+      const updateTotal = () => { const count = Math.max(1, Math.min(99, Number(qty.value) || 1)); qty.value = String(count); document.getElementById('shopPurchaseTotal').textContent = `合计 ${money(item.cost * count)}`; };
+      qty.oninput = updateTotal; updateTotal();
+      document.getElementById('shopPurchaseConfirm').onclick = () => confirmShopPurchase();
+      document.getElementById('closeModal').textContent = '取消';
+      document.getElementById('modalOverlay').style.display = 'grid';
+    }
+    function confirmShopPurchase() {
+      const entry = shopPurchaseDraft; if (!entry) return;
+      const count = Math.max(1, Math.min(99, Number(document.getElementById('shopPurchaseQty').value) || 1));
+      const total = entry.item.cost * count;
+      if (state.coins < total) { toast(`金币不足，还需要 ${money(total - state.coins)}。`); return; }
+      settleCafeIncome(); state.coins -= total;
+      if (entry.kind === 'furniture') state.furnitureInventory[entry.key] = getOwnedFurniture(entry.key) + count;
+      else if (entry.kind === 'food') state.foodInventory[entry.key] = (state.foodInventory[entry.key] || 0) + count;
+      else if (entry.kind === 'breeding') state.breedingInventory[entry.key] = (state.breedingInventory[entry.key] || 0) + count;
+      else if (entry.kind === 'treatment') state.treatmentInventory[entry.key] = (state.treatmentInventory[entry.key] || 0) + count;
+      else if (entry.kind === 'toy') state.currentToy = state.currentToy.type === entry.key ? { type: entry.key, uses: state.currentToy.uses + entry.item.uses * count } : { type: entry.key, uses: entry.item.uses * count };
+      progressTask('buy', count); addLog(`购买了 ${count} ${entry.unit}${entry.name}，花费 ${money(total)}。`); closeModal(); render();
+    }
+    function buyFurniture(type) { openShopPurchase('furniture', type); }
     function renderFurniture() {
       const entries = Object.entries(furnitureCatalog).filter(([, item]) => item.tag !== '猫咖');
       renderFurnitureCards(document.getElementById('furnitureList'), entries);
       renderFurnitureCards(document.getElementById('cafeSupplyList'), Object.entries(furnitureCatalog).filter(([, item]) => item.tag === '猫咖'));
       renderFurnitureCards(document.getElementById('ownedFurnitureList'), Object.entries(furnitureCatalog), true);
-      document.querySelectorAll('[data-buy-furniture]').forEach(button => button.addEventListener('click', () => buyFurniture(button.dataset.buyFurniture)));
       renderShopFood();
       renderShopToys();
       renderShopBreeding();
+      renderShopTreatment();
     }
     function renderShopFood() {
       const list = document.getElementById('shopFoodList');
-      list.innerHTML = Object.entries(foodCatalog).map(([key, food]) => `<div class="furniture"><div class="emoji">🥣</div><h3>${food.name}</h3><p>${food.desc}，饱腹 +${food.hunger}，健康 +${food.health}，心情 +${food.mood}</p><span class="level">当前库存 ×${state.foodInventory[key] || 0}</span><span class="cost">${money(food.cost)} / 份</span><div class="furniture-actions"><button class="btn small" data-shop-buy-food="${key}">购买 1 份</button></div></div>`).join('');
-      list.querySelectorAll('[data-shop-buy-food]').forEach(button => button.addEventListener('click', () => buyFood(button.dataset.shopBuyFood)));
+      list.innerHTML = Object.entries(foodCatalog).map(([key, food]) => `<div class="furniture"><div class="emoji">🥣</div><h3>${food.name}</h3><p>${food.desc}，饱腹 +${food.hunger}，健康 +${food.health}，心情 +${food.mood}</p><span class="level">当前库存 ×${state.foodInventory[key] || 0}</span><span class="cost">${money(food.cost)} / 份</span><div class="furniture-actions"><button class="btn small" data-shop-detail-kind="food" data-shop-detail-key="${key}">查看购买详情</button></div></div>`).join('');
+      list.querySelectorAll('[data-shop-detail-kind]').forEach(button => button.addEventListener('click', () => openShopPurchase(button.dataset.shopDetailKind, button.dataset.shopDetailKey)));
     }
     function renderShopToys() {
       const list = document.getElementById('shopToyList');
-      list.innerHTML = Object.entries(toyCatalog).map(([key, toy]) => `<div class="furniture"><div class="emoji">🧸</div><h3>${toy.name}</h3><p>${toy.desc}，每次心情 +${toy.mood}</p><span class="level">每件可使用 ${toy.uses} 次</span><span class="cost">${money(toy.cost)} / 件</span><div class="furniture-actions"><button class="btn small" data-shop-buy-toy="${key}">购买并启用</button></div></div>`).join('');
-      list.querySelectorAll('[data-shop-buy-toy]').forEach(button => button.addEventListener('click', () => buyToy(button.dataset.shopBuyToy)));
+      list.innerHTML = Object.entries(toyCatalog).map(([key, toy]) => `<div class="furniture"><div class="emoji">🧸</div><h3>${toy.name}</h3><p>${toy.desc}，每次心情 +${toy.mood}</p><span class="level">每件可使用 ${toy.uses} 次</span><span class="cost">${money(toy.cost)} / 件</span><div class="furniture-actions"><button class="btn small" data-shop-detail-kind="toy" data-shop-detail-key="${key}">查看购买详情</button></div></div>`).join('');
+      list.querySelectorAll('[data-shop-detail-kind]').forEach(button => button.addEventListener('click', () => openShopPurchase(button.dataset.shopDetailKind, button.dataset.shopDetailKey)));
     }
     function renderShopBreeding() {
       const list = document.getElementById('shopBreedingList'); if (!list) return;
-      list.innerHTML = Object.entries(breedingCatalog).map(([key, item]) => `<div class="furniture"><div class="emoji">🧪</div><h3>${item.name}</h3><p>${item.desc}，仅在繁育进行中使用。</p><span class="level">当前库存 ×${state.breedingInventory[key] || 0}</span><span class="cost">${money(item.cost)} / 个</span><div class="furniture-actions"><button class="btn small" data-shop-buy-breeding="${key}">购买 1 个</button></div></div>`).join('');
-      list.querySelectorAll('[data-shop-buy-breeding]').forEach(button => button.addEventListener('click', () => buyBreedingItem(button.dataset.shopBuyBreeding)));
+      list.innerHTML = Object.entries(breedingCatalog).map(([key, item]) => `<div class="furniture"><div class="emoji">🧪</div><h3>${item.name}</h3><p>${item.desc}，仅在繁育进行中使用。</p><span class="level">当前库存 ×${state.breedingInventory[key] || 0}</span><span class="cost">${money(item.cost)} / 个</span><div class="furniture-actions"><button class="btn small" data-shop-detail-kind="breeding" data-shop-detail-key="${key}">查看购买详情</button></div></div>`).join('');
+      list.querySelectorAll('[data-shop-detail-kind]').forEach(button => button.addEventListener('click', () => openShopPurchase(button.dataset.shopDetailKind, button.dataset.shopDetailKey)));
+    }
+    function renderShopTreatment() {
+      const list = document.getElementById('shopTreatmentList'); if (!list) return;
+      list.innerHTML = Object.entries(treatmentCatalog).map(([key, item]) => `<div class="furniture"><div class="emoji">💉</div><h3>${item.name}</h3><p>${item.desc}，仅在治疗室中使用。</p><span class="level">当前库存 ×${state.treatmentInventory[key] || 0}</span><span class="cost">${money(item.cost)} / 个</span><div class="furniture-actions"><button class="btn small" data-shop-detail-kind="treatment" data-shop-detail-key="${key}">查看购买详情</button></div></div>`).join('');
+      list.querySelectorAll('[data-shop-detail-kind]').forEach(button => button.addEventListener('click', () => openShopPurchase(button.dataset.shopDetailKind, button.dataset.shopDetailKey)));
     }
     function renderShopTabs() {
       document.querySelectorAll('[data-shop-tab]').forEach(tab => {
@@ -1013,7 +1076,7 @@
       if (state.cafeBonusSlots >= CAFE_BONUS_SLOT_CAP) { buySlot.textContent = '增购营业位已达上限'; buySlot.disabled = true; }
       else { buySlot.disabled = false; buySlot.textContent = `增购营业位（演示） · ${state.cafeBonusSlots}/${CAFE_BONUS_SLOT_CAP}`; }
       const atmosphere = Math.round((getCafeAtmosphereMultiplier() - 1) * 100);
-      document.getElementById('cafeNotice').innerHTML = assigned.length ? `<strong>营业中</strong> 当前猫咖每分钟获得 ${formatCafeRate(cafeRate())} 金币，咖啡桌带来 ${atmosphere}% 氛围加成。离线收益最多累计 12 小时。` : '<strong>还没有猫咪上岗</strong> 从猫咪档案选择“上猫咖”，猫咪会自动营业并累积待收取收益。';
+      document.getElementById('cafeNotice').innerHTML = assigned.length ? `<strong>营业中</strong> 当前猫咖每分钟获得 ${formatCafeRate(cafeRate())} 金币，咖啡桌带来 ${atmosphere}% 氛围加成。离线收益最多累计 12 小时。` : '<strong>还没有猫咪上岗</strong> 点击猫咖营业区的空营业位选择猫咪，猫咪会自动营业并累积待收取收益。';
     }
     function toggleCafe(id) {
       const cat = state.cats.find(x => x.id === id); if (!cat) return;
@@ -1046,12 +1109,9 @@
         const status = cat.sick ? '<span class="cat-status">生病</span>' : '';
         const locked = breedingPlan && breedingPlan.parents.includes(cat.id);
         const treatment = getTreatmentForCat(cat.id); const dispatch = getDispatchForCat(cat.id);
-        const parentLabel = !cat.adult ? '幼猫不可繁育' : dispatch ? '派遣中' : locked ? '繁育锁定中' : (parents.includes(cat.id) ? '取消父母' : '选为父母');
-        const cafeLabel = !cat.adult ? '幼猫不可上岗' : dispatch ? '派遣中' : locked ? '繁育锁定中' : cat.sick ? '生病不可上岗' : (cat.inCafe ? '撤下猫咖' : '上猫咖');
         const sellLabel = cat.sick ? (treatment ? '治疗中' : '送入治疗室') : dispatch ? '派遣中' : locked ? '繁育锁定中' : '出售';
-        const disabledParent = !cat.adult || locked || Boolean(dispatch);
-        card.innerHTML = `<div class="cat-top"><div class="cat-avatar">${cat.adult ? '🐈' : '🐾'}</div><div><h3>${cat.name}${status}${dispatch ? '<span class="cat-status">派遣中</span>' : ''}</h3><p>${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality} · ${adultText}</p><div class="quality" style="color:${q.color}"><span class="quality-dots">${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}</span> ${q.name} · ${q.rate} 金币/分钟</div>${growth}</div><div class="cat-actions"><button class="btn small" ${disabledParent ? 'disabled' : ''}>${parentLabel}</button><button class="btn small" ${!cat.adult || locked || cat.sick || Boolean(dispatch) ? 'disabled' : ''}>${cafeLabel}</button><button class="btn small" ${locked || dispatch || (cat.sick && Boolean(treatment)) ? 'disabled' : ''}>${sellLabel}</button></div></div><div class="cat-bars"><div><div class="mini-label"><span>健康</span><b>${clamp(cat.health)}</b></div><div class="bar green"><i style="width:${clamp(cat.health)}%"></i></div></div><div><div class="mini-label"><span>心情</span><b>${clamp(cat.mood)}</b></div><div class="bar pink"><i style="width:${clamp(cat.mood)}%"></i></div></div><div><div class="mini-label"><span>饱腹</span><b>${clamp(100-cat.hunger)}</b></div><div class="bar yellow"><i style="width:${clamp(100-cat.hunger)}%"></i></div></div><div><div class="mini-label"><span>亲密度</span><b>${clamp(cat.bond ?? 0)}</b></div><div class="bar pink"><i style="width:${clamp(cat.bond ?? 0)}%"></i></div></div></div>`;
-        const buttons = card.querySelectorAll('button'); buttons[0].addEventListener('click', () => toggleParent(cat.id)); buttons[1].addEventListener('click', () => toggleCafe(cat.id)); buttons[2].addEventListener('click', () => cat.sick ? sendCatToTreatment(cat.id) : sellCat(cat.id));
+        card.innerHTML = `<div class="cat-top"><div class="cat-avatar">${cat.adult ? '🐈' : '🐾'}</div><div><h3>${cat.name}${status}${dispatch ? '<span class="cat-status">派遣中</span>' : ''}</h3><p>${cat.bloodline} · ${cat.color}${cat.pattern} · ${cat.personality} · ${adultText}</p><div class="quality" style="color:${q.color}"><span class="quality-dots">${'★'.repeat(cat.quality)}${'☆'.repeat(5-cat.quality)}</span> ${q.name} · ${q.rate} 金币/分钟</div>${growth}</div><div class="cat-actions"><button class="btn small" ${locked || dispatch || (cat.sick && Boolean(treatment)) ? 'disabled' : ''}>${sellLabel}</button></div></div><div class="cat-bars"><div><div class="mini-label"><span>健康</span><b>${clamp(cat.health)}</b></div><div class="bar green"><i style="width:${clamp(cat.health)}%"></i></div></div><div><div class="mini-label"><span>心情</span><b>${clamp(cat.mood)}</b></div><div class="bar pink"><i style="width:${clamp(cat.mood)}%"></i></div></div><div><div class="mini-label"><span>饱腹</span><b>${clamp(100-cat.hunger)}</b></div><div class="bar yellow"><i style="width:${clamp(100-cat.hunger)}%"></i></div></div><div><div class="mini-label"><span>亲密度</span><b>${clamp(cat.bond ?? 0)}</b></div><div class="bar pink"><i style="width:${clamp(cat.bond ?? 0)}%"></i></div></div></div>`;
+        const buttons = card.querySelectorAll('button'); buttons[0].addEventListener('click', () => cat.sick ? sendCatToTreatment(cat.id) : sellCat(cat.id));
         card.addEventListener('click', e => { if (!e.target.closest('button,select')) openCatDetail(cat.id); });
         list.appendChild(card);
       });
@@ -1259,12 +1319,34 @@
       const root = document.getElementById('treatmentRoom'); if (!root) return;
       const treatments = state.treatmentRoom.treatments || [];
       document.getElementById('treatmentCapacityText').textContent = `${treatments.length} / ${state.treatmentRoom.capacity}`;
+      const upgradeButton = document.getElementById('upgradeTreatmentBtn');
+      if (upgradeButton) { const level = state.treatmentRoom.level || 1; const cost = getTreatmentUpgradeCost(); upgradeButton.textContent = level >= 3 ? '治疗室已满级' : `升级 Lv.${level + 1} · ${money(cost)}`; upgradeButton.disabled = level >= 3; upgradeButton.onclick = upgradeTreatmentRoom; }
       const slots = [];
       for (let i = 0; i < state.treatmentRoom.capacity; i += 1) {
         const item = treatments[i]; const cat = item && state.cats.find(x => x.id === item.catId);
-        slots.push(cat ? `<div class="treatment-slot"><div><strong>🏥 ${cat.name}</strong><small>治疗中 · 剩余 ${Math.ceil(item.remainingHours)} 小时</small></div><span class="quality">${money(item.cost)}</span></div>` : '<div class="treatment-slot empty"><span>空治疗位</span><small>可接收生病猫</small></div>');
+        slots.push(cat ? `<div class="treatment-slot"><div><strong>🏥 ${cat.name}</strong><small>治疗中 · 剩余 ${Math.ceil(item.remainingHours)} 小时</small></div><div style="display:flex;align-items:center;gap:6px"><span class="quality">${money(item.cost)}</span><button class="btn small" data-use-treatment="${cat.id}">加速</button></div></div>` : '<div class="treatment-slot empty"><span>空治疗位</span><small>可接收生病猫</small></div>');
       }
       root.innerHTML = slots.join('');
+      root.querySelectorAll('[data-use-treatment]').forEach(button => button.addEventListener('click', () => openTreatmentBoost(Number(button.dataset.useTreatment))));
+    }
+    function getTreatmentUpgradeCost() { const level = Number(state.treatmentRoom.level || 1); return level === 1 ? 500 : level === 2 ? 900 : 0; }
+    function upgradeTreatmentRoom() {
+      const level = Number(state.treatmentRoom.level || 1); if (level >= 3) return;
+      const cost = getTreatmentUpgradeCost(); if (state.coins < cost) { toast(`升级治疗室需要 ${money(cost)}。`); return; }
+      state.coins -= cost; state.treatmentRoom.level = level + 1; state.treatmentRoom.capacity = 2 + state.treatmentRoom.level; addLog(`治疗室升级到 Lv.${state.treatmentRoom.level}，可同时治疗 ${state.treatmentRoom.capacity} 只猫。`); render();
+    }
+    function openTreatmentBoost(catId) {
+      const treatment = getTreatmentForCat(catId); const cat = state.cats.find(item => item.id === catId); if (!treatment || !cat) return;
+      document.getElementById('modalTitle').textContent = `加速治疗 · ${cat.name}`; document.getElementById('modalIntro').textContent = '选择治疗加速道具，使用后立即减少剩余治疗时间。';
+      document.getElementById('modalList').className = ''; document.getElementById('modalList').innerHTML = Object.entries(treatmentCatalog).map(([key, item]) => `<li style="display:flex;justify-content:space-between;gap:8px;align-items:center"><span>${item.name} · -${item.hours} 小时 · 库存 ×${state.treatmentInventory[key] || 0}</span><button class="btn small" data-modal-treatment="${key}" ${(state.treatmentInventory[key] || 0) > 0 ? '' : 'disabled'}>使用</button></li>`).join('');
+      ['modalCatFeed','modalCatPlay','modalCatRename','modalCatTreat','modalFoodSelect','modalToySelect','modalChoiceA','modalChoiceB','catProgressPreview','shopPurchaseControls'].forEach(id => { const element = document.getElementById(id); if (element) element.style.display = 'none'; });
+      document.querySelectorAll('[data-modal-treatment]').forEach(button => button.addEventListener('click', () => useTreatmentBoost(catId, button.dataset.modalTreatment)));
+      document.getElementById('closeModal').textContent = '关闭'; document.getElementById('modalOverlay').style.display = 'grid';
+    }
+    function useTreatmentBoost(catId, type) {
+      const treatment = getTreatmentForCat(catId); const item = treatmentCatalog[type]; if (!treatment || !item || !(state.treatmentInventory[type] > 0)) return;
+      state.treatmentInventory[type] -= 1; treatment.remainingHours = Math.max(0, treatment.remainingHours - item.hours); addLog(`使用${item.name}，让治疗中的猫咪减少 ${item.hours} 小时治疗时间。`);
+      closeModal(); if (treatment.remainingHours <= 0) { completeTreatment(treatment); state.treatmentRoom.treatments = state.treatmentRoom.treatments.filter(entry => entry !== treatment); } render();
     }
     function renderStaff() {
       const root = document.getElementById('staffList'); if (!root) return;
@@ -1327,8 +1409,8 @@
     function renderLogs() { document.getElementById('eventLog').innerHTML = state.logs.map(log => `<div class="log-item">${log}</div>`).join(''); }
     function renderFoodInventory() {
       const box = document.getElementById('foodInventory');
-      box.innerHTML = `<div style="color:var(--muted);font-size:12px;margin-bottom:7px">我的猫粮库存</div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:7px">${Object.entries(foodCatalog).map(([key, food]) => `<div style="padding:9px;border:1px solid var(--line);border-radius:12px;background:#fff"><strong>${food.name}</strong><div style="color:var(--muted);font-size:10px;margin-top:3px">饱腹 +${food.hunger} · ${food.desc}</div><div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><b style="color:var(--pink-deep)">×${state.foodInventory[key] || 0}</b><button class="btn small" data-buy-food="${key}">${food.cost} 金币 / 份</button></div></div>`).join('')}</div>`;
-      box.querySelectorAll('[data-buy-food]').forEach(button => button.addEventListener('click', () => buyFood(button.dataset.buyFood)));
+      box.innerHTML = `<div style="color:var(--muted);font-size:12px;margin-bottom:7px">我的猫粮库存</div><div style="display:grid;grid-template-columns:repeat(3,1fr);gap:7px">${Object.entries(foodCatalog).map(([key, food]) => { const count = state.foodInventory[key] || 0; const low = count <= 0; return `<button type="button" data-food-inventory="${key}" style="padding:9px;border:1px solid ${low ? '#efb8c8' : 'var(--line)'};border-radius:12px;background:${low ? '#fff5f7' : '#fff'};color:var(--ink);text-align:left;cursor:pointer"><strong>${food.name}</strong><div style="color:var(--muted);font-size:10px;margin-top:3px">饱腹 +${food.hunger} · ${food.desc}</div><div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px"><b style="color:${low ? 'var(--danger)' : 'var(--pink-deep)'}">×${count}</b><span style="font-size:10px;color:${low ? 'var(--danger)' : 'var(--muted)'}">${low ? '库存不足 · 点击补充' : '点击查看购买'}</span></div></button>`; }).join('')}</div>`;
+      box.querySelectorAll('[data-food-inventory]').forEach(button => button.addEventListener('click', () => openShopPurchase('food', button.dataset.foodInventory)));
       const foodSelect = document.getElementById('foodSelect'); const selectedFood = foodSelect.value;
       foodSelect.innerHTML = Object.entries(foodCatalog).map(([key, food]) => `<option value="${key}">${food.name} · 饱腹 +${food.hunger} · 库存 ${state.foodInventory[key] || 0}</option>`).join('');
       if (foodCatalog[selectedFood]) foodSelect.value = selectedFood;
@@ -1346,7 +1428,7 @@
     function feedAll() {
       const foodType = document.getElementById('foodSelect').value; const food = foodCatalog[foodType]; const count = state.cats.length;
       if (!count) { toast('猫舍里还没有猫咪。'); return; }
-      if ((state.foodInventory[foodType] || 0) < count) { toast(`${food.name}库存不足，需要 ${count} 份，请先购买。`); return; }
+      if ((state.foodInventory[foodType] || 0) < count) { openShopPurchase('food', foodType); toast(`${food.name}库存不足，需要 ${count} 份，请先补充。`); return; }
       state.foodInventory[foodType] -= count; progressTask('feed', 1); state.cats.forEach(cat => { cat.hunger = clamp(cat.hunger - food.hunger); cat.health = clamp(cat.health + food.health); cat.mood = clamp(cat.mood + food.mood); addBond(cat, 1); }); addLog(`使用${food.name}照顾了全部 ${count} 只猫咪，消耗 ${count} 份库存，也让大家感受到你的照顾。`); render();
     }
     function cleanRoom() {
@@ -1646,7 +1728,7 @@
     document.getElementById('refreshMarketBtn').addEventListener('click', () => { if (state.market.initialized) { toast('市场会在新的一天自动刷新。'); return; } ensureMarketStock(true); renderMarket(); render(); });
     document.querySelectorAll('[data-shop-tab]').forEach(tab => tab.addEventListener('click', () => { activeShopTab = tab.dataset.shopTab; renderShopTabs(); }));
     document.querySelectorAll('[data-task-tab]').forEach(tab => tab.addEventListener('click', () => { activeTaskTab = tab.dataset.taskTab; document.querySelectorAll('[data-task-tab]').forEach(item => item.classList.toggle('active', item === tab)); renderTasks(); }));
-    function closeModal() { pendingChoice = null; pendingCafeCatId = null; selectorMode = null; activeCatDetailId = null; document.getElementById('modalList').className = ''; document.getElementById('modalChoiceA').style.display = 'none'; document.getElementById('modalChoiceB').style.display = 'none'; document.getElementById('modalCatFeed').style.display = 'none'; document.getElementById('modalCatPlay').style.display = 'none'; document.getElementById('modalCatRename').style.display = 'none'; document.getElementById('modalCatTreat').style.display = 'none'; document.getElementById('modalFoodSelect').style.display = 'none'; document.getElementById('modalToySelect').style.display = 'none'; document.getElementById('catProgressPreview').style.display = 'none'; document.getElementById('closeModal').textContent = '收下奖励'; document.getElementById('modalOverlay').style.display = 'none'; }
+    function closeModal() { pendingChoice = null; pendingCafeCatId = null; selectorMode = null; activeCatDetailId = null; shopPurchaseDraft = null; document.getElementById('modalList').className = ''; document.getElementById('modalChoiceA').style.display = 'none'; document.getElementById('modalChoiceB').style.display = 'none'; document.getElementById('modalCatFeed').style.display = 'none'; document.getElementById('modalCatPlay').style.display = 'none'; document.getElementById('modalCatRename').style.display = 'none'; document.getElementById('modalCatTreat').style.display = 'none'; document.getElementById('modalFoodSelect').style.display = 'none'; document.getElementById('modalToySelect').style.display = 'none'; document.getElementById('catProgressPreview').style.display = 'none'; document.getElementById('shopPurchaseControls').style.display = 'none'; document.getElementById('closeModal').textContent = '收下奖励'; document.getElementById('modalOverlay').style.display = 'none'; }
     document.getElementById('closeModal').addEventListener('click', closeModal);
     document.getElementById('modalOverlay').addEventListener('click', e => { if (e.target.id === 'modalOverlay') closeModal(); });
     if (!restoreSession()) {
