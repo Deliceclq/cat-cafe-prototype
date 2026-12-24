@@ -50,10 +50,33 @@
     .bar.blue > i { background: var(--blue); }
     .bar.red > i { background: var(--danger); }
     .kennel-wrap { padding: 0 20px 20px; }
-    .kennel { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; padding: 12px; min-height: 330px; border: 2px solid #ead4c4; border-radius: 20px; background: linear-gradient(150deg, #f5dfc7, #f9e9d8 45%, #e8f0dc); }
+    .kennel { position: relative; display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; padding: 12px; min-height: 330px; border: 2px solid #ead4c4; border-radius: 20px; background: linear-gradient(150deg, #f5dfc7, #f9e9d8 45%, #e8f0dc); }
+    .kennel:not(.decorating) { display: flex; min-height: 180px; flex-wrap: wrap; align-content: center; gap: 10px; }
+    .kennel-summary-item { min-width: 86px; padding: 12px 10px; border: 1px solid rgba(156,117,86,.2); border-radius: 14px; background: rgba(255,255,255,.55); color: #876e63; text-align: center; }
+    .kennel-summary-item .emoji { display:block; font-size:25px; }
+    .layout-actions { display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end; }
     .cell { position: relative; min-height: 64px; display: grid; place-items: center; border: 1px dashed rgba(156, 117, 86, .25); border-radius: 14px; background: rgba(255,255,255,.34); color: #9a7f6b; font-size: 25px; transition: transform .15s ease, background .15s ease; }
     .cell:hover { transform: translateY(-2px); background: rgba(255,255,255,.64); }
     .cell.selected { outline: 3px solid var(--pink); background: #fff4f8; }
+    .cell.can-place { border-color:#62b879; background:rgba(218,248,225,.78); }
+    .cell.cannot-place { border-color:#dc7777; background:rgba(255,218,218,.78); }
+    .cell.drop-target { outline:3px solid currentColor; }
+    .cell.occupied-extension { color:#9a7f6b; font-size:14px; background:rgba(255,255,255,.2); }
+    .kennel-cat { position:absolute; z-index:2; display:flex; align-items:center; gap:3px; padding:4px 6px; border:1px solid rgba(224,145,157,.35); border-radius:999px; background:rgba(255,255,255,.82); color:#765b58; font-size:11px; box-shadow:0 3px 10px rgba(116,76,62,.12); transition:left 1.8s ease, top 1.8s ease; pointer-events:none; }
+    .kennel-cat .cat-emoji { font-size:22px; }
+    @keyframes cat-wander { 0% { transform:translate(0,0); } 35% { transform:translate(24px,10px); } 70% { transform:translate(-14px,28px); } 100% { transform:translate(18px,-8px); } }
+    .kennel-cat { animation:cat-wander 8s ease-in-out infinite alternate; }
+    .cafe-cat-avatar { animation:cat-wander 7s ease-in-out infinite alternate; display:inline-block; }
+    .cafe-furniture-item { min-height:82px; display:grid; place-items:center; align-content:center; gap:3px; border:1px solid rgba(145,92,58,.25); border-radius:15px; background:rgba(255,255,255,.58); color:#8f6a58; text-align:center; }
+    .cafe-furniture-item .emoji { font-size:28px; }
+    .cafe-furniture-item small { color:var(--muted); font-size:10px; }
+    .cafe-edit-cell.can-place { border-color:#62b879; background:rgba(218,248,225,.78); }
+    .cafe-edit-cell.cannot-place { border-color:#dc7777; background:rgba(255,218,218,.78); }
+    .cafe-edit-cell { position:relative; cursor:pointer; }
+    .cafe-edit-cell.occupied-extension { background:rgba(255,255,255,.22); color:#9a7f6b; }
+    .cafe-edit-cell .cell-name { position:absolute; bottom:4px; max-width:90%; overflow:hidden; font-size:9px; text-overflow:ellipsis; white-space:nowrap; }
+    .cafe-room.editing { grid-template-columns:repeat(4, minmax(0, 1fr)); min-height:180px; }
+    .cafe-edit-cell { min-height:64px; display:grid; place-items:center; border:1px dashed rgba(145,92,58,.35); border-radius:15px; background:rgba(255,255,255,.42); color:#8f6a58; font-size:11px; }
     .cell .cell-name { position: absolute; bottom: 4px; max-width: 90%; overflow: hidden; color: #876e63; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
     .room-footer { display: flex; justify-content: space-between; gap: 10px; padding-top: 10px; color: var(--muted); font-size: 12px; }
     .toolbar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; padding: 0 20px 20px; }
@@ -73,7 +96,9 @@
     .furniture .level { display: block; margin-top: 3px; color: var(--pink-deep); font-size: 11px; font-weight: 700; }
     .furniture .effect { display: block; margin-top: 7px; color: #4d7d67; font-size: 10px; line-height: 1.45; }
     .furniture .next-effect { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; line-height: 1.45; }
-    .furniture .effect { display: block; margin-top: 5px; color: #5e7669; font-size: 11px; line-height: 1.45; }`r`n    .furniture .effect.next { color: #a46c2c; }`r`n    .furniture .furniture-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .furniture .effect { display: block; margin-top: 5px; color: #5e7669; font-size: 11px; line-height: 1.45; }
+    .furniture .effect.next { color: #a46c2c; }
+    .furniture .furniture-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
     .cat-list { display: grid; gap: 10px; padding: 0 20px 20px; }
     .cat { padding: 13px; border: 1px solid var(--line); border-radius: 17px; background: #fff; }
     .cat.selected-a { border-color: var(--pink); box-shadow: 0 0 0 2px rgba(239,142,174,.18); }
@@ -124,6 +149,15 @@
     .log-item time { display: block; margin-bottom: 2px; color: #b09ba2; font-size: 10px; }
     .cafe-scene { margin: 0 20px 14px; padding: 16px; border: 2px solid #e7cda6; border-radius: 20px; background: linear-gradient(145deg, #f6dfb9, #fff0cf 48%, #f4c6b8); }
     .cafe-room { display: grid; grid-template-columns: repeat(3, 1fr); gap: 9px; }
+    .cafe-room:not(.editing) { position: relative; }
+    .cafe-room.editing { grid-template-columns: repeat(4, minmax(0, 1fr)); min-height: 220px; }
+    .cafe-cell { position: relative; min-height: 64px; display:grid; place-items:center; border:1px dashed rgba(145,92,58,.35); border-radius:15px; background:rgba(255,255,255,.42); color:#8f6a58; font-size:24px; }
+    .cafe-cell.can-place { border-color:#62b879; background:rgba(218,248,225,.78); }
+    .cafe-cell.cannot-place { border-color:#dc7777; background:rgba(255,218,218,.78); }
+    .cafe-cell.occupied-extension { color:#9a7f6b; font-size:12px; background:rgba(255,255,255,.2); }
+    .cafe-cat { position:absolute; z-index:3; display:flex; align-items:center; gap:3px; padding:4px 6px; border:1px solid rgba(224,145,157,.35); border-radius:999px; background:rgba(255,255,255,.84); color:#765b58; font-size:11px; box-shadow:0 3px 10px rgba(116,76,62,.12); pointer-events:none; animation:cafe-cat-wander 8s ease-in-out infinite alternate; }
+    .cafe-cat .cat-emoji { font-size:22px; }
+    @keyframes cafe-cat-wander { 0% { transform:translate(0,0); } 35% { transform:translate(20px,12px); } 70% { transform:translate(-12px,30px); } 100% { transform:translate(22px,-8px); } }
     .cafe-seat { min-height: 82px; display: grid; place-items: center; align-content: center; gap: 3px; border: 1px dashed rgba(145,92,58,.28); border-radius: 15px; background: rgba(255,255,255,.42); color: #8f6a58; text-align: center; }
     .cafe-seat.filled { border-style: solid; background: rgba(255,255,255,.78); color: var(--ink); }
     .cafe-seat .seat-cat { font-size: 27px; }
@@ -286,8 +320,8 @@
       <section class="left-column">
         <div class="card">
           <div class="section-head">
-            <div><h2>我的猫舍</h2><p>从“我的物品”选择已拥有的家具，再点击空白格进行摆放</p></div>
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end"><button class="btn small green" id="expandBtn">扩建猫舍</button><div class="pill">第 <strong id="day">1</strong> 天</div></div>
+            <div><h2>我的猫舍</h2><p id="kennelModeText">查看当前布局，点击“开始装饰”调整家具位置</p></div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end"><div class="layout-actions"><button class="btn small green" id="startDecoratingBtn">开始装饰</button><button class="btn small primary" id="saveLayoutBtn" style="display:none">保存布局</button><button class="btn small" id="cancelLayoutBtn" style="display:none">取消</button><button class="btn small green" id="expandBtn">扩建猫舍</button></div><div class="pill">第 <strong id="day">1</strong> 天</div></div>
           </div>
           <div class="stats">
             <div class="stat"><div class="stat-label">房间卫生</div><div class="stat-value" id="hygieneText">0</div><div class="bar green"><i id="hygieneBar"></i></div></div>
@@ -339,7 +373,7 @@
 
       <section class="right-column">
         <div class="card">
-          <div class="section-head"><div><h2>猫咖营业区</h2><p>把培育出来的猫安排到猫咖，持续吸引客人</p></div><div class="cafe-head-actions"><button class="btn small" id="buyCafeSlotBtn">增购营业位（演示）</button><button class="btn small green" id="expandCafeBtn">扩张猫咖</button></div></div>
+          <div class="section-head"><div><h2>猫咖营业区</h2><p id="cafeModeText">查看当前布局，点击“开始装饰”调整咖啡桌位置</p></div><div class="cafe-head-actions"><button class="btn small green" id="startCafeDecoratingBtn">开始装饰</button><button class="btn small primary" id="saveCafeLayoutBtn" style="display:none">保存布局</button><button class="btn small" id="cancelCafeLayoutBtn" style="display:none">取消</button><button class="btn small" id="buyCafeSlotBtn">增购营业位（演示）</button><button class="btn small green" id="expandCafeBtn">扩张猫咖</button></div></div>
           <div class="cafe-scene"><div class="cafe-room" id="cafeRoom"></div><div class="cafe-summary"><span id="cafeSlotsText">营业位 0 / 0</span><strong id="cafeRateText">0 金币 / 分钟</strong></div><div class="cafe-earnings"><span>实时待收取 <strong id="cafePendingText">0 金币</strong></span><button class="btn small gold" id="collectCafeBtn">收取金币</button></div></div>
           <div class="notice" id="cafeNotice"></div>
         </div>
@@ -426,7 +460,7 @@
   </div>
 
   <script>
-    const APP_VERSION = '1.1.2';
+    const APP_VERSION = '1.2.0';
     const STORAGE_KEY = 'cat-house-prototype-v1';
     const CAFE_OFFLINE_CAP_MINUTES = 12 * 60;
     const CAFE_OFFLINE_REPORT_THRESHOLD_MINUTES = 1;
@@ -455,12 +489,12 @@
     let currentAccount = '';
     let authenticated = false;
     const furnitureCatalog = {
-      litter: { name: '猫砂盆', emoji: '🧺', cost: 120, desc: '每个可舒适照顾 2 只猫', tag: '卫生', upgrades: [0, 180, 360] },
-      tree: { name: '猫爬架', emoji: '🌲', cost: 180, desc: '提高活动量和心情', tag: '心情', upgrades: [0, 240, 480] },
-      bed: { name: '猫窝', emoji: '🛏️', cost: 100, desc: '增加休息空间', tag: '空间', upgrades: [0, 160, 320] },
-      cleaner: { name: '清洁机器人', emoji: '🧹', cost: 420, desc: '显著减缓卫生下降', tag: '自动化', upgrades: [0, 420, 760] },
-      nursery: { name: '育幼箱', emoji: '🧸', cost: 300, desc: '提高幼猫成长和安全感', tag: '育幼', upgrades: [0, 300, 620] },
-      display: { name: '咖啡桌', emoji: '☕', cost: 260, desc: '提升猫咖氛围和装修完成度', tag: '猫咖', upgrades: [0, 260, 520] }
+      litter: { name: '猫砂盆', emoji: '🧺', cost: 120, desc: '每个可舒适照顾 2 只猫', tag: '卫生', size: 1, upgrades: [0, 180, 360] },
+      tree: { name: '猫爬架', emoji: '🌲', cost: 180, desc: '提高活动量和心情', tag: '心情', size: 2, upgrades: [0, 240, 480] },
+      bed: { name: '猫窝', emoji: '🛏️', cost: 100, desc: '增加休息空间', tag: '空间', size: 2, upgrades: [0, 160, 320] },
+      cleaner: { name: '清洁机器人', emoji: '🧹', cost: 420, desc: '显著减缓卫生下降', tag: '自动化', size: 1, upgrades: [0, 420, 760] },
+      nursery: { name: '育幼箱', emoji: '🧸', cost: 300, desc: '提高幼猫成长和安全感', tag: '育幼', size: 2, upgrades: [0, 300, 620] },
+      display: { name: '咖啡桌', emoji: '☕', cost: 260, desc: '提升猫咖氛围和装修完成度', tag: '猫咖', size: 2, upgrades: [0, 260, 520] }
     };
     const foodCatalog = {
       economy: { name: '经济粮', cost: 15, hunger: 30, health: 2, mood: 1, desc: '基础饱腹，价格便宜' },
@@ -557,7 +591,7 @@
       dispatch: { lines: [] },
       staff: { cleaner: 0, caretaker: 0, cashier: 0, wageHours: 0, caretakerProgress: 0 },
       tasks: { daily: { period: 0, items: [] }, weekly: { period: 0, items: [] } }, breedingCount: 0,
-      layout: { 1: 'litter', 7: 'tree', 13: 'bed', 20: 'display' }, cats: initialCats.map(cat => ({ ...cat })),
+      layout: { 1: 'litter', 7: 'tree', 13: 'bed' }, cafeLayout: { 1: 'display' }, cats: initialCats.map(cat => ({ ...cat })),
       logs: ['欢迎来到猫舍。先摆好设施，再安排今天的照护。'], events: [], selectedCell: null
     }; }
     let state = createDefaultState();
@@ -600,6 +634,14 @@
       cat.sick = Boolean(cat.sick);
     });
     let placementMode = null;
+    let decorating = false;
+    let draftLayout = null;
+    let cafeDecorating = false;
+    let draftCafeLayout = null;
+    let draggingFurniture = null;
+    let cafePlacementMode = null;
+    let cafeDraggingFurniture = null;
+    let placementScene = 'kennel';
     let parents = [];
     let breedingPlan = state.breedingPlan || null;
     if (breedingPlan && breedingPlan.remainingHours <= 0) breedingPlan = null;
@@ -627,7 +669,8 @@
       next.currentToy = next.currentToy && toyCatalog[next.currentToy.type] ? next.currentToy : { ...base.currentToy };
       next.breedingInventory = Object.assign({}, base.breedingInventory, next.breedingInventory || {});
       next.layout = next.layout && typeof next.layout === 'object' ? next.layout : { ...base.layout };
-      Object.keys(furnitureCatalog).forEach(type => { const placed = Object.values(next.layout).filter(item => item === type).length; next.furnitureInventory[type] = Math.max(placed, Number(next.furnitureInventory[type] || 0)); });
+      next.cafeLayout = next.cafeLayout && typeof next.cafeLayout === 'object' ? next.cafeLayout : { ...base.cafeLayout };
+      Object.keys(furnitureCatalog).forEach(type => { const placed = Object.values(next.layout).filter(item => item === type).length + Object.values(next.cafeLayout).filter(item => item === type).length; next.furnitureInventory[type] = Math.max(placed, Number(next.furnitureInventory[type] || 0)); });
       next.cats = Array.isArray(next.cats) && next.cats.length ? next.cats : base.cats.map(cat => ({ ...cat }));
       next.logs = Array.isArray(next.logs) ? next.logs : [...base.logs];
       next.encyclopedia = Object.assign({ bloodlines: [], colors: [], patterns: [], qualities: [] }, next.encyclopedia || {});
@@ -669,7 +712,7 @@
     function setAuthMessage(message, good = false) { const el = document.getElementById('authMessage'); if (el) { el.textContent = message; el.style.color = good ? '#3c9f61' : 'var(--danger)'; } }
     function finishLogin(username, data) {
       currentAccount = username; authenticated = true; state = hydrateAccountState(data);
-      breedingPlan = state.breedingPlan || null; parents = []; placementMode = null; pendingChoice = null; pendingCafeCatId = null; dispatchSelections = {}; dispatchOpenSlots = {};
+      breedingPlan = state.breedingPlan || null; parents = []; placementMode = null; placementScene = 'kennel'; pendingChoice = null; pendingCafeCatId = null; dispatchSelections = {}; dispatchOpenSlots = {};
       localStorage.setItem(SESSION_KEY, username);
       document.getElementById('authOverlay').style.display = 'none';
       document.getElementById('accountPill').style.display = 'inline-flex'; document.getElementById('accountName').textContent = username; document.getElementById('logoutBtn').style.display = 'inline-block';
@@ -749,9 +792,19 @@
         }
       });
     }
+    function getFurnitureSize(type) { return Math.max(1, Number(furnitureCatalog[type]?.size || 1)); }
+    function getLayoutObject() { return decorating && draftLayout ? draftLayout : state.layout; }
+    function getCafeLayoutObject() { return cafeDecorating && draftCafeLayout ? draftCafeLayout : (state.cafeLayout || {}); }
+    function furnitureStartAt(layout, index) { const entries = Object.entries(layout || {}); for (const [start, type] of entries) { const first = Number(start); const size = getFurnitureSize(type); if (index >= first && index < first + size) return { start: first, type, size }; } return null; }
+    function canPlaceFurniture(layout, index, type, ignoreStart = null, gridSize = getGridSize()) { const size = getFurnitureSize(type); const columns = gridSize === getCafeGridSize() ? 4 : 6; const row = Math.floor(index / columns); if (index < 0 || index + size > gridSize || Math.floor((index + size - 1) / columns) !== row) return false; for (let i = 0; i < size; i += 1) { const occupied = furnitureStartAt(layout, index + i); if (occupied && occupied.start !== ignoreStart) return false; } return true; }
     function countFurniture(type) { return Object.values(state.layout).filter(x => x === type).length; }
-    function getOwnedFurniture(type) { return Math.max(countFurniture(type), Number(state.furnitureInventory?.[type] || 0)); }
-    function getUnplacedFurniture(type) { return Math.max(0, getOwnedFurniture(type) - countFurniture(type)); }
+    function countFurnitureInLayout(layout, type) { return Object.values(layout || {}).filter(x => x === type).length; }
+    function countPlacedFurniture(type) { return countFurniture(type) + countFurnitureInLayout(state.cafeLayout, type); }
+    function countPlacedFurnitureInCurrentLayouts(type) { return countFurnitureInLayout(getLayoutObject(), type) + countFurnitureInLayout(getCafeLayoutObject(), type); }
+    function countDraftFurniture(type) { return Object.values(getLayoutObject()).filter(x => x === type).length; }
+    function getOwnedFurniture(type) { return Math.max(countPlacedFurniture(type), Number(state.furnitureInventory?.[type] || 0)); }
+    function getUnplacedFurniture(type) { return Math.max(0, getOwnedFurniture(type) - countPlacedFurniture(type)); }
+    function getUnplacedFurnitureInCurrentLayouts(type) { return Math.max(0, getOwnedFurniture(type) - countPlacedFurnitureInCurrentLayouts(type)); }
     function getFacilityLevel(type) { return Math.max(1, Math.min(3, Number(state.facilityLevels[type] || 1))); }
     function getFacilityPower(type) { return [1, 1.22, 1.48][getFacilityLevel(type) - 1]; }
     function getFacilityPowerAtLevel(level) { return [1, 1.22, 1.48][Math.max(1, Math.min(3, Number(level) || 1)) - 1]; }
@@ -771,11 +824,12 @@
     function getGridSize() { return state.roomLevel === 1 ? 24 : state.roomLevel === 2 ? 30 : 36; }
     function getExpansionCost() { return [0, 900, 1800][state.roomLevel] || 0; }
     function getCafeSlots() { return ([0, 2, 4, 6][state.cafeLevel] || 6) + state.cafeBonusSlots; }
+    function getCafeGridSize() { return 12; }
     function getCafeExpansionCost() { return [0, 800, 1800, 3600][state.cafeLevel] || 0; }
     function getBreedingHours() { return state.breedingCount < 1 ? 8 : 24; }
     function getCleaningCost() { return 25 + state.roomLevel * 20 + state.cats.length * 12; }
     function cafeCats() { return state.cats.filter(cat => cat.inCafe); }
-    function getCafeAtmosphereMultiplier() { return 1 + countFurniture('display') * .06 * getFacilityPower('display'); }
+    function getCafeAtmosphereMultiplier() { return 1 + countFurnitureInLayout(state.cafeLayout, 'display') * .06 * getFacilityPower('display'); }
     function getCafeCatMultiplier(cat) {
       const health = Math.max(0, Math.min(100, Number(cat.health) || 0));
       const mood = Math.max(0, Math.min(100, Number(cat.mood) || 0));
@@ -935,6 +989,9 @@
       setMetric('hygiene', stats.hygiene); setMetric('mood', stats.mood); setMetric('space', stats.space); setMetric('health', stats.health); setMetric('breed', stats.breeding);
       document.getElementById('capacityText').textContent = `猫舍 Lv.${state.roomLevel} · 舒适容量 ${Math.floor(stats.capacity)} · 当前 ${state.cats.length} 只`;
       document.getElementById('placementHint').textContent = placementMode ? `当前模式：摆放 ${furnitureCatalog[placementMode].name}（已拥有）` : '当前模式：查看布局';
+      const kennelModeText = document.getElementById('kennelModeText'); const kennelStart = document.getElementById('startDecoratingBtn'); const kennelSave = document.getElementById('saveLayoutBtn'); const kennelCancel = document.getElementById('cancelLayoutBtn');
+      if (decorating) { if (kennelModeText) kennelModeText.textContent = '编辑中，拖动家具或选择家具后点击绿色格子，保存后才会生效'; if (kennelStart) kennelStart.style.display = 'none'; if (kennelSave) kennelSave.style.display = 'inline-block'; if (kennelCancel) kennelCancel.style.display = 'inline-block'; }
+      else { if (kennelModeText) kennelModeText.textContent = '查看当前布局，点击“开始装饰”调整家具位置'; if (kennelStart) kennelStart.style.display = 'inline-block'; if (kennelSave) kennelSave.style.display = 'none'; if (kennelCancel) kennelCancel.style.display = 'none'; }
       const expandBtn = document.getElementById('expandBtn');
       if (state.roomLevel >= 3) { expandBtn.textContent = '猫舍已满级'; expandBtn.disabled = true; } else { expandBtn.disabled = false; expandBtn.textContent = `扩建猫舍 · ${money(getExpansionCost())}`; }
       const cancelBreedBtn = document.getElementById('cancelBreedBtn');
@@ -947,43 +1004,89 @@
       renderFoodInventory(); renderToyControls();
     }
     function setMetric(name, value) { document.getElementById(`${name}Text`).textContent = `${value}`; document.getElementById(`${name}Bar`).style.width = `${value}%`; }
+    function startDecorating() {
+      if (decorating || cafeDecorating) return;
+      decorating = true; placementScene = 'kennel'; draftLayout = JSON.parse(JSON.stringify(state.layout || {})); placementMode = null; draggingFurniture = null; render();
+    }
+    function cancelDecorating() { decorating = false; draftLayout = null; placementMode = null; placementScene = 'kennel'; draggingFurniture = null; render(); }
+    function saveDecorating() {
+      if (!decorating || !draftLayout) return;
+      state.layout = JSON.parse(JSON.stringify(draftLayout)); decorating = false; draftLayout = null; placementMode = null; placementScene = 'kennel'; draggingFurniture = null; addLog('保存了猫舍家具布局，新的摆放效果已经生效。'); render(); toast('猫舍布局已保存并生效。');
+    }
+    function startCafeDecorating() {
+      if (cafeDecorating || decorating) return;
+      cafeDecorating = true; placementScene = 'cafe'; draftCafeLayout = JSON.parse(JSON.stringify(state.cafeLayout || {})); placementMode = null; draggingFurniture = null; render();
+    }
+    function cancelCafeDecorating() { cafeDecorating = false; draftCafeLayout = null; placementMode = null; placementScene = 'kennel'; draggingFurniture = null; render(); }
+    function saveCafeDecorating() {
+      if (!cafeDecorating || !draftCafeLayout) return;
+      state.cafeLayout = JSON.parse(JSON.stringify(draftCafeLayout)); cafeDecorating = false; draftCafeLayout = null; placementMode = null; placementScene = 'kennel'; draggingFurniture = null; addLog('保存了猫咖家具布局，新的摆放效果已经生效。'); render(); toast('猫咖布局已保存并生效。');
+    }
     function renderKennel() {
       const kennel = document.getElementById('kennel'); kennel.innerHTML = '';
+      if (!decorating) {
+        kennel.classList.remove('decorating');
+        Object.entries(state.layout).forEach(([start, type]) => { const card = document.createElement('div'); card.className = 'kennel-summary-item'; card.innerHTML = `<span class="emoji">${furnitureCatalog[type]?.emoji || '🧩'}</span><strong>${furnitureCatalog[type]?.name || type}</strong><small>占用 ${getFurnitureSize(type)} 格</small>`; kennel.appendChild(card); });
+        const cats = state.cats.filter(cat => !cat.inCafe && !cat.dispatchLine && !getTreatmentForCat(cat.id));
+        cats.forEach((cat, index) => { const avatar = document.createElement('div'); avatar.className = 'kennel-cat'; avatar.innerHTML = `<span class="cat-emoji">🐈</span><span>${cat.name}</span>`; avatar.style.left = `${10 + ((index * 29) % 70)}%`; avatar.style.top = `${18 + ((index * 37) % 58)}%`; avatar.style.animationDuration = `${7 + index * 1.3}s`; avatar.style.animationDelay = `${index * -1.4}s`; kennel.appendChild(avatar); });
+        return;
+      }
+      kennel.classList.add('decorating'); const layout = draftLayout || {};
       for (let i = 0; i < getGridSize(); i += 1) {
-        const cell = document.createElement('button'); cell.className = 'cell' + (state.selectedCell === i ? ' selected' : '');
-        const item = state.layout[i];
-        if (item) { cell.innerHTML = `${furnitureCatalog[item].emoji}<span class="cell-name">${furnitureCatalog[item].name}</span>`; }
-        else { cell.innerHTML = '<span style="opacity:.25;font-size:14px">＋</span>'; }
+        const cell = document.createElement('button'); const occupied = furnitureStartAt(layout, i); const item = occupied ? occupied.type : null;
+        const valid = placementMode ? (furnitureCatalog[placementMode]?.tag !== '猫咖' && canPlaceFurniture(layout, i, placementMode, draggingFurniture?.start ?? null)) : true;
+        cell.className = `cell${state.selectedCell === i ? ' selected' : ''}${placementMode ? (valid ? ' can-place' : ' cannot-place') : ''}${occupied && occupied.start !== i ? ' occupied-extension' : ''}`;
+        if (item && occupied.start === i) { cell.innerHTML = `${furnitureCatalog[item].emoji}<span class="cell-name">${furnitureCatalog[item].name} · ${occupied.size}格</span>`; cell.draggable = true; cell.addEventListener('dragstart', event => { draggingFurniture = { start: occupied.start, type: item }; event.dataTransfer.effectAllowed = 'move'; }); }
+        else if (occupied) cell.innerHTML = '<span style="opacity:.35;font-size:12px">占用</span>';
+        else cell.innerHTML = '<span style="opacity:.25;font-size:14px">＋</span>';
+        cell.addEventListener('dragover', event => { if (draggingFurniture) { event.preventDefault(); cell.classList.add(canPlaceFurniture(layout, i, draggingFurniture.type, draggingFurniture.start) ? 'can-place' : 'cannot-place'); } });
+        cell.addEventListener('dragleave', () => cell.classList.remove('drop-target'));
+        cell.addEventListener('drop', event => { event.preventDefault(); if (draggingFurniture) moveDraftFurniture(i); });
         cell.addEventListener('click', () => onCellClick(i)); kennel.appendChild(cell);
       }
     }
+    function moveKennelCat(element, index, total) {
+      element.style.animationDuration = `${7 + index * 1.3}s`;
+      element.style.animationDelay = `${index * -1.4}s`;
+    }
+    function moveDraftFurniture(index) {
+      const activeDraft = placementScene === 'cafe' ? draftCafeLayout : draftLayout;
+      if (!draggingFurniture || !activeDraft) return; const { start, type } = draggingFurniture; const gridSize = placementScene === 'cafe' ? getCafeGridSize() : getGridSize(); if (!canPlaceFurniture(activeDraft, index, type, start, gridSize)) { toast('这个位置放不下该家具，红色格子不可用。'); return; }
+      delete activeDraft[start]; activeDraft[index] = type; draggingFurniture = null; placementMode = null; placementScene === 'cafe' ? renderCafe() : renderKennel(); renderFurniture();
+    }
     function onCellClick(index) {
+      if (!decorating && !cafeDecorating) return;
+      const isCafe = placementScene === 'cafe'; const layout = isCafe ? (draftCafeLayout || {}) : (draftLayout || {}); const gridSize = isCafe ? getCafeGridSize() : getGridSize();
       if (placementMode) {
-        if (state.layout[index]) { toast('这个位置已经有设施了，先点击家具格查看并拆除。'); return; }
         const item = furnitureCatalog[placementMode];
-        if (getUnplacedFurniture(placementMode) <= 0) { toast(`你还没有未摆放的${item.name}，请先去商店购买。`); placementMode = null; render(); return; }
-        state.layout[index] = placementMode; placementMode = null; state.selectedCell = index; addLog(`摆放了已拥有的${item.name}。`); render(); return;
+        if ((isCafe && item.tag !== '猫咖') || (!isCafe && item.tag === '猫咖')) { toast(isCafe ? '猫咖只能摆放猫咖用品。' : '猫咖用品请在猫咖区域摆放。'); placementMode = null; render(); return; }
+        if (!canPlaceFurniture(layout, index, placementMode, null, gridSize)) { toast('这个位置放不下该家具，红色格子不可用。'); return; }
+        if (getUnplacedFurnitureInCurrentLayouts(placementMode) <= 0) { toast(`你还没有未摆放的${item.name}，请先去商店购买。`); placementMode = null; render(); return; }
+        layout[index] = placementMode; placementMode = null; state.selectedCell = index; render(); return;
       }
-      state.selectedCell = state.selectedCell === index ? null : index; render();
-      if (state.selectedCell !== null && state.layout[state.selectedCell]) {
-        const item = furnitureCatalog[state.layout[state.selectedCell]];
-        const selectedCell = state.selectedCell;
-        setTimeout(() => { if (confirm(`要收回${item.name}吗？收回后会回到“我的物品”，不会返还金币。`)) { delete state.layout[selectedCell]; state.selectedCell = null; addLog(`收回了${item.name}，现在可以在“我的物品”重新摆放。`); render(); } }, 20);
-      }
+      const occupied = furnitureStartAt(layout, index);
+      if (!occupied) return;
+      if (confirm(`要收回${furnitureCatalog[occupied.type].name}吗？保存布局后才会生效。`)) { delete layout[occupied.start]; state.selectedCell = null; render(); }
     }
     function renderFurnitureCards(list, entries, ownedOnly = false) {
       list.innerHTML = '';
       entries.forEach(([key, item]) => {
         const card = document.createElement('div'); card.className = 'furniture';
-        const level = getFacilityLevel(key); const upgradeCost = getUpgradeCost(key); const placed = countFurniture(key);
-        const owned = getOwnedFurniture(key); const unplaced = getUnplacedFurniture(key);
+        const level = getFacilityLevel(key); const upgradeCost = getUpgradeCost(key); const placed = decorating || cafeDecorating ? countPlacedFurnitureInCurrentLayouts(key) : countPlacedFurniture(key);
+        const owned = getOwnedFurniture(key); const unplaced = getUnplacedFurnitureInCurrentLayouts(key);
         if (ownedOnly && owned <= 0) return;
         const currentEffect = getFurnitureEffectText(key, level);
         const nextEffect = level >= 3 ? '已达到最高效果' : `升级后 · ${getFurnitureEffectText(key, level + 1)}`;
         const upgradeButton = `<button class="btn small" ${level >= 3 || !placed ? 'disabled' : ''}>${level >= 3 ? '已满级' : placed ? `升级 ${money(upgradeCost)}` : '先摆放'}</button>`;
         card.innerHTML = `<div class="emoji">${item.emoji}</div><h3>${item.name}</h3><p>${item.desc}</p><span class="level">设施等级 Lv.${level} · 已拥有 ×${owned} · 已摆放 ${placed} · 可摆放 ${unplaced}</span><span class="effect">当前效果 · ${currentEffect}</span><span class="next-effect">${nextEffect}</span>${ownedOnly ? '<span class="cost">来自我的物品</span>' : `<span class="cost">${money(item.cost)} / 件</span>`}<div class="furniture-actions">${ownedOnly ? `<button class="btn small ${placementMode === key ? 'primary' : ''}" ${unplaced <= 0 ? 'disabled' : ''}>${unplaced <= 0 ? '已全部摆放' : placementMode === key ? '点击空白格' : '选择摆放'}</button>${upgradeButton}` : `<button class="btn small primary" data-shop-detail-kind="furniture" data-shop-detail-key="${key}">查看购买详情</button>`}</div>`;
         const buttons = card.querySelectorAll('button');
-        if (ownedOnly) buttons[0].addEventListener('click', () => { placementMode = placementMode === key ? null : key; render(); });
+        if (ownedOnly) buttons[0].addEventListener('click', () => {
+          const targetScene = item.tag === '猫咖' ? 'cafe' : 'kennel';
+          if (decorating && targetScene !== 'kennel') { toast('请先保存或取消当前猫舍布局，再编辑猫咖。'); return; }
+          if (cafeDecorating && targetScene !== 'cafe') { toast('请先保存或取消当前猫咖布局，再编辑猫舍。'); return; }
+          if (!decorating && !cafeDecorating) { if (targetScene === 'cafe') startCafeDecorating(); else startDecorating(); }
+          placementScene = targetScene; placementMode = placementMode === key ? null : key; render();
+        });
         else buttons[0].addEventListener('click', () => openShopPurchase('furniture', key));
         if (buttons[1]) buttons[1].addEventListener('click', () => upgradeFurniture(key));
         list.appendChild(card);
@@ -1068,7 +1171,7 @@
     function upgradeFurniture(type) {
       const level = getFacilityLevel(type); const cost = getUpgradeCost(type);
       if (level >= 3) { toast('这个设施已经满级。'); return; }
-      if (!countFurniture(type)) { toast('先摆放一个设施，再进行升级。'); return; }
+      if (!countPlacedFurniture(type)) { toast('先摆放一个设施，再进行升级。'); return; }
       if (state.coins < cost) { toast('金币不够，先通过展示、卖猫或推进时间获得收入。'); return; }
       settleCafeIncome();
       state.coins -= cost; progressTask('buy', 1); state.facilityLevels[type] = level + 1;
@@ -1084,11 +1187,29 @@
     function renderCafe() {
       settleCafeIncome();
       const room = document.getElementById('cafeRoom'); const assigned = cafeCats(); const slots = getCafeSlots(); room.innerHTML = '';
-      for (let i = 0; i < slots; i += 1) {
-        const cat = assigned[i]; const seat = document.createElement('div'); seat.className = 'cafe-seat' + (cat ? ' filled' : '');
-        seat.innerHTML = cat ? `<div class="seat-cat">🐈</div><strong>${cat.name}</strong><small>${qualityCatalog[cat.quality].name} · ${qualityCatalog[cat.quality].rate} 金币/分钟</small>` : '<div class="seat-cat" style="opacity:.25">☕</div><small>空营业位</small>'; room.appendChild(seat);
-        if (cat) { seat.style.cursor = 'pointer'; seat.title = `点击${cat.name}查看营业操作`; seat.addEventListener('click', () => openCafeCatActions(cat.id)); }
-        else { seat.style.cursor = 'pointer'; seat.title = '点击选择上岗猫咪'; seat.addEventListener('click', openCafeSelector); }
+      const modeText = document.getElementById('cafeModeText'); const start = document.getElementById('startCafeDecoratingBtn'); const save = document.getElementById('saveCafeLayoutBtn'); const cancel = document.getElementById('cancelCafeLayoutBtn');
+      if (cafeDecorating) {
+        placementScene = 'cafe'; room.classList.add('editing');
+        if (modeText) modeText.textContent = '编辑中，拖动家具或选择家具后点击绿色格子，保存后才会生效';
+        if (start) start.style.display = 'none'; if (save) save.style.display = 'inline-block'; if (cancel) cancel.style.display = 'inline-block';
+        const layout = draftCafeLayout || {};
+        for (let i = 0; i < getCafeGridSize(); i += 1) {
+          const cell = document.createElement('button'); const occupied = furnitureStartAt(layout, i); const item = occupied ? occupied.type : null; const valid = placementMode ? (furnitureCatalog[placementMode]?.tag === '猫咖' && canPlaceFurniture(layout, i, placementMode, draggingFurniture?.start ?? null, getCafeGridSize())) : true;
+          cell.className = `cafe-cell${placementMode ? (valid ? ' can-place' : ' cannot-place') : ''}${occupied && occupied.start !== i ? ' occupied-extension' : ''}`;
+          if (item && occupied.start === i) { cell.innerHTML = `${furnitureCatalog[item].emoji}<span class="cell-name">${furnitureCatalog[item].name} · ${occupied.size}格</span>`; cell.draggable = true; cell.addEventListener('dragstart', event => { draggingFurniture = { start: occupied.start, type: item }; placementScene = 'cafe'; event.dataTransfer.effectAllowed = 'move'; }); }
+          else if (occupied) cell.innerHTML = '<span style="opacity:.35;font-size:12px">占用</span>'; else cell.innerHTML = '<span style="opacity:.25;font-size:14px">＋</span>';
+          cell.addEventListener('dragover', event => { if (draggingFurniture) { event.preventDefault(); cell.classList.add(canPlaceFurniture(layout, i, draggingFurniture.type, draggingFurniture.start, getCafeGridSize()) ? 'can-place' : 'cannot-place'); } });
+          cell.addEventListener('dragleave', () => cell.classList.remove('drop-target'));
+          cell.addEventListener('drop', event => { event.preventDefault(); if (draggingFurniture) moveDraftFurniture(i); });
+          cell.addEventListener('click', () => onCellClick(i)); room.appendChild(cell);
+        }
+      } else {
+        placementScene = 'kennel'; room.classList.remove('editing');
+        if (modeText) modeText.textContent = '查看当前布局，点击“开始装饰”调整咖啡桌位置';
+        if (start) start.style.display = 'inline-block'; if (save) save.style.display = 'none'; if (cancel) cancel.style.display = 'none';
+        Object.entries(state.cafeLayout || {}).forEach(([startIndex, type]) => { const card = document.createElement('div'); card.className = 'cafe-seat filled'; card.innerHTML = `<div class="seat-cat">${furnitureCatalog[type]?.emoji || '☕'}</div><strong>${furnitureCatalog[type]?.name || type}</strong><small>占用 ${getFurnitureSize(type)} 格</small>`; room.appendChild(card); });
+        assigned.forEach((cat, index) => { const avatar = document.createElement('div'); avatar.className = 'cafe-cat'; avatar.innerHTML = `<span class="cat-emoji">🐈</span><span>${cat.name}</span>`; avatar.style.left = `${10 + ((index * 29) % 70)}%`; avatar.style.top = `${18 + ((index * 37) % 58)}%`; avatar.style.animationDuration = `${7 + index * 1.3}s`; avatar.style.animationDelay = `${index * -1.4}s`; avatar.title = `点击${cat.name}查看营业操作`; avatar.style.pointerEvents = 'auto'; avatar.addEventListener('click', () => openCafeCatActions(cat.id)); room.appendChild(avatar); });
+        for (let i = 0; i < slots; i += 1) { const cat = assigned[i]; const seat = document.createElement('div'); seat.className = 'cafe-seat' + (cat ? ' filled' : ''); seat.innerHTML = cat ? `<div class="seat-cat">🐈</div><strong>${cat.name}</strong><small>${qualityCatalog[cat.quality].name} · ${qualityCatalog[cat.quality].rate} 金币/分钟</small>` : '<div class="seat-cat" style="opacity:.25">☕</div><small>空营业位</small>'; room.appendChild(seat); if (cat) { seat.style.cursor = 'pointer'; seat.title = `点击${cat.name}查看营业操作`; seat.addEventListener('click', () => openCafeCatActions(cat.id)); } else { seat.style.cursor = 'pointer'; seat.title = '点击选择上岗猫咪'; seat.addEventListener('click', openCafeSelector); } }
       }
       document.getElementById('cafeSlotsText').textContent = `营业位 ${assigned.length} / ${slots}`;
       document.getElementById('cafeRateText').textContent = `${formatCafeRate(cafeRate())} 金币 / 分钟`;
@@ -1756,6 +1877,12 @@
     document.getElementById('expandCafeBtn').addEventListener('click', expandCafe);
     document.getElementById('buyCafeSlotBtn').addEventListener('click', buyCafeSlot);
     document.getElementById('collectCafeBtn').addEventListener('click', collectCafeIncome);
+    document.getElementById('startDecoratingBtn').addEventListener('click', startDecorating);
+    document.getElementById('saveLayoutBtn').addEventListener('click', saveDecorating);
+    document.getElementById('cancelLayoutBtn').addEventListener('click', cancelDecorating);
+    document.getElementById('startCafeDecoratingBtn').addEventListener('click', startCafeDecorating);
+    document.getElementById('saveCafeLayoutBtn').addEventListener('click', saveCafeDecorating);
+    document.getElementById('cancelCafeLayoutBtn').addEventListener('click', cancelCafeDecorating);
     document.getElementById('saveBtn').addEventListener('click', () => { saveState(); toast('进度已保存。'); });
     document.getElementById('resetBtn').addEventListener('click', resetGame);
     document.getElementById('loginBtn').addEventListener('click', loginAccount);
