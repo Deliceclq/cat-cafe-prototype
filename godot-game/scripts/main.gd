@@ -306,7 +306,7 @@ func build_reference_hud() -> void:
 	scene_title.add_theme_color_override("font_color", Color("#6b493b"))
 	scene_title.add_theme_stylebox_override("normal", hud_panel_style("#ffe6b8", "#b77748", 18))
 	scene_title.add_theme_stylebox_override("pressed", hud_panel_style("#f3c987", "#a96740", 18))
-	scene_title.pressed.connect(_feature_cafe)
+	scene_title.pressed.connect(func(): switch_scene("house" if scene_mode == "cafe" else "cafe"))
 	top_hud.add_child(scene_title)
 	scene_badge = scene_title
 	var task_panel := hud_action_badge("res://assets/ui/badge_02_task.png", Vector2(16, 265), Vector2(102, 105), "任务", func():
@@ -344,10 +344,10 @@ func build_bottom_nav() -> void:
 	nav.add_theme_constant_override("separation", 6)
 	nav.alignment = BoxContainer.ALIGNMENT_CENTER
 	bottom_nav.add_child(nav)
-	make_nav_button(nav, "res://assets/ui/switch_02_cafe_512.png", "首页", func(): switch_scene("cafe"))
-	make_nav_button(nav, "res://assets/ui/badge_06_my_cats.png", "猫咪", func(): switch_scene("house"))
-	make_nav_button(nav, "res://assets/ui/badge_05_breeding.png", "互动", _care_pressed)
-	make_nav_button(nav, "res://assets/ui/badge_01_manager.png", "菜单", _more_pressed)
+	make_nav_button(nav, "res://assets/ui/badge_06_my_cats.png", "猫咪", _open_cat_menu)
+	make_nav_button(nav, "res://assets/ui/badge_05_breeding.png", "繁育", _open_breeding_menu)
+	make_nav_button(nav, "res://assets/ui/badge_02_task.png", "任务", _open_task_menu)
+	make_nav_button(nav, "res://assets/ui/badge_07_market.png", "商店", _open_store_menu)
 
 func hud_panel_style(fill: String, border: String, radius: int) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
@@ -809,12 +809,38 @@ func _care_pressed() -> void:
 func _more_pressed() -> void:
 	open_feature_menu()
 
+func _open_cat_menu() -> void:
+	open_feature_menu()
+	feature_title.text = "🐱 我的猫咪"
+	feature_body.text = "查看猫咪档案、状态、喂食和陪玩。"
+	for child in feature_actions.get_children(): child.queue_free()
+	for cat in GameState.cats:
+		var cat_id := int(cat.id)
+		add_feature_button("%s · %s · %s\n健康 %d  饱腹 %d  心情 %d  亲密 %d" % [cat.name, cat.breed, cat.quality, cat.health, cat.satiety, cat.mood, cat.bond], func(): open_cat_detail(cat_id))
+
+func _open_breeding_menu() -> void:
+	open_feature_menu()
+	feature_title.text = "🐣 猫咪繁育"
+	_feature_breed()
+
+func _open_task_menu() -> void:
+	open_feature_menu()
+	feature_title.text = "📋 任务与事件"
+	_feature_events()
+
+func _open_store_menu() -> void:
+	open_feature_menu()
+	feature_title.text = "🛍️ 商店"
+	_feature_shop()
+	add_feature_button("🐾 宠物市场", _feature_market)
+
 func open_feature_menu() -> void:
 	detail_panel.visible = false
 	cafe_view.modal.hide()
 	cafe_view.visible = false
 	top_hud.visible = false
 	feature_panel.visible = true
+	if is_instance_valid(top_hud): top_hud.visible = false
 	feature_title.text = "⚙ 功能菜单"
 	feature_body.text = "猫舍等级 %d    猫咖等级 %d\n当前猫咪 %d 只" % [GameState.house_level, GameState.cafe_level, GameState.cats.size()]
 	for child in feature_actions.get_children():
