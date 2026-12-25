@@ -1,0 +1,24 @@
+{
+  "version": "2026-12-25",
+  "scenes": {
+    "main_menu": {"path": "res://assets/scenes/main_menu.png", "width": 1584, "height": 2816, "orientation": "portrait"},
+    "cafe": {"path": "res://assets/scenes/cafe.png", "width": 2816, "height": 1584, "orientation": "landscape"},
+    "cattery": {"path": "res://assets/scenes/cattery.png", "width": 2816, "height": 1584, "orientation": "landscape"}
+  },
+  "badges": [
+    {"id": "manager", "path": "res://assets/icons/badge_01_manager.png"},
+    {"id": "task", "path": "res://assets/icons/badge_02_task.png"},
+    {"id": "event", "path": "res://assets/icons/badge_03_event.png"},
+    {"id": "dispatch", "path": "res://assets/icons/badge_04_dispatch.png"},
+    {"id": "breeding", "path": "res://assets/icons/badge_05_breeding.png"},
+    {"id": "my_cats", "path": "res://assets/icons/badge_06_my_cats.png"},
+    {"id": "market", "path": "res://assets/icons/badge_07_market.png"},
+    {"id": "clinic", "path": "res://assets/icons/badge_08_clinic.png"},
+    {"id": "decor", "path": "res://assets/icons/badge_09_decor.png"},
+    {"id": "dressup", "path": "res://assets/icons/badge_10_dressup.png"}
+  ],
+  "switches": {
+    "cattery": "res://assets/icons/switch_01_cattery_512.png",
+    "cafe": "res://assets/icons/switch_02_cafe_512.png"
+  }
+}

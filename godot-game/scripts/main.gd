@@ -31,12 +31,24 @@ var zoom_controls: Array[Button] = []
 var care_button: Button
 var needs_tick: float = 0.0
 var scene_key: String = ""
+var art_root: Control
+var art_background: TextureRect
+var art_scene: TextureRect
+var art_dragging := false
+var art_drag_start := Vector2.ZERO
+var art_scene_start := Vector2.ZERO
+var art_zoom: float = 1.0
+var art_assets := {"main": "res://assets/ui/main_menu.png", "cafe": "res://assets/ui/cafe.png", "cattery": "res://assets/ui/cattery.png"}
+var art_icon_buttons: Array[Button] = []
+var login_panel: PanelContainer
+var logged_in := false
 
 func _ready() -> void:
 	RenderingServer.set_default_clear_color(Color("#faf4e9"))
 	cafe_service = CafeServiceScript.new()
 	var offline_report: Dictionary = cafe_service.start()
 	build_ui()
+	build_art_scene()
 	if int(offline_report.get("visitors", 0)) > 0:
 		show_notice("离线营业：接待 %d 位客人，待收取 %d 金币" % [int(offline_report.get("served", 0)), int(offline_report.get("income", 0))])
 	refresh_ui()
@@ -89,10 +101,16 @@ func build_ui() -> void:
 	cafe.pressed.connect(func(): switch_scene("cafe"))
 	care.pressed.connect(_care_pressed)
 	more.pressed.connect(_more_pressed)
+	# The art-driven layout uses image buttons instead of the old text nav bar.
+	house.visible = false
+	cafe.visible = false
+	care.visible = false
+	more.visible = false
+	build_art_buttons()
 	var minus := make_button("−", Vector2(310, 180), Vector2(54, 54))
 	var plus := make_button("＋", Vector2(374, 180), Vector2(54, 54))
-	minus.pressed.connect(func(): set_scene_zoom(scene_zoom - 0.1))
-	plus.pressed.connect(func(): set_scene_zoom(scene_zoom + 0.1))
+	minus.pressed.connect(func(): _art_zoom(-0.1))
+	plus.pressed.connect(func(): _art_zoom(0.1))
 	zoom_controls.assign([minus, plus])
 	cat_list = VBoxContainer.new()
 	cat_list.position = Vector2(24, 270)
@@ -161,6 +179,197 @@ func build_ui() -> void:
 	feature_close.pressed.connect(func(): feature_panel.visible = false)
 	feature_box.add_child(feature_close)
 
+func build_art_scene() -> void:
+	art_root = Control.new()
+	art_root.name = "ArtScene"
+	art_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# The game root is Node2D, so anchors have no Control parent to resolve
+	# against. Keep an explicit portrait canvas size for the artwork layer.
+	art_root.position = Vector2.ZERO
+	art_root.size = Vector2(720, 1280)
+	art_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art_root.z_index = -10
+	add_child(art_root)
+	art_background = TextureRect.new()
+	art_background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	art_background.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art_background.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	art_background.texture = load(art_assets.main)
+	art_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art_root.add_child(art_background)
+	art_scene = TextureRect.new()
+	# The source artwork is a 16:9 panorama.  Keep its native aspect ratio so a
+	# phone-sized viewport can pan across the room without stretching it.
+	art_scene.position = Vector2((720.0 - 1653.0) * .5, 150)
+	art_scene.size = Vector2(1653, 930)
+	art_scene.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art_scene.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	art_scene.texture = load(art_assets.cafe)
+	art_scene.mouse_filter = Control.MOUSE_FILTER_PASS
+	art_root.add_child(art_scene)
+	art_scene.gui_input.connect(_art_scene_input)
+	login_panel = PanelContainer.new()
+	login_panel.position = Vector2(40, 190)
+	login_panel.size = Vector2(640, 570)
+	login_panel.z_index = 60
+	login_panel.add_theme_stylebox_override("panel", _art_panel_style())
+	hud.add_child(login_panel)
+	var login_box := VBoxContainer.new()
+	login_box.add_theme_constant_override("separation", 16)
+	login_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	login_panel.add_child(login_box)
+	var login_title := Label.new()
+	login_title.text = "🐾 猫咪小屋"
+	login_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	login_title.add_theme_font_size_override("font_size", 38)
+	login_title.add_theme_color_override("font_color", Color("#6b493b"))
+	login_box.add_child(login_title)
+	var subtitle := Label.new()
+	subtitle.text = "欢迎回到你的温暖猫咖"
+	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	subtitle.add_theme_font_size_override("font_size", 20)
+	subtitle.add_theme_color_override("font_color", Color("#9b806b"))
+	login_box.add_child(subtitle)
+	var account := LineEdit.new()
+	account.placeholder_text = "账号 / 手机号"
+	account.custom_minimum_size = Vector2(520, 62)
+	login_box.add_child(account)
+	var password := LineEdit.new()
+	password.placeholder_text = "密码"
+	password.secret = true
+	password.custom_minimum_size = Vector2(520, 62)
+	login_box.add_child(password)
+	var enter := Button.new()
+	enter.text = "进入猫咖"
+	enter.custom_minimum_size = Vector2(520, 72)
+	enter.add_theme_font_size_override("font_size", 24)
+	enter.add_theme_stylebox_override("normal", _art_button_style("#d49b72"))
+	enter.add_theme_stylebox_override("pressed", _art_button_style("#b97f5b"))
+	enter.pressed.connect(func():
+		logged_in = true
+		login_panel.visible = false
+		art_background.visible = false
+		art_scene.visible = true
+		_set_art_buttons_visible(true)
+		show_notice("欢迎回来，猫咖已经开门")
+		refresh_ui())
+	login_box.add_child(enter)
+	var links := Label.new()
+	links.text = "注册账号    ·    游客体验"
+	links.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	links.add_theme_font_size_override("font_size", 17)
+	links.add_theme_color_override("font_color", Color("#9b806b"))
+	login_box.add_child(links)
+	art_scene.visible = false
+	_set_art_buttons_visible(false)
+
+func _art_panel_style() -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.99, 0.97, 0.92, 0.96)
+	style.border_color = Color("#d8b18b")
+	style.set_border_width_all(3)
+	style.set_corner_radius_all(26)
+	style.content_margin_left = 50
+	style.content_margin_right = 50
+	style.content_margin_top = 35
+	style.content_margin_bottom = 35
+	return style
+
+func _art_button_style(color: String) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(color)
+	style.set_corner_radius_all(18)
+	return style
+
+func _art_scene_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		art_dragging = event.pressed
+		if art_dragging:
+			art_drag_start = event.position
+			art_scene_start = art_scene.position
+	elif event is InputEventMouseMotion and art_dragging:
+		move_art_scene(event.position - art_drag_start)
+	elif event is InputEventScreenTouch:
+		art_dragging = event.pressed
+		if art_dragging:
+			art_drag_start = event.position
+			art_scene_start = art_scene.position
+	elif event is InputEventScreenDrag and art_dragging:
+		move_art_scene(event.position - art_drag_start)
+
+func move_art_scene(delta: Vector2) -> void:
+	var next := art_scene_start + Vector2(delta.x, 0)
+	var min_x := 720.0 - art_scene.size.x * art_zoom
+
+	art_scene.position.x = clampf(next.x, min_x, 0.0)
+
+func set_art_scene(mode: String) -> void:
+	art_scene.texture = load(art_assets.cafe if mode == "cafe" else art_assets.cattery)
+	art_scene.position = Vector2((720.0 - art_scene.size.x) * .5, 150)
+	art_scene.scale = Vector2.ONE
+	art_zoom = 1.0
+
+func _art_zoom(delta: float) -> void:
+	art_zoom = clampf(art_zoom + delta, 1.0, 1.35)
+	art_scene.scale = Vector2.ONE * art_zoom
+	var min_x := 720.0 - art_scene.size.x * art_zoom
+	art_scene.position.x = clampf(art_scene.position.x, min_x, 0.0)
+
+func build_art_buttons() -> void:
+	# Feature buttons live in the CanvasLayer and therefore stay pinned to the
+	# lower-right corner while the artwork underneath is dragged or zoomed.
+	var entries := [
+		["badge_01_manager.png", "经营", _more_pressed],
+		["badge_02_task.png", "任务", _feature_events],
+		["badge_03_event.png", "事件", _feature_events],
+		["badge_04_dispatch.png", "派遣", _feature_dispatch],
+		["badge_05_breeding.png", "繁育", _feature_breed],
+		["badge_06_my_cats.png", "猫咪", func() -> void: switch_scene("house")],
+		["badge_07_market.png", "市场", _feature_market],
+		["badge_08_clinic.png", "治疗", _feature_treatment],
+		["badge_09_decor.png", "装饰", _feature_furniture],
+		["badge_10_dressup.png", "换装", func() -> void: show_notice("换装功能即将开放")]
+	]
+	for index in entries.size():
+		var item: Array = entries[index]
+		var button := make_button("", Vector2(400 + (index % 5) * 64, 1050 + int(index / 5) * 76), Vector2(58, 62))
+		set_button_icon(button, "res://assets/ui/%s" % item[0], Vector2(54, 58))
+
+		button.tooltip_text = String(item[1])
+		button.pressed.connect(item[2])
+		art_icon_buttons.append(button)
+	var cafe_switch := make_button("", Vector2(24, 1138), Vector2(68, 68))
+	set_button_icon(cafe_switch, "res://assets/ui/switch_02_cafe_512.png", Vector2(64, 64))
+
+	cafe_switch.tooltip_text = "猫咖"
+	cafe_switch.pressed.connect(func() -> void: switch_scene("cafe"))
+	var house_switch := make_button("", Vector2(100, 1138), Vector2(68, 68))
+	set_button_icon(house_switch, "res://assets/ui/switch_01_cattery_512.png", Vector2(64, 64))
+
+	house_switch.tooltip_text = "猫舍"
+	house_switch.pressed.connect(func() -> void: switch_scene("house"))
+
+func _set_art_buttons_visible(value: bool) -> void:
+	for button in art_icon_buttons:
+		button.visible = value
+	# The two scene switch buttons are created by the art button builder and
+	# remain in the HUD layer. Keep the icon bar visible only after login.
+	for node in hud.get_children():
+		if node is Button and (node.tooltip_text == "猫咖" or node.tooltip_text == "猫舍"):
+			node.visible = value
+
+func set_button_icon(button: Button, path: String, dimensions: Vector2) -> void:
+	button.clip_contents = true
+	var icon := TextureRect.new()
+	icon.texture = load(path)
+	icon.position = (button.size - dimensions) * 0.5
+	icon.size = dimensions
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	icon.z_index = 2
+	button.add_child(icon)
+
 func make_label(value: String, pos: Vector2, font_size: int) -> Label:
 	var label := Label.new()
 	label.text = value
@@ -191,6 +400,7 @@ func make_button(value: String, pos: Vector2, size: Vector2) -> Button:
 
 func switch_scene(mode: String) -> void:
 	scene_mode = mode
+	set_art_scene("cafe" if mode == "cafe" else "cattery")
 	detail_panel.visible = false
 	feature_panel.visible = false
 	cafe_view.modal.hide()
@@ -203,11 +413,25 @@ func refresh_ui() -> void:
 	title_label.text = "🐾 %s" % ("温暖猫舍" if scene_mode == "house" else "阳光猫咖")
 	coins_label.text = "💰 %d 金币" % GameState.coins
 	resource_label.text = "🍖 猫粮 %d    🧸 玩具 %d" % [GameState.food_stock, GameState.toy_uses]
-	cat_list.visible = scene_mode == "house"
-	world.visible = scene_mode == "house"
-	cafe_view.visible = scene_mode == "cafe"
+	# The image scene is the single source of truth for the room presentation.
+	# Existing simulation controls remain available through the fixed badge menu.
+	cat_list.visible = false
+	world.visible = false
+	cafe_view.visible = false
+	art_root.visible = true
+	if is_instance_valid(login_panel) and not logged_in:
+		login_panel.visible = true
+		art_background.visible = true
+		art_scene.visible = false
+		_set_art_buttons_visible(false)
+		return
+	if is_instance_valid(login_panel):
+		login_panel.visible = false
+	art_background.visible = false
+	art_scene.visible = true
+	_set_art_buttons_visible(true)
 	for node in zoom_controls:
-		node.visible = scene_mode == "house"
+		node.visible = true
 	care_button.text = "收取收益" if scene_mode == "cafe" else "今日照护"
 	if scene_mode == "cafe":
 		cafe_view.refresh()
