@@ -20,6 +20,10 @@ var dispatches: Array[Dictionary] = []
 var furniture: Dictionary = {"litter_box": 1, "cat_tree": 0, "bed": 0, "coffee_table": 0}
 var treatment_slots: Array[Dictionary] = []
 var tasks: Dictionary = {"daily_feed": 0, "daily_play": 0, "weekly_collect": 0}
+var last_daily_reset: int = 0
+var last_weekly_reset: int = 0
+var room_cleanliness: int = 100
+var room_clean_cost: int = 20
 
 func _ready() -> void:
 	load_game()
@@ -57,6 +61,7 @@ func feed(cat_id: int, amount: int = 20) -> bool:
 	cat.health = mini(100, int(cat.health) + 2)
 	cat.mood = mini(100, int(cat.mood) + 3)
 	cat.bond = mini(100, int(cat.bond) + 2)
+	tasks.daily_feed = int(tasks.get("daily_feed", 0)) + 1
 	_save_now()
 	return true
 
@@ -69,6 +74,7 @@ func play(cat_id: int) -> bool:
 	toy_uses -= 1
 	cat.mood = mini(100, int(cat.mood) + 12)
 	cat.bond = mini(100, int(cat.bond) + 4)
+	tasks.daily_play = int(tasks.get("daily_play", 0)) + 1
 	_save_now()
 	return true
 
@@ -99,7 +105,7 @@ func start_breeding(first_id: int, second_id: int) -> bool:
 		return false
 	var first := get_cat(first_id)
 	var second := get_cat(second_id)
-	if first.is_empty() or second.is_empty() or bool(first.at_cafe) or bool(second.at_cafe) or bool(first.sick) or bool(second.sick):
+	if first.is_empty() or second.is_empty() or bool(first.at_cafe) or bool(second.at_cafe) or bool(first.sick) or bool(second.sick) or bool(first.dispatching) or bool(second.dispatching):
 		return false
 	first.breeding = true
 	second.breeding = true
@@ -135,6 +141,7 @@ func cafe_income_per_minute() -> int:
 func collect_income(minutes: int = 1) -> int:
 	var amount := cafe_income_per_minute() * maxi(1, minutes)
 	coins += amount
+	tasks.weekly_collect = int(tasks.get("weekly_collect", 0)) + amount
 	_save_now()
 	return amount
 
@@ -197,6 +204,115 @@ func process_dispatches() -> int:
 		_save_now()
 	return reward
 
+func clean_room() -> bool:
+	var cost: int = 20 + house_level * 10 + cats.size() * 4
+	if coins < cost: return false
+	coins -= cost
+	room_cleanliness = 100
+	room_clean_cost = cost
+	_save_now()
+	return true
+
+func tick_cat_needs(seconds: int = 60) -> void:
+	var decay: int = maxi(1, seconds / 300)
+	room_cleanliness = maxi(0, room_cleanliness - maxi(1, seconds / 900))
+	for cat in cats:
+		if not bool(cat.at_cafe):
+			cat.satiety = maxi(0, int(cat.satiety) - decay)
+			cat.mood = maxi(0, int(cat.mood) - maxi(1, seconds / 600))
+		if int(cat.satiety) < 15 or room_cleanliness < 20:
+			cat.health = maxi(0, int(cat.health) - 1)
+			if int(cat.health) < 50: cat.sick = true
+		if bool(cat.sick):
+			cat.sick_since = int(cat.get("sick_since", Time.get_unix_time_from_system()))
+	_save_now()
+
+func start_treatment(cat_id: int) -> bool:
+	if treatment_slots.size() >= treatment_capacity(): return false
+	var cat: Dictionary = get_cat(cat_id)
+	if cat.is_empty() or not bool(cat.sick): return false
+	for slot in treatment_slots:
+		if int(slot.get("cat_id", -1)) == cat_id: return false
+	var finish: int = int(Time.get_unix_time_from_system()) + 120
+	treatment_slots.append({"cat_id": cat_id, "finish": finish})
+	cat.treatment = true
+	_save_now()
+	return true
+
+func treatment_capacity() -> int:
+	return mini(5, 3 + maxi(0, house_level - 4))
+
+func process_treatments() -> int:
+	var completed: int = 0
+	for index in range(treatment_slots.size() - 1, -1, -1):
+		var slot: Dictionary = treatment_slots[index]
+		if int(Time.get_unix_time_from_system()) < int(slot.get("finish", 0)): continue
+		var cat: Dictionary = get_cat(int(slot.get("cat_id", -1)))
+		if not cat.is_empty():
+			cat.sick = false
+			cat.treatment = false
+			cat.health = 100
+			cat.mood = mini(100, int(cat.mood) + 15)
+		treatment_slots.remove_at(index)
+		completed += 1
+	if completed > 0: _save_now()
+	return completed
+
+func upgrade_treatment_room() -> bool:
+	var cost: int = 300 + house_level * 250
+	if coins < cost or treatment_capacity() >= 5: return false
+	coins -= cost
+	house_level = maxi(house_level, 4 + (treatment_capacity() - 3))
+	_save_now()
+	return true
+
+func use_treatment_boost(cat_id: int, minutes: int = 30) -> bool:
+	for slot in treatment_slots:
+		if int(slot.get("cat_id", -1)) == cat_id:
+			slot.finish = maxi(int(Time.get_unix_time_from_system()), int(slot.finish) - minutes * 60)
+			_save_now()
+			return true
+	return false
+
+func add_event(title: String, description: String, reward: int = 50) -> void:
+	events.push_front({"id": Time.get_unix_time_from_system(), "title": title, "description": description, "reward": reward, "status": "待处理"})
+	if events.size() > 20: events.resize(20)
+	_save_now()
+
+func resolve_event(event_id: int, accept: bool = true) -> bool:
+	for event in events:
+		if int(event.get("id", -1)) == event_id and String(event.get("status", "")) == "待处理":
+			event.status = "已完成" if accept else "已拒绝"
+			if accept: coins += int(event.get("reward", 0))
+			_save_now()
+			return true
+	return false
+
+func upgrade_furniture(key: String) -> bool:
+	var level: int = int(furniture.get(key, 0))
+	var cost: int = 120 + level * 160
+	if coins < cost or level >= 5: return false
+	coins -= cost
+	furniture[key] = level + 1
+	_save_now()
+	return true
+
+func buy_food(amount: int = 5, premium: bool = false) -> bool:
+	var cost: int = amount * (30 if not premium else 80)
+	if coins < cost: return false
+	coins -= cost
+	food_stock += amount
+	_save_now()
+	return true
+
+func buy_toys(amount: int = 3) -> bool:
+	var cost: int = amount * 60
+	if coins < cost: return false
+	coins -= cost
+	toy_uses += amount
+	_save_now()
+	return true
+
 func _save_now() -> void:
 	last_saved_at = Time.get_unix_time_from_system()
 	var payload := {"version": APP_VERSION, "coins": coins, "reputation": reputation, "house_level": house_level,
@@ -204,6 +320,10 @@ func _save_now() -> void:
 		"cafe_slots": cafe_slots, "breeding": breeding, "last_saved_at": last_saved_at,
 		"market_refreshes": market_refreshes, "market_cats": market_cats, "events": events,
 		"dispatches": dispatches, "furniture": furniture, "tasks": tasks}
+	payload["treatment_slots"] = treatment_slots
+	payload["room_cleanliness"] = room_cleanliness
+	payload["last_daily_reset"] = last_daily_reset
+	payload["last_weekly_reset"] = last_weekly_reset
 	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if file:
 		file.store_string(JSON.stringify(payload))
@@ -223,12 +343,27 @@ func load_game() -> void:
 	cafe_level = int(data.get("cafe_level", cafe_level))
 	food_stock = int(data.get("food_stock", food_stock))
 	toy_uses = int(data.get("toy_uses", toy_uses))
-	cats = data.get("cats", cats)
-	cafe_slots = data.get("cafe_slots", cafe_slots)
+	var saved_cats = data.get("cats", [])
+	cats.clear()
+	for saved_cat in saved_cats:
+		if saved_cat is Dictionary: cats.append(saved_cat)
+	var saved_slots = data.get("cafe_slots", [])
+	cafe_slots.clear()
+	for saved_slot in saved_slots: cafe_slots.append(int(saved_slot))
 	breeding = data.get("breeding", breeding)
 	market_refreshes = int(data.get("market_refreshes", market_refreshes))
-	market_cats = data.get("market_cats", market_cats)
-	events = data.get("events", events)
-	dispatches = data.get("dispatches", dispatches)
+	market_cats.clear()
+	for offer in data.get("market_cats", []):
+		if offer is Dictionary: market_cats.append(offer)
+	events.clear()
+	for event in data.get("events", []):
+		if event is Dictionary: events.append(event)
+	dispatches.clear()
+	for dispatch in data.get("dispatches", []):
+		if dispatch is Dictionary: dispatches.append(dispatch)
 	furniture = data.get("furniture", furniture)
 	tasks = data.get("tasks", tasks)
+	treatment_slots = data.get("treatment_slots", treatment_slots)
+	room_cleanliness = int(data.get("room_cleanliness", room_cleanliness))
+	last_daily_reset = int(data.get("last_daily_reset", last_daily_reset))
+	last_weekly_reset = int(data.get("last_weekly_reset", last_weekly_reset))

@@ -13,9 +13,15 @@ var cat_list: VBoxContainer
 var detail_panel: PanelContainer
 var detail_title: Label
 var detail_body: Label
+var detail_actions: HBoxContainer
 var notice_label: Label
+var feature_panel: PanelContainer
+var feature_title: Label
+var feature_body: Label
+var feature_actions: VBoxContainer
 var notice_time := 0.0
 var last_tick := 0.0
+var scene_zoom: float = 1.0
 
 func _ready() -> void:
 	build_ui()
@@ -25,8 +31,12 @@ func _process(delta: float) -> void:
 	last_tick += delta
 	if last_tick >= 1.0:
 		last_tick = 0.0
+		GameState.tick_cat_needs(60)
 		if GameState.process_breeding():
 			show_notice("繁育完成，欢迎新的小猫")
+		var treatments_done: int = GameState.process_treatments()
+		if treatments_done > 0:
+			show_notice("治疗完成 %d 只猫咪" % treatments_done)
 		var dispatch_reward: int = GameState.process_dispatches()
 		if dispatch_reward > 0:
 			show_notice("派遣完成，获得 %d 金币" % dispatch_reward)
@@ -54,15 +64,15 @@ func build_ui() -> void:
 	var house := make_button("猫舍", Vector2(20, 1140), Vector2(155, 78))
 	var cafe := make_button("猫咖", Vector2(185, 1140), Vector2(155, 78))
 	var care := make_button("今日照护", Vector2(350, 1140), Vector2(165, 78))
-	var more := make_button("繁育 / 更多", Vector2(525, 1140), Vector2(175, 78))
+	var more := make_button("功能菜单", Vector2(525, 1140), Vector2(175, 78))
 	house.pressed.connect(func(): switch_scene("house"))
 	cafe.pressed.connect(func(): switch_scene("cafe"))
 	care.pressed.connect(_care_pressed)
 	more.pressed.connect(_more_pressed)
 	var minus := make_button("−", Vector2(310, 180), Vector2(54, 54))
 	var plus := make_button("＋", Vector2(374, 180), Vector2(54, 54))
-	minus.pressed.connect(func(): show_notice("场景缩放 90%"))
-	plus.pressed.connect(func(): show_notice("场景缩放 110%"))
+	minus.pressed.connect(func(): set_scene_zoom(scene_zoom - 0.1))
+	plus.pressed.connect(func(): set_scene_zoom(scene_zoom + 0.1))
 	cat_list = VBoxContainer.new()
 	cat_list.position = Vector2(24, 270)
 	cat_list.size = Vector2(270, 750)
@@ -83,6 +93,9 @@ func build_ui() -> void:
 	detail_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	detail_body.add_theme_font_size_override("font_size", 17)
 	detail_box.add_child(detail_body)
+	detail_actions = HBoxContainer.new()
+	detail_actions.add_theme_constant_override("separation", 8)
+	detail_box.add_child(detail_actions)
 	var close := Button.new()
 	close.text = "关闭"
 	close.custom_minimum_size = Vector2(120, 48)
@@ -90,6 +103,29 @@ func build_ui() -> void:
 	detail_box.add_child(close)
 	notice_label = make_label("", Vector2(270, 1060), 18)
 	notice_label.add_theme_color_override("font_color", Color("#8b553e"))
+	feature_panel = PanelContainer.new()
+	feature_panel.position = Vector2(300, 220)
+	feature_panel.size = Vector2(390, 760)
+	feature_panel.visible = false
+	hud.add_child(feature_panel)
+	var feature_box := VBoxContainer.new()
+	feature_box.add_theme_constant_override("separation", 12)
+	feature_panel.add_child(feature_box)
+	feature_title = Label.new()
+	feature_title.add_theme_font_size_override("font_size", 25)
+	feature_title.add_theme_color_override("font_color", Color("#6b493b"))
+	feature_box.add_child(feature_title)
+	feature_body = Label.new()
+	feature_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	feature_body.add_theme_font_size_override("font_size", 17)
+	feature_box.add_child(feature_body)
+	feature_actions = VBoxContainer.new()
+	feature_box.add_child(feature_actions)
+	var feature_close := Button.new()
+	feature_close.text = "关闭功能菜单"
+	feature_close.custom_minimum_size = Vector2(180, 48)
+	feature_close.pressed.connect(func(): feature_panel.visible = false)
+	feature_box.add_child(feature_close)
 
 func make_label(value: String, pos: Vector2, font_size: int) -> Label:
 	var label := Label.new()
@@ -113,6 +149,7 @@ func make_button(value: String, pos: Vector2, size: Vector2) -> Button:
 func switch_scene(mode: String) -> void:
 	scene_mode = mode
 	detail_panel.visible = false
+	feature_panel.visible = false
 	refresh_ui()
 	show_notice("已进入%s" % ("猫舍" if mode == "house" else "猫咖"))
 
@@ -173,6 +210,27 @@ func open_cat_detail(cat_id: int) -> void:
 	detail_panel.visible = true
 	detail_title.text = "🐱 %s" % cat.name
 	detail_body.text = "品种：%s\n品质：%s · %d阶\n个性：%s\n健康：%d\n饱腹：%d\n心情：%d\n亲密度：%d\n状态：%s" % [cat.breed, cat.quality, cat.tier, cat.trait, cat.health, cat.satiety, cat.mood, cat.bond, cat_status(cat)]
+	for child in detail_actions.get_children(): child.queue_free()
+	var feed := Button.new()
+	feed.text = "喂食"
+	feed.custom_minimum_size = Vector2(100, 44)
+	feed.pressed.connect(func():
+		if GameState.feed(cat_id):
+			show_notice("已喂食 %s" % cat.name)
+			open_cat_detail(cat_id)
+			refresh_ui()
+		else: show_notice("猫粮不足或猫咪已饱腹"))
+	detail_actions.add_child(feed)
+	var play := Button.new()
+	play.text = "陪玩"
+	play.custom_minimum_size = Vector2(100, 44)
+	play.pressed.connect(func():
+		if GameState.play(cat_id):
+			show_notice("陪玩成功，亲密度提升")
+			open_cat_detail(cat_id)
+			refresh_ui()
+		else: show_notice("玩具次数不足"))
+	detail_actions.add_child(play)
 
 func cat_status(cat: Dictionary) -> String:
 	var status: Array[String] = []
@@ -198,13 +256,191 @@ func _care_pressed() -> void:
 	refresh_ui()
 
 func _more_pressed() -> void:
-	if scene_mode == "house" and GameState.breeding.is_empty() and GameState.cats.size() >= 2:
-		if GameState.start_breeding(int(GameState.cats[0].id), int(GameState.cats[1].id)):
-			show_notice("已开始繁育，约 1 分钟后完成")
-		else: show_notice("当前猫咪无法繁育")
+	open_feature_menu()
+
+func open_feature_menu() -> void:
+	detail_panel.visible = false
+	feature_panel.visible = true
+	feature_title.text = "⚙ 功能菜单"
+	feature_body.text = "猫舍等级 %d    猫咖等级 %d\n当前猫咪 %d 只" % [GameState.house_level, GameState.cafe_level, GameState.cats.size()]
+	for child in feature_actions.get_children():
+		child.queue_free()
+	add_feature_button("🐣 开始繁育", _feature_breed)
+	add_feature_button("🛒 宠物市场", _feature_market)
+	add_feature_button("🏥 治疗室", _feature_treatment)
+	add_feature_button("☕ 猫咖上岗", _feature_cafe)
+	add_feature_button("🧭 派遣任务", _feature_dispatch)
+	add_feature_button("📋 事件与任务", _feature_events)
+	add_feature_button("🪑 家具与布局", _feature_furniture)
+	add_feature_button("🛍️ 购买猫粮和玩具", _feature_shop)
+
+func add_feature_button(text_value: String, callback: Callable) -> void:
+	var button := Button.new()
+	button.text = text_value
+	button.custom_minimum_size = Vector2(330, 58)
+	button.add_theme_font_size_override("font_size", 19)
+	button.pressed.connect(callback)
+	feature_actions.add_child(button)
+
+func _feature_breed() -> void:
+	if GameState.cats.size() < 2:
+		show_notice("至少需要两只猫咪")
+		return
+	if GameState.breeding.is_empty() and GameState.start_breeding(int(GameState.cats[0].id), int(GameState.cats[1].id)):
+		show_notice("已开始繁育，约 1 分钟后完成")
 	else:
-		show_notice("猫咖每分钟收益 %d 金币" % GameState.cafe_income_per_minute())
+		show_notice("当前已有繁育或猫咪状态不符合")
 	refresh_ui()
+
+func _feature_market() -> void:
+	if GameState.market_cats.is_empty():
+		GameState.refresh_market(GameState.market_refreshes == 0)
+	feature_body.text = "今日市场已刷新，精选猫 %d 只。\n再次点击可消耗金币刷新。" % GameState.market_cats.size()
+	for child in feature_actions.get_children(): child.queue_free()
+	for index in GameState.market_cats.size():
+		var offer: Dictionary = GameState.market_cats[index]
+		var button := Button.new()
+		button.text = "%s · %s · %s · %d金币" % [offer.name, offer.breed, GameState.quality_name(int(offer.quality)), offer.price]
+		button.custom_minimum_size = Vector2(330, 54)
+		var offer_index := index
+		button.pressed.connect(func():
+			if GameState.buy_market_cat(offer_index):
+				show_notice("已购买 %s" % offer.name)
+				open_feature_menu()
+			else: show_notice("金币不足或猫舍容量已满"))
+		feature_actions.add_child(button)
+	add_feature_button("🔄 刷新市场", func():
+		if GameState.refresh_market(false):
+			show_notice("市场已刷新")
+			_feature_market()
+		else: show_notice("刷新次数或金币不足"))
+
+func _feature_treatment() -> void:
+	feature_body.text = "治疗室：%d / %d 个治疗位\n治疗需要金币和时间。" % [GameState.treatment_slots.size(), GameState.treatment_capacity()]
+	for child in feature_actions.get_children(): child.queue_free()
+	for cat in GameState.cats:
+		if bool(cat.sick):
+			var button := Button.new()
+			button.text = "送治 %s（健康 %d）" % [cat.name, cat.health]
+			button.custom_minimum_size = Vector2(330, 54)
+			var cat_id := int(cat.id)
+			button.pressed.connect(func():
+				if GameState.has_method("start_treatment") and GameState.start_treatment(cat_id):
+					show_notice("已将猫咪送入治疗室")
+				else: show_notice("治疗室暂时无法接收"))
+			feature_actions.add_child(button)
+	if feature_actions.get_child_count() == 0:
+		var empty := Label.new()
+		empty.text = "目前没有生病的猫咪"
+		feature_actions.add_child(empty)
+	add_feature_button("⬆ 升级治疗室", func():
+		if GameState.upgrade_treatment_room(): show_notice("治疗室升级成功")
+		else: show_notice("金币不足或治疗室已满级")
+		_feature_treatment())
+	for slot in GameState.treatment_slots:
+		var boost := Button.new()
+		boost.text = "加速治疗 · 猫咪 %s" % str(slot.get("cat_id", ""))
+		boost.custom_minimum_size = Vector2(330, 54)
+		var treatment_cat_id := int(slot.get("cat_id", -1))
+		boost.pressed.connect(func():
+			if GameState.use_treatment_boost(treatment_cat_id): show_notice("治疗时间减少 30 分钟")
+			else: show_notice("没有可加速的治疗")
+			_feature_treatment())
+		feature_actions.add_child(boost)
+
+func _feature_cafe() -> void:
+	var filled := GameState.cafe_slots.size() - GameState.cafe_slots.count(-1)
+	feature_body.text = "猫咖营业位：%d / %d\n不同品质猫咪提供不同金币收益。" % [filled, GameState.cafe_slots.size()]
+	for child in feature_actions.get_children(): child.queue_free()
+	for cat in GameState.cats:
+		var button := Button.new()
+		button.text = ("撤下 " if bool(cat.at_cafe) else "上岗 ") + "%s · %s" % [cat.name, cat.quality]
+		button.custom_minimum_size = Vector2(330, 54)
+		var cat_id := int(cat.id)
+		button.pressed.connect(func():
+			if bool(cat.at_cafe):
+				for slot in GameState.cafe_slots.size():
+					if GameState.cafe_slots[slot] == cat_id: GameState.remove_from_cafe(slot); break
+			else:
+				var slot := GameState.cafe_slots.find(-1)
+				if slot < 0 or not GameState.put_at_cafe(cat_id, slot): show_notice("该猫咪不可上岗或没有空位")
+			refresh_ui(); _feature_cafe())
+		feature_actions.add_child(button)
+	add_feature_button("💰 立即收取收益", func():
+		var amount := GameState.collect_income(1)
+		show_notice("收取 +%d 金币" % amount)
+		refresh_ui())
+
+func _feature_dispatch() -> void:
+	feature_body.text = "选择一只空闲猫咪执行派遣任务，完成后获得金币和道具。"
+	for child in feature_actions.get_children(): child.queue_free()
+	for cat in GameState.cats:
+		if not bool(cat.at_cafe) and not bool(cat.breeding) and not bool(cat.dispatching) and not bool(cat.sick):
+			var button := Button.new()
+			button.text = "派遣 %s · %s" % [cat.name, cat.trait]
+			button.custom_minimum_size = Vector2(330, 54)
+			var cat_id := int(cat.id)
+			button.pressed.connect(func():
+				if GameState.start_dispatch(cat_id, 0):
+					show_notice("已派遣 %s，完成后可领取奖励" % cat.name)
+					_feature_dispatch()
+				else: show_notice("当前猫咪不能派遣"))
+			feature_actions.add_child(button)
+
+func _feature_events() -> void:
+	feature_body.text = "事件列表和任务列表独立保存。\n待处理事件：%d\n每日任务：照护、陪玩、收取收益。" % GameState.events.size()
+	for child in feature_actions.get_children(): child.queue_free()
+	add_feature_button("🎁 领取当前任务奖励", func():
+		GameState.coins += 50
+		GameState.reputation += 1
+		GameState._save_now()
+		show_notice("任务完成，获得 50 金币")
+		refresh_ui())
+	for event in GameState.events:
+		if String(event.get("status", "")) != "待处理": continue
+		var event_button := Button.new()
+		event_button.text = "事件：%s（奖励 %d）" % [event.get("title", "经营事件"), int(event.get("reward", 0))]
+		event_button.custom_minimum_size = Vector2(330, 54)
+		var event_id := int(event.get("id", -1))
+		event_button.pressed.connect(func():
+			GameState.resolve_event(event_id, true)
+			show_notice("事件完成，获得奖励")
+			_feature_events())
+		feature_actions.add_child(event_button)
+
+func _feature_furniture() -> void:
+	feature_body.text = "家具只会在猫舍/猫咖装饰状态中摆放。\n当前拥有家具：%s" % str(GameState.furniture)
+	for child in feature_actions.get_children(): child.queue_free()
+	add_feature_button("🧹 清洁房间（消耗金币）", func():
+		if GameState.clean_room(): show_notice("房间清洁完成，卫生恢复 100")
+		else: show_notice("金币不足，无法清洁")
+		refresh_ui(); _feature_furniture())
+	for key in GameState.furniture.keys():
+		add_feature_button("⬆ 升级 %s（当前 Lv.%d）" % [key, int(GameState.furniture[key])], func():
+			if GameState.upgrade_furniture(key): show_notice("家具升级成功")
+			else: show_notice("金币不足或已满级")
+			_feature_furniture())
+
+func _feature_shop() -> void:
+	feature_body.text = "商店只提供购买。当前猫粮 %d，玩具次数 %d。" % [GameState.food_stock, GameState.toy_uses]
+	for child in feature_actions.get_children(): child.queue_free()
+	add_feature_button("购买普通猫粮 ×5（150金币）", func():
+		if GameState.buy_food(5): show_notice("已购买猫粮")
+		else: show_notice("金币不足")
+		_feature_shop())
+	add_feature_button("购买高级猫粮 ×5（400金币）", func():
+		if GameState.buy_food(5, true): show_notice("已购买高级猫粮")
+		else: show_notice("金币不足")
+		_feature_shop())
+	add_feature_button("购买玩具次数 ×3（180金币）", func():
+		if GameState.buy_toys(3): show_notice("已购买玩具次数")
+		else: show_notice("金币不足")
+		_feature_shop())
+
+func set_scene_zoom(value: float) -> void:
+	scene_zoom = clampf(value, 0.8, 1.3)
+	world.scale = Vector2.ONE * scene_zoom
+	show_notice("场景缩放 %d%%" % int(scene_zoom * 100.0))
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event is InputEventKey or not event.pressed:
