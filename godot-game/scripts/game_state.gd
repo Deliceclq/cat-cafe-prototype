@@ -337,6 +337,8 @@ func load_game() -> void:
 	var data = JSON.parse_string(file.get_as_text())
 	if not data is Dictionary or data.get("version", "") != APP_VERSION:
 		return
+	if not data.get("cats", []) is Array:
+		return
 	coins = int(data.get("coins", coins))
 	reputation = int(data.get("reputation", reputation))
 	house_level = int(data.get("house_level", house_level))
@@ -363,7 +365,9 @@ func load_game() -> void:
 		if dispatch is Dictionary: dispatches.append(dispatch)
 	furniture = data.get("furniture", furniture)
 	tasks = data.get("tasks", tasks)
-	treatment_slots = data.get("treatment_slots", treatment_slots)
+	treatment_slots.clear()
+	for treatment in data.get("treatment_slots", []):
+		if treatment is Dictionary: treatment_slots.append(treatment)
 	room_cleanliness = int(data.get("room_cleanliness", room_cleanliness))
 	last_daily_reset = int(data.get("last_daily_reset", last_daily_reset))
 	last_weekly_reset = int(data.get("last_weekly_reset", last_weekly_reset))
