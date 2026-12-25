@@ -1,6 +1,9 @@
 extends Node2D
 
-var scene_mode: String = "house"
+const CafeServiceScript = preload("res://scripts/cafe_service.gd")
+const CafeViewScript = preload("res://scripts/cafe_view.gd")
+
+var scene_mode: String = "cafe"
 var dragging := false
 var drag_start := Vector2.ZERO
 var world_start := Vector2.ZERO
@@ -22,16 +25,32 @@ var feature_actions: VBoxContainer
 var notice_time := 0.0
 var last_tick := 0.0
 var scene_zoom: float = 1.0
+var cafe_service
+var cafe_view: Control
+var zoom_controls: Array[Button] = []
+var care_button: Button
+var needs_tick: float = 0.0
+var scene_key: String = ""
 
 func _ready() -> void:
+	RenderingServer.set_default_clear_color(Color("#faf4e9"))
+	cafe_service = CafeServiceScript.new()
+	var offline_report: Dictionary = cafe_service.start()
 	build_ui()
+	if int(offline_report.get("visitors", 0)) > 0:
+		show_notice("离线营业：接待 %d 位客人，待收取 %d 金币" % [int(offline_report.get("served", 0)), int(offline_report.get("income", 0))])
 	refresh_ui()
 
 func _process(delta: float) -> void:
+	cafe_service.tick(delta)
+	needs_tick += delta
+	if needs_tick >= 60.0:
+		GameState.tick_cat_needs(60)
+		cafe_service.refresh_configuration()
+		needs_tick -= 60.0
 	last_tick += delta
 	if last_tick >= 1.0:
-		last_tick = 0.0
-		GameState.tick_cat_needs(60)
+		last_tick -= 1.0
 		if GameState.process_breeding():
 			show_notice("繁育完成，欢迎新的小猫")
 		var treatments_done: int = GameState.process_treatments()
@@ -61,10 +80,11 @@ func build_ui() -> void:
 	coins_label = make_label("", Vector2(30, 78), 24)
 	resource_label = make_label("", Vector2(330, 82), 18)
 	resource_label.add_theme_color_override("font_color", Color("#805b4c"))
-	var house := make_button("猫舍", Vector2(20, 1140), Vector2(155, 78))
-	var cafe := make_button("猫咖", Vector2(185, 1140), Vector2(155, 78))
-	var care := make_button("今日照护", Vector2(350, 1140), Vector2(165, 78))
-	var more := make_button("功能菜单", Vector2(525, 1140), Vector2(175, 78))
+	var house := make_button("猫舍", Vector2(20, 1140), Vector2(155, 90))
+	var cafe := make_button("猫咖", Vector2(185, 1140), Vector2(155, 90))
+	var care := make_button("今日照护", Vector2(350, 1140), Vector2(165, 90))
+	care_button = care
+	var more := make_button("功能菜单", Vector2(525, 1140), Vector2(175, 90))
 	house.pressed.connect(func(): switch_scene("house"))
 	cafe.pressed.connect(func(): switch_scene("cafe"))
 	care.pressed.connect(_care_pressed)
@@ -73,6 +93,7 @@ func build_ui() -> void:
 	var plus := make_button("＋", Vector2(374, 180), Vector2(54, 54))
 	minus.pressed.connect(func(): set_scene_zoom(scene_zoom - 0.1))
 	plus.pressed.connect(func(): set_scene_zoom(scene_zoom + 0.1))
+	zoom_controls.assign([minus, plus])
 	cat_list = VBoxContainer.new()
 	cat_list.position = Vector2(24, 270)
 	cat_list.size = Vector2(270, 750)
@@ -101,11 +122,20 @@ func build_ui() -> void:
 	close.custom_minimum_size = Vector2(120, 48)
 	close.pressed.connect(func(): detail_panel.visible = false)
 	detail_box.add_child(close)
-	notice_label = make_label("", Vector2(270, 1060), 18)
+	notice_label = make_label("", Vector2(24, 112), 20)
+	notice_label.size = Vector2(672, 35)
+	notice_label.z_index = 100
 	notice_label.add_theme_color_override("font_color", Color("#8b553e"))
+	cafe_view = CafeViewScript.new()
+	cafe_view.name = "CafeView"
+	cafe_view.service = cafe_service
+	cafe_view.position = Vector2(0, 150)
+	cafe_view.notice.connect(show_notice)
+	cafe_view.economy_changed.connect(refresh_ui)
+	hud.add_child(cafe_view)
 	feature_panel = PanelContainer.new()
-	feature_panel.position = Vector2(300, 220)
-	feature_panel.size = Vector2(390, 760)
+	feature_panel.position = Vector2(24, 190)
+	feature_panel.size = Vector2(672, 900)
 	feature_panel.visible = false
 	hud.add_child(feature_panel)
 	var feature_box := VBoxContainer.new()
@@ -119,8 +149,12 @@ func build_ui() -> void:
 	feature_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	feature_body.add_theme_font_size_override("font_size", 17)
 	feature_box.add_child(feature_body)
+	var feature_scroll := ScrollContainer.new()
+	feature_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	feature_box.add_child(feature_scroll)
 	feature_actions = VBoxContainer.new()
-	feature_box.add_child(feature_actions)
+	feature_actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	feature_scroll.add_child(feature_actions)
 	var feature_close := Button.new()
 	feature_close.text = "关闭功能菜单"
 	feature_close.custom_minimum_size = Vector2(180, 48)
@@ -143,6 +177,15 @@ func make_button(value: String, pos: Vector2, size: Vector2) -> Button:
 	button.size = size
 	button.add_theme_font_size_override("font_size", 20)
 	button.add_theme_color_override("font_color", Color("#6b493b"))
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color("#f3e5d0")
+	normal.set_corner_radius_all(12)
+	normal.content_margin_left = 14
+	normal.content_margin_right = 14
+	button.add_theme_stylebox_override("normal", normal)
+	var pressed := normal.duplicate() as StyleBoxFlat
+	pressed.bg_color = Color("#dce5cf")
+	button.add_theme_stylebox_override("pressed", pressed)
 	hud.add_child(button)
 	return button
 
@@ -150,13 +193,25 @@ func switch_scene(mode: String) -> void:
 	scene_mode = mode
 	detail_panel.visible = false
 	feature_panel.visible = false
+	cafe_view.modal.hide()
 	refresh_ui()
 	show_notice("已进入%s" % ("猫舍" if mode == "house" else "猫咖"))
 
 func refresh_ui() -> void:
+	if not is_instance_valid(title_label):
+		return
 	title_label.text = "🐾 %s" % ("温暖猫舍" if scene_mode == "house" else "阳光猫咖")
 	coins_label.text = "💰 %d 金币" % GameState.coins
 	resource_label.text = "🍖 猫粮 %d    🧸 玩具 %d" % [GameState.food_stock, GameState.toy_uses]
+	cat_list.visible = scene_mode == "house"
+	world.visible = scene_mode == "house"
+	cafe_view.visible = scene_mode == "cafe"
+	for node in zoom_controls:
+		node.visible = scene_mode == "house"
+	care_button.text = "收取收益" if scene_mode == "cafe" else "今日照护"
+	if scene_mode == "cafe":
+		cafe_view.refresh()
+		return
 	for child in cat_list.get_children():
 		child.queue_free()
 	var heading := Label.new()
@@ -164,9 +219,7 @@ func refresh_ui() -> void:
 	heading.add_theme_font_size_override("font_size", 22)
 	cat_list.add_child(heading)
 	for cat in GameState.cats:
-		if scene_mode == "house" and bool(cat.at_cafe):
-			continue
-		if scene_mode == "cafe" and not bool(cat.at_cafe):
+		if bool(cat.at_cafe):
 			continue
 		var card := Button.new()
 		card.text = "%s · %s\n%s  饱腹%d  心情%d" % [cat.name, cat.breed, cat.trait, cat.satiety, cat.mood]
@@ -179,23 +232,29 @@ func refresh_ui() -> void:
 	redraw_world()
 
 func redraw_world() -> void:
+	if scene_mode != "house":
+		return
+	var next_key := str(GameState.cats) + str(GameState.furniture)
+	if scene_key == next_key:
+		return
+	scene_key = next_key
 	for child in world.get_children():
+		world.remove_child(child)
 		child.queue_free()
 	var background := ColorRect.new()
 	background.position = Vector2(300, 170)
 	background.size = Vector2(400, 850)
-	background.color = Color("#d9f0df") if scene_mode == "house" else Color("#f6dfb8")
+	background.color = Color("#d9f0df")
 	world.add_child(background)
 	var sign := Label.new()
 	sign.position = Vector2(335, 210)
-	sign.text = "🐾 自由活动区域\n\n" + ("猫窝  ·  猫爬架  ·  猫砂盆" if scene_mode == "house" else "窗台  ·  咖啡桌  ·  休息区")
+	sign.text = "🐾 自由活动区域\n\n猫窝  ·  猫爬架  ·  猫砂盆"
 	sign.add_theme_font_size_override("font_size", 21)
 	sign.add_theme_color_override("font_color", Color("#6b493b"))
 	world.add_child(sign)
 	var y := 430.0
 	for cat in GameState.cats:
-		if scene_mode == "house" and bool(cat.at_cafe): continue
-		if scene_mode == "cafe" and not bool(cat.at_cafe): continue
+		if bool(cat.at_cafe): continue
 		var cat_label := Label.new()
 		cat_label.position = Vector2(360 + (int(cat.id) % 2) * 140, y)
 		cat_label.text = "🐱\n%s" % cat.name
@@ -237,7 +296,8 @@ func cat_status(cat: Dictionary) -> String:
 	if bool(cat.at_cafe): status.append("猫咖工作中")
 	if bool(cat.breeding): status.append("繁育中")
 	if bool(cat.dispatching): status.append("派遣中")
-	if bool(cat.sick): status.append("生病")
+	if bool(cat.get("treatment", false)): status.append("治疗中")
+	elif bool(cat.sick): status.append("生病")
 	return "、".join(status) if not status.is_empty() else "空闲"
 
 func _care_pressed() -> void:
@@ -260,6 +320,7 @@ func _more_pressed() -> void:
 
 func open_feature_menu() -> void:
 	detail_panel.visible = false
+	cafe_view.modal.hide()
 	feature_panel.visible = true
 	feature_title.text = "⚙ 功能菜单"
 	feature_body.text = "猫舍等级 %d    猫咖等级 %d\n当前猫咪 %d 只" % [GameState.house_level, GameState.cafe_level, GameState.cats.size()]
@@ -283,10 +344,12 @@ func add_feature_button(text_value: String, callback: Callable) -> void:
 	feature_actions.add_child(button)
 
 func _feature_breed() -> void:
-	if GameState.cats.size() < 2:
-		show_notice("至少需要两只猫咪")
+	var available := GameState.cats.filter(func(cat: Dictionary) -> bool:
+		return not bool(cat.at_cafe) and GameState.cat_unavailable_reason(cat).is_empty())
+	if available.size() < 2:
+		show_notice("至少需要两只健康、空闲的猫咪")
 		return
-	if GameState.breeding.is_empty() and GameState.start_breeding(int(GameState.cats[0].id), int(GameState.cats[1].id)):
+	if GameState.breeding.is_empty() and GameState.start_breeding(int(available[0].id), int(available[1].id)):
 		show_notice("已开始繁育，约 1 分钟后完成")
 	else:
 		show_notice("当前已有繁育或猫咪状态不符合")
@@ -316,10 +379,10 @@ func _feature_market() -> void:
 		else: show_notice("刷新次数或金币不足"))
 
 func _feature_treatment() -> void:
-	feature_body.text = "治疗室：%d / %d 个治疗位\n治疗需要金币和时间。" % [GameState.treatment_slots.size(), GameState.treatment_capacity()]
+	feature_body.text = "治疗室：%d / %d 个治疗位\n治疗需要 2 分钟，可免费加速。" % [GameState.treatment_slots.size(), GameState.treatment_capacity()]
 	for child in feature_actions.get_children(): child.queue_free()
 	for cat in GameState.cats:
-		if bool(cat.sick):
+		if bool(cat.sick) and not bool(cat.get("treatment", false)):
 			var button := Button.new()
 			button.text = "送治 %s（健康 %d）" % [cat.name, cat.health]
 			button.custom_minimum_size = Vector2(330, 54)
@@ -327,6 +390,7 @@ func _feature_treatment() -> void:
 			button.pressed.connect(func():
 				if GameState.has_method("start_treatment") and GameState.start_treatment(cat_id):
 					show_notice("已将猫咪送入治疗室")
+					_feature_treatment()
 				else: show_notice("治疗室暂时无法接收"))
 			feature_actions.add_child(button)
 	if feature_actions.get_child_count() == 0:
@@ -349,27 +413,11 @@ func _feature_treatment() -> void:
 		feature_actions.add_child(boost)
 
 func _feature_cafe() -> void:
-	var filled := GameState.cafe_slots.size() - GameState.cafe_slots.count(-1)
-	feature_body.text = "猫咖营业位：%d / %d\n不同品质猫咪提供不同金币收益。" % [filled, GameState.cafe_slots.size()]
-	for child in feature_actions.get_children(): child.queue_free()
-	for cat in GameState.cats:
-		var button := Button.new()
-		button.text = ("撤下 " if bool(cat.at_cafe) else "上岗 ") + "%s · %s" % [cat.name, cat.quality]
-		button.custom_minimum_size = Vector2(330, 54)
-		var cat_id := int(cat.id)
-		button.pressed.connect(func():
-			if bool(cat.at_cafe):
-				for slot in GameState.cafe_slots.size():
-					if GameState.cafe_slots[slot] == cat_id: GameState.remove_from_cafe(slot); break
-			else:
-				var slot := GameState.cafe_slots.find(-1)
-				if slot < 0 or not GameState.put_at_cafe(cat_id, slot): show_notice("该猫咪不可上岗或没有空位")
-			refresh_ui(); _feature_cafe())
-		feature_actions.add_child(button)
-	add_feature_button("💰 立即收取收益", func():
-		var amount := GameState.collect_income(1)
-		show_notice("收取 +%d 金币" % amount)
-		refresh_ui())
+	switch_scene("cafe")
+	if GameState.cafe_slots.has(-1):
+		cafe_view.show_assignment(GameState.cafe_slots.find(-1))
+	else:
+		cafe_view.show_report()
 
 func _feature_dispatch() -> void:
 	feature_body.text = "选择一只空闲猫咪执行派遣任务，完成后获得金币和道具。"
@@ -461,6 +509,11 @@ func show_notice(value: String) -> void:
 	notice_time = 3.0
 
 func _input(event: InputEvent) -> void:
+	if scene_mode != "house" or detail_panel.visible or feature_panel.visible:
+		dragging = false
+		return
+	if event is InputEventMouseButton and event.pressed and event.position.x < 300:
+		return
 	if event is InputEventScreenTouch:
 		dragging = event.pressed
 		if dragging:
@@ -475,3 +528,7 @@ func _input(event: InputEvent) -> void:
 			world_start = world.position
 	elif event is InputEventMouseMotion and dragging:
 		world.position = (world_start + event.position - drag_start).clamp(Vector2(-100, -120), Vector2(100, 120))
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and cafe_service != null:
+		GameState.save_game()

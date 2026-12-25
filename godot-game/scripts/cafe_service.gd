@@ -1,0 +1,507 @@
+extends RefCounted
+
+signal payment_received(amount: int, tip: int, position: Vector2)
+signal customer_completed(customer: Dictionary)
+
+const Room = preload("res://scripts/cafe_room.gd")
+const Customer = preload("res://scripts/cafe_customer.gd")
+const MAX_OFFLINE_SECONDS := 43200
+const STEP := .25
+const FIRST_ARRIVAL := 1.5
+const MENUS := {
+	"standard": {"label": "标准菜单", "price": 12, "demand": 1.0, "description": "12 金币 / 单 · 稳定客流"},
+	"dessert": {"label": "甜点菜单", "price": 18, "demand": .78, "description": "18 金币 / 单 · 较低客流"},
+	"cat_theme": {"label": "猫咪主题", "price": 15, "demand": 1.12, "description": "15 金币 / 单 · 互动评价加成"}
+}
+const PROMOTIONS := {
+	"photo_day": {"label": "拍照日", "cost": 60, "duration": 600, "demand": 1.35, "satisfaction": 2.0},
+	"regular_guest": {"label": "常客回馈", "cost": 45, "duration": 600, "demand": 1.2, "satisfaction": 4.0}
+}
+const STAT_KEYS := ["visitors", "served", "lost", "sales", "tips", "income", "interactions"]
+
+var store: Node
+var customers: Array[Dictionary] = []
+var cat_actors: Dictionary = {}
+var room
+var rng := RandomNumberGenerator.new()
+var completed: Array[Dictionary] = []
+var clock: float = 0.0
+var accumulator: float = 0.0
+var arrival_timer: float = FIRST_ARRIVAL
+var next_id: int = 1
+var started := false
+var settling_offline := false
+var save_timer: float = 0.0
+var daily: Dictionary
+var totals: Dictionary
+var effects: Dictionary
+
+func _init(state: Node = null) -> void:
+	store = state if state != null else Engine.get_main_loop().root.get_node("GameState")
+	rng.seed = 71031
+
+static func default_operation() -> Dictionary:
+	return {
+		"is_open": true, "menu": "standard", "promotion": "", "promotion_until": 0.0,
+		"satisfaction": 80.0, "last_settled_at": 0.0, "report_unread": false,
+		"day": "", "daily": {}, "totals": {}, "last_report": {}
+	}
+
+func _hydrate(now: float) -> void:
+	store.reconcile_cafe_slots()
+	var operation: Dictionary = store.cafe_operation
+	operation.merge(default_operation())
+	if not operation["last_report"] is Dictionary:
+		operation["last_report"] = {}
+	if not MENUS.has(String(operation["menu"])):
+		operation["menu"] = "standard"
+	if not PROMOTIONS.has(String(operation["promotion"])):
+		operation["promotion"] = ""
+	for field in ["daily", "totals"]:
+		if not operation[field] is Dictionary:
+			operation[field] = {}
+		for key in STAT_KEYS:
+			operation[field][key] = maxi(0, int(operation[field].get(key, 0)))
+	daily = operation["daily"]
+	totals = operation["totals"]
+	operation["satisfaction"] = clampf(float(operation["satisfaction"]), 0.0, 100.0)
+	if float(operation["last_settled_at"]) <= 0.0:
+		operation["last_settled_at"] = float(store.last_saved_at) if store.last_saved_at > 0 else now
+	_refresh_room()
+
+func start(now: float = -1.0) -> Dictionary:
+	if started:
+		return {}
+	started = true
+	if now < 0.0:
+		now = Time.get_unix_time_from_system()
+	_hydrate(now)
+	var previous := minf(now, float(store.cafe_operation["last_settled_at"]))
+	var raw_seconds := maxf(0.0, now - previous)
+	var credited := minf(raw_seconds, MAX_OFFLINE_SECONDS)
+	clock = previous
+	_roll_day()
+	var before: Dictionary = totals.duplicate()
+	var satisfaction_before := float(store.cafe_operation["satisfaction"])
+	_sync_cats()
+	if credited > 0.0 and not cat_actors.is_empty():
+		settling_offline = true
+		tick(credited)
+		settling_offline = false
+	clock = now
+	accumulator = 0.0
+	if float(store.cafe_operation["promotion_until"]) <= clock:
+		store.cafe_operation["promotion"] = ""
+	_roll_day()
+	store.cafe_operation["last_settled_at"] = now
+	var report: Dictionary = {}
+	if raw_seconds >= 60.0:
+		report = {"seconds": int(credited), "away_seconds": int(raw_seconds),
+			"capped": raw_seconds > MAX_OFFLINE_SECONDS, "satisfaction_before": satisfaction_before,
+			"satisfaction_after": float(store.cafe_operation["satisfaction"]), "created_at": now}
+		for key in STAT_KEYS:
+			report[key] = int(totals[key]) - int(before[key])
+		store.cafe_operation["last_report"] = report
+		# A zero-visitor report must not cover the action needed to reopen the shop.
+		store.cafe_operation["report_unread"] = int(report["visitors"]) > 0
+	customers.clear()
+	cat_actors.clear()
+	arrival_timer = FIRST_ARRIVAL
+	_sync_cats()
+	store.save_game()
+	return report
+
+func active_cats() -> Array[Dictionary]:
+	var output: Array[Dictionary] = []
+	for slot in store.cafe_slots.size():
+		var cat: Dictionary = store.cafe_cat_at(slot)
+		if not cat.is_empty():
+			output.append(cat)
+	return output
+
+func suggested_cat() -> Dictionary:
+	# Prefer a ready cat, then one who can finish treatment. Never interrupt a job.
+	var best := {}
+	var best_score := -1
+	for cat in store.cats:
+		if bool(cat.get("at_cafe", false)):
+			continue
+		var ready: bool = store.cat_unavailable_reason(cat).is_empty()
+		if not ready and not store.can_treat_for_cafe(cat):
+			continue
+		var score: int = store.quality_income(String(cat["quality"]))
+		if String(cat.get("trait", "")).contains("猫咖"):
+			score += 20
+		if ready:
+			score += 50
+		if score > best_score:
+			best_score = score
+			best = cat
+	return best
+
+func furniture_effects() -> Dictionary:
+	var furniture: Dictionary = store.furniture
+	var table := maxf(0, float(furniture.get("coffee_table", 0)))
+	var tree := maxf(0, float(furniture.get("cat_tree", 0)))
+	var bed := maxf(0, float(furniture.get("bed", 0)))
+	var window := maxf(0, float(furniture.get("window", 0)))
+	var plant := maxf(0, float(furniture.get("plant", 0)))
+	return {"demand": 1.0 + table * .04 + window * .03 + plant * .025,
+		"price": 1.0 + table * .04, "interaction": tree * .04,
+		"rest": .6 + bed * .35, "environment": minf(8, plant * 1.2 + bed * .5),
+		"photo_weight": 1.0 + window * .65 + tree * .25}
+
+func _refresh_room() -> void:
+	var capacity := clampi(1 + int(store.cafe_level), 2, 6)
+	if room == null or room.capacity != capacity:
+		room = Room.new(capacity)
+		for customer in customers:
+			if int(customer["seat"]) >= 0:
+				customer["path"] = room.path(customer["position"], Room.seat_position(int(customer["seat"])))
+	effects = furniture_effects()
+
+func _sync_cats() -> void:
+	var was_empty := cat_actors.is_empty()
+	var active := {}
+	for cat in active_cats():
+		var id := int(cat["id"])
+		active[id] = true
+		if not cat_actors.has(id):
+			var spot := _free_rest_spot()
+			cat_actors[id] = {"id": id, "position": room.rest_spots[spot], "rest_spot": spot,
+				"path": [], "state": "resting", "timer": 2.0 + active.size(), "customer_id": -1, "facing": 1}
+	for id in cat_actors.keys():
+		if not active.has(id):
+			cat_actors.erase(id)
+	if was_empty and not cat_actors.is_empty():
+		arrival_timer = FIRST_ARRIVAL
+
+func _free_rest_spot(current: int = -1) -> int:
+	var free: Array = range(room.rest_spots.size())
+	for actor in cat_actors.values():
+		free.erase(int(actor["rest_spot"]))
+	if free.is_empty():
+		return maxi(0, current)
+	# Initial placement must not advance the customer simulation's random sequence.
+	return int(free.front()) if current < 0 else int(free[rng.randi_range(0, free.size() - 1)])
+
+func refresh_configuration() -> void:
+	store.reconcile_cafe_slots()
+	_refresh_room()
+	_sync_cats()
+
+func tick(delta: float) -> void:
+	if not started or delta <= 0.0:
+		return
+	accumulator += delta
+	while accumulator + .00001 >= STEP:
+		accumulator -= STEP
+		clock += STEP
+		_step(STEP)
+	store.cafe_operation["last_settled_at"] = clock
+	if not settling_offline:
+		save_timer += delta
+		if save_timer >= 5.0:
+			save_timer = 0.0
+			store.save_game()
+
+func _step(dt: float) -> void:
+	_roll_day()
+	if not settling_offline:
+		_refresh_room()
+		_sync_cats()
+	if float(store.cafe_operation["promotion_until"]) <= clock:
+		store.cafe_operation["promotion"] = ""
+	var can_receive := bool(store.cafe_operation["is_open"]) and not cat_actors.is_empty()
+	if can_receive:
+		arrival_timer -= dt
+		if arrival_timer <= 0.0:
+			_spawn()
+			arrival_timer += arrival_interval()
+	_tick_cats(dt)
+	for customer in customers.duplicate():
+		_tick_customer(customer, dt, not cat_actors.is_empty())
+
+func arrival_interval() -> float:
+	var menu: Dictionary = MENUS[String(store.cafe_operation["menu"])]
+	var demand := float(menu["demand"]) * float(effects["demand"])
+	demand *= 1.0 + minf(.5, float(store.reputation) * .004)
+	demand *= 1.0 + (float(store.cafe_level) - 1.0) * .05
+	var promotion: Dictionary = promotion_definition()
+	demand *= float(promotion.get("demand", 1.0))
+	return clampf(12.0 / demand, 3.5, 22.0)
+
+func _spawn() -> void:
+	_count("visitors", 1)
+	if customers.size() >= room.capacity + 4:
+		_count("lost", 1)
+		return
+	var weights := {"regular": 4.0, "cat_lover": 3.0, "photo": float(effects["photo_weight"]), "vip": .7}
+	if String(store.cafe_operation["promotion"]) == "photo_day":
+		weights["photo"] = float(weights["photo"]) * 3.0
+	var total: float = 0.0
+	for weight in weights.values():
+		total += float(weight)
+	var choice := rng.randf() * total
+	var type := "regular"
+	for key in weights:
+		choice -= float(weights[key])
+		if choice <= 0.0:
+			type = key
+			break
+	var customer := Customer.create(next_id, type, Room.ENTRANCE, String(store.cafe_operation["menu"]))
+	next_id += 1
+	customer["path"] = room.path(Room.ENTRANCE, Room.FOYER)
+	customers.append(customer)
+
+func _free_seat() -> int:
+	var occupied := {}
+	for customer in customers:
+		if int(customer["seat"]) >= 0:
+			occupied[int(customer["seat"])] = true
+	for index in room.capacity:
+		if not occupied.has(index):
+			return index
+	return -1
+
+func _tick_customer(customer: Dictionary, dt: float, has_cats: bool) -> void:
+	customer["age"] = float(customer["age"]) + dt
+	customer["timer"] = float(customer["timer"]) - dt
+	var state := String(customer["state"])
+	if not has_cats and not bool(customer["paid"]) and state != "leaving":
+		_depart(customer, true)
+		state = "leaving"
+	match state:
+		"entering":
+			if Customer.move(customer, dt):
+				Customer.change(customer, "waiting")
+		"waiting":
+			var free := _free_seat()
+			if free >= 0:
+				customer["seat"] = free
+				customer["path"] = room.path(customer["position"], Room.seat_position(free))
+				Customer.change(customer, "seating")
+			else:
+				customer["waited"] = float(customer["waited"]) + dt
+				var queue_index := 0
+				for other in customers:
+					if other == customer:
+						break
+					if String(other["state"]) == "waiting":
+						queue_index += 1
+				customer["position"] = (customer["position"] as Vector2).move_toward(Room.queue_position(queue_index), dt * 70.0)
+				if float(customer["waited"]) > float(customer["patience"]):
+					_depart(customer, true)
+		"seating":
+			if Customer.move(customer, dt):
+				Customer.change(customer, "watching", 6.0)
+		"watching":
+			var actor := _available_cat(customer)
+			if not actor.is_empty():
+				customer["cat_id"] = int(actor["id"])
+				actor["customer_id"] = int(customer["id"])
+				actor["rest_spot"] = -1
+				actor["path"] = room.path(actor["position"], customer["position"] + Room.CAT_OFFSET)
+				actor["state"] = "approaching"
+			if int(customer["cat_id"]) >= 0:
+				var reserved: Dictionary = cat_actors.get(int(customer["cat_id"]), {})
+				if not reserved.is_empty() and String(reserved["state"]) == "interacting":
+					customer["interaction_score"] = interaction_score(customer["type"], store.get_cat(int(reserved["id"])))
+					Customer.change(customer, "interacting", 4.0)
+			if float(customer["timer"]) <= 0.0:
+				_release_cat(customer)
+				Customer.change(customer, "consuming", float(Customer.TYPES[customer["type"]]["stay"]))
+		"interacting":
+			if float(customer["timer"]) <= 0.0 or not cat_actors.has(int(customer["cat_id"])):
+				_release_cat(customer)
+				Customer.change(customer, "consuming", float(Customer.TYPES[customer["type"]]["stay"]))
+		"consuming":
+			if float(customer["timer"]) <= 0.0:
+				customer["seat"] = -1
+				customer["path"] = room.path(customer["position"], Room.CHECKOUT)
+				Customer.change(customer, "checkout")
+		"checkout":
+			if Customer.move(customer, dt):
+				Customer.change(customer, "paying", 1.5)
+		"paying":
+			if float(customer["timer"]) <= 0.0:
+				_pay(customer)
+				_depart(customer, false)
+		"leaving":
+			if Customer.move(customer, dt):
+				var result: Dictionary = customer.duplicate(true)
+				if not settling_offline:
+					completed.append(result)
+					if completed.size() > 30:
+						completed.pop_front()
+					customer_completed.emit(result)
+				customers.erase(customer)
+
+func _available_cat(customer: Dictionary) -> Dictionary:
+	if int(customer["cat_id"]) >= 0:
+		return {}
+	var selected: Dictionary = {}
+	var score := -1.0
+	for id in cat_actors:
+		var actor: Dictionary = cat_actors[id]
+		if int(actor["customer_id"]) >= 0:
+			continue
+		var cat: Dictionary = store.get_cat(int(id))
+		if float(cat.get("cafe_fatigue", 0)) >= 75:
+			continue
+		var candidate := interaction_score(String(customer["type"]), cat)
+		if candidate > score:
+			score = candidate
+			selected = actor
+	return selected
+
+func interaction_score(type: String, cat: Dictionary) -> float:
+	if cat.is_empty():
+		return 0.0
+	var health := float(cat.get("health", 70)) / 100.0
+	var mood := float(cat.get("mood", 70)) / 100.0
+	var bond := float(cat.get("bond", 0)) / 100.0
+	var quality := float(store.quality_income(String(cat.get("quality", "普通"))))
+	var score := .22 + health * .14 + mood * .24 + bond * .12 + minf(.2, quality * .035)
+	score += float(effects["interaction"])
+	var personality := String(cat.get("trait", ""))
+	if (type == "cat_lover" and personality.contains("亲")) or (type == "photo" and personality.contains("猫咖")):
+		score += .12
+	if type == "vip":
+		score -= .08
+	return clampf(score, .2, 1.0)
+
+func _tick_cats(dt: float) -> void:
+	for id in cat_actors:
+		var actor: Dictionary = cat_actors[id]
+		var cat: Dictionary = store.get_cat(int(id))
+		if String(actor["state"]) == "approaching":
+			if Customer.move(actor, dt, 130.0):
+				actor["state"] = "interacting"
+				actor["facing"] = 1
+		elif int(actor["customer_id"]) < 0:
+			cat["cafe_fatigue"] = maxf(0.0, float(cat.get("cafe_fatigue", 0)) - dt * float(effects["rest"]))
+			if String(actor["state"]) == "walking":
+				if Customer.move(actor, dt, 60.0):
+					actor["state"] = "resting"
+					actor["timer"] = 4.0
+			else:
+				actor["timer"] = float(actor["timer"]) - dt
+				if float(actor["timer"]) <= 0.0:
+					actor["rest_spot"] = _free_rest_spot(int(actor["rest_spot"]))
+					actor["path"] = room.path(actor["position"], room.rest_spots[actor["rest_spot"]])
+					actor["state"] = "walking"
+
+func _release_cat(customer: Dictionary) -> void:
+	var id := int(customer.get("cat_id", -1))
+	if cat_actors.has(id):
+		var actor: Dictionary = cat_actors[id]
+		if int(actor["customer_id"]) == int(customer["id"]):
+			var cat: Dictionary = store.get_cat(id)
+			cat["cafe_fatigue"] = minf(100.0, float(cat.get("cafe_fatigue", 0)) + 12.0)
+			actor["customer_id"] = -1
+			actor["state"] = "resting"
+			actor["timer"] = 3.0
+			actor["path"] = []
+	customer["cat_id"] = -1
+
+func quote(type: String, menu: String, score: float, waited: float = 0.0) -> Dictionary:
+	var menu_data: Dictionary = MENUS.get(menu, MENUS["standard"])
+	var guest: Dictionary = Customer.TYPES.get(type, Customer.TYPES["regular"])
+	var promotion := promotion_definition()
+	var rating := 52.0 + score * 32.0 + float(effects["environment"])
+	rating += float(promotion.get("satisfaction", 0.0))
+	if menu == "cat_theme":
+		rating += score * 7.0
+	rating -= minf(22.0, waited * .5)
+	rating = clampf(rating, 20.0, 100.0)
+	var sales := maxi(1, int(round(float(menu_data["price"]) * float(guest["price"]) *
+		float(effects["price"]) * (.85 + score * .25))))
+	var tip := maxi(0, int(round(sales * float(guest["tip"]) * rating / 100.0)))
+	return {"sales": sales, "tips": tip, "income": sales + tip, "rating": rating}
+
+func _pay(customer: Dictionary) -> void:
+	if bool(customer["paid"]):
+		return
+	var bill := quote(customer["type"], customer["menu"], float(customer["interaction_score"]), float(customer["waited"]))
+	customer["paid"] = true
+	customer["spend"] = bill["income"]
+	customer["bill"] = bill
+	store.add_cafe_pending(int(bill["income"]))
+	for key in ["sales", "tips", "income"]:
+		_count(key, int(bill[key]))
+	_count("served", 1)
+	if float(customer["interaction_score"]) > 0:
+		_count("interactions", 1)
+	store.cafe_operation["satisfaction"] = lerpf(float(store.cafe_operation["satisfaction"]), float(bill["rating"]), .12)
+	if not settling_offline:
+		payment_received.emit(int(bill["income"]), int(bill["tips"]), customer["position"])
+
+func _depart(customer: Dictionary, lost: bool) -> void:
+	_release_cat(customer)
+	customer["seat"] = -1
+	if lost and not bool(customer["lost"]):
+		customer["lost"] = true
+		_count("lost", 1)
+		store.cafe_operation["satisfaction"] = maxf(20, float(store.cafe_operation["satisfaction"]) - 1.0)
+	customer["path"] = room.path(customer["position"], Room.ENTRANCE)
+	Customer.change(customer, "leaving")
+
+func _roll_day() -> void:
+	var key := Time.get_date_string_from_unix_time(int(clock))
+	if String(store.cafe_operation["day"]) == key:
+		return
+	store.cafe_operation["day"] = key
+	for stat in STAT_KEYS:
+		daily[stat] = 0
+
+func _count(key: String, amount: int) -> void:
+	daily[key] = int(daily[key]) + amount
+	totals[key] = int(totals[key]) + amount
+
+func set_menu(menu: String) -> bool:
+	if not MENUS.has(menu):
+		return false
+	store.cafe_operation["menu"] = menu
+	store.save_game()
+	return true
+
+func toggle_open() -> bool:
+	store.cafe_operation["is_open"] = not bool(store.cafe_operation["is_open"])
+	if bool(store.cafe_operation["is_open"]) and customers.is_empty():
+		arrival_timer = FIRST_ARRIVAL
+	store.save_game()
+	return bool(store.cafe_operation["is_open"])
+
+func start_promotion(id: String) -> bool:
+	if not PROMOTIONS.has(id) or not promotion_definition().is_empty():
+		return false
+	var definition: Dictionary = PROMOTIONS[id]
+	if store.coins < int(definition["cost"]):
+		return false
+	store.coins -= int(definition["cost"])
+	store.cafe_operation["promotion"] = id
+	store.cafe_operation["promotion_until"] = clock + float(definition["duration"])
+	store.save_game()
+	return true
+
+func promotion_definition() -> Dictionary:
+	if float(store.cafe_operation["promotion_until"]) <= clock:
+		return {}
+	return PROMOTIONS.get(String(store.cafe_operation["promotion"]), {})
+
+func promotion_label() -> String:
+	var active := promotion_definition()
+	if active.is_empty():
+		return "宣传活动"
+	return "%s · %d:%02d" % [active["label"], int((float(store.cafe_operation["promotion_until"]) - clock) / 60),
+		int(float(store.cafe_operation["promotion_until"]) - clock) % 60]
+
+func summary() -> Dictionary:
+	return {"visitors": int(daily.get("visitors", 0)), "served": int(daily.get("served", 0)),
+		"lost": int(daily.get("lost", 0)), "income": int(daily.get("income", 0)), "tips": int(daily.get("tips", 0)),
+		"satisfaction": float(store.cafe_operation["satisfaction"]), "visible": customers.size(),
+		"waiting": customers.filter(func(customer: Dictionary) -> bool: return customer["state"] == "waiting").size()}
+
+func seat_capacity() -> int:
+	return room.capacity

@@ -1,0 +1,429 @@
+extends Node
+
+const State = preload("res://scripts/game_state.gd")
+const Service = preload("res://scripts/cafe_service.gd")
+const Customer = preload("res://scripts/cafe_customer.gd")
+const Room = preload("res://scripts/cafe_room.gd")
+var checks: int = 0
+var failures: int = 0
+var stores: Array[Node] = []
+var capture_dir := ""
+
+func _ready() -> void:
+	# Running this scene directly in the editor must never replace a player's save.
+	var project_name := String(ProjectSettings.get_setting("application/config/name"))
+	if not project_name.begins_with("CafeAcceptance-") or OS.get_user_data_dir().get_file() != project_name:
+		push_error("Run via scripts/verify-godot.ps1 with an isolated user:// directory.")
+		get_tree().quit(2)
+		return
+	print("ISOLATED_SAVE ", OS.get_user_data_dir())
+	for argument in OS.get_cmdline_user_args():
+		if argument.begins_with("--capture-dir="):
+			capture_dir = argument.trim_prefix("--capture-dir=")
+	call_deferred("_run")
+
+func check(condition: bool, message: String) -> void:
+	checks += 1
+	if condition:
+		print("PASS ", message)
+	else:
+		failures += 1
+		print("FAIL ", message)
+
+func fresh(working: bool = true) -> Node:
+	var state: Node = State.new()
+	state.cats.assign([
+		state.make_cat(1, "测试奶糖", "英短", "良好", 2, "亲人"),
+		state.make_cat(2, "测试团子", "布偶", "稀有", 3, "擅长猫咖")
+	])
+	state.coins = 1000
+	state.cafe_operation = Service.default_operation()
+	state.cafe_slots.assign([-1, -1, -1])
+	state.last_saved_at = 100000
+	if working:
+		state.put_at_cafe(1, 0)
+		state.put_at_cafe(2, 1)
+	state.last_saved_at = 100000
+	stores.append(state)
+	return state
+
+func model(state: Node, now: float = 100000.0):
+	var service := Service.new(state)
+	service.start(now)
+	return service
+
+func _run() -> void:
+	if OS.get_cmdline_user_args().has("--recovery"):
+		await _recovery_and_ui()
+	elif OS.get_cmdline_user_args().has("--restart"):
+		await _restart_and_ui()
+		_seed_recovery()
+	else:
+		_roster_rules()
+		_run_rules()
+		_seed_restart()
+	for state in stores:
+		state.free()
+	print("GODOT_CAFE_ACCEPTANCE checks=", checks, " failures=", failures)
+	get_tree().quit(0 if failures == 0 else 2)
+
+func _roster_rules() -> void:
+	var initial := get_node("/root/GameState")
+	var main = load("res://main.tscn").instantiate()
+	get_tree().root.add_child(main)
+	var first_day = main.cafe_service
+	first_day.tick(2)
+	check(first_day.cat_actors.has(2) and first_day.customers.size() == 1, "new games show a working cat and the first guest within two seconds")
+	main._feature_breed()
+	check(initial.get_cat(1).breeding and initial.get_cat(3).breeding and initial.get_cat(2).at_cafe, "the two unassigned starter cats can still breed")
+	main.free()
+
+	var state := fresh(false)
+	state.cafe_slots.assign([2, 2, 98])
+	state.cats[0].at_cafe = true
+	state.save_game()
+	state.load_game()
+	check(state.cafe_slots == [2, -1, -1] and state.cats[1].at_cafe and not state.cats[0].at_cafe, "valid slots restore missing flags and discard duplicate, missing and orphaned IDs")
+	state.remove_from_cafe(0)
+	state.save_game()
+	state.load_game()
+	check(state.cafe_slots == [-1, -1, -1] and not state.cats[1].at_cafe, "an explicitly empty roster survives loading")
+	state.cats[1].sick = true
+	var service = model(state)
+	check(int(service.suggested_cat().id) == 1, "an available healthy cat is preferred over treatment")
+	state.put_at_cafe(1, 0)
+	state.cats[0].satiety = 0
+	state.cats[0].health = 50
+	state.tick_cat_needs()
+	service.tick(.25)
+	check(state.cafe_slots[0] == -1 and not state.cats[0].at_cafe and service.cat_actors.is_empty(), "illness on shift clears the slot, house flag and scene actor")
+	state.start_treatment(2)
+	check(not state.put_at_cafe(2, 1) and not state.treat_and_assign(2, -1), "invalid slots and ordinary assignment never bypass treatment")
+	state.cats[1].treatment = false
+	state.save_game()
+	state.load_game()
+	check(state.cats[1].treatment and state.treat_and_assign(2, 1) and state.treatment_slots.is_empty(), "a saved treatment can be accelerated and assigned without duplicating treatment")
+	state.cats[0].breeding = true
+	check(not state.treat_and_assign(1, 0) and state.cats[0].sick, "a shift cannot interrupt breeding")
+	state.cats[0].breeding = false
+	state.cats[0].dispatching = true
+	check(not state.treat_and_assign(1, 0) and state.cats[0].sick, "a shift cannot interrupt dispatch")
+
+func _run_rules() -> void:
+	var empty := fresh(false)
+	var empty_service = model(empty)
+	empty_service.tick(180)
+	check(empty_service.customers.is_empty() and empty.cafe_pending == 0, "no working cats means no visitors or revenue")
+	var state := fresh()
+	var service = model(state)
+	var arrivals_valid := true
+	var reservations_valid := true
+	for index in 1000:
+		var seating := {}
+		for guest in service.customers:
+			if guest["state"] == "seating":
+				seating[guest["id"]] = int(guest["seat"])
+		service.tick(.25)
+		var seats := {}
+		for guest in service.customers:
+			if int(guest["seat"]) >= 0:
+				if seats.has(int(guest["seat"])):
+					reservations_valid = false
+				seats[int(guest["seat"])] = true
+			if seating.has(guest["id"]) and guest["state"] == "watching":
+				if (guest["position"] as Vector2).distance_to(Room.seat_position(seating[guest["id"]])) > .01:
+					arrivals_valid = false
+	check(arrivals_valid, "seating changes state only after physically reaching the chair")
+	check(reservations_valid, "a customer seat is never double-booked")
+	check(not service.completed.is_empty(), "customers complete the full visit and leave")
+	var full_visit := false
+	for guest in service.completed:
+		if guest["history"] == ["entering", "waiting", "seating", "watching", "interacting", "consuming", "checkout", "paying", "leaving"]:
+			full_visit = true
+	check(full_visit, "actual customer walks, meets a cat, consumes, checks out and leaves")
+	check(int(service.totals["served"]) > 0 and int(service.totals["interactions"]) > 0, "cat meetings and completed orders are recorded")
+	check(state.cafe_pending == int(service.totals["sales"]) + int(service.totals["tips"]), "pending money equals actual sales plus tips")
+	var coins: int = state.coins
+	var amount: int = state.collect_income()
+	check(amount > 0 and state.coins == coins + amount and state.cafe_pending == 0, "collect transfers exactly the pending amount")
+	check(state.collect_income() == 0 and state.coins == coins + amount, "repeated empty collect cannot create money")
+	var visits: int = int(service.totals["visitors"])
+	service.toggle_open()
+	service.tick(120)
+	check(int(service.totals["visitors"]) == visits and service.customers.is_empty(), "rest stops new guests and drains existing visitors")
+	var rest_pending: int = state.cafe_pending
+	service.tick(60)
+	check(state.cafe_pending == rest_pending, "a resting cafe produces no continuing income")
+	var unassigned := fresh()
+	var unassigned_service = model(unassigned)
+	unassigned_service.tick(25)
+	unassigned.remove_from_cafe(0)
+	unassigned.remove_from_cafe(1)
+	var before: int = unassigned.cafe_pending
+	unassigned_service.tick(60)
+	check(unassigned_service.customers.is_empty() and unassigned.cafe_pending == before, "removing the final cat releases guests without unpaid phantom sales")
+	var sick := fresh()
+	sick.cats[0]["sick"] = true
+	sick.cats[1]["treatment"] = true
+	var sick_service = model(sick)
+	sick_service.tick(60)
+	check(sick_service.active_cats().is_empty() and sick.cafe_pending == 0, "sick and treated cats cannot serve or attract guests")
+	var standard_interval: float = service.arrival_interval()
+	service.set_menu("dessert")
+	check(service.arrival_interval() > standard_interval, "dessert menu has higher prices and lower demand")
+	var bill: Dictionary = service.quote("regular", "standard", .8)
+	var dessert_bill: Dictionary = service.quote("regular", "dessert", .8)
+	check(int(dessert_bill["income"]) > int(bill["income"]), "dessert pricing changes actual income")
+	check(int(service.quote("vip", "standard", .8)["income"]) > int(bill["income"]), "VIP spending differs from regular guests")
+	check(float(Customer.TYPES["vip"]["patience"]) < float(Customer.TYPES["cat_lover"]["patience"]), "VIP and cat lovers have different patience")
+	var menu_interval: float = service.arrival_interval()
+	var cash_before: int = state.coins
+	check(service.start_promotion("photo_day") and state.coins == cash_before - 60, "promotion charges its stated cost once")
+	check(service.arrival_interval() < menu_interval, "promotion increases arrivals instead of delaying them")
+	check(not service.start_promotion("photo_day"), "active promotions cannot be accidentally bought twice")
+	service.tick(601)
+	check(service.promotion_definition().is_empty(), "promotion expires after ten minutes of simulated time")
+	var context := fresh()
+	var effect_service = model(context)
+	var initial: Dictionary = effect_service.furniture_effects()
+	context.furniture["cat_tree"] = 3
+	context.furniture["bed"] = 3
+	context.furniture["window"] = 3
+	context.furniture["plant"] = 3
+	context.furniture["coffee_table"] = 3
+	var enhanced: Dictionary = effect_service.furniture_effects()
+	for key in ["interaction", "rest", "environment", "photo_weight", "price", "demand"]:
+		check(float(enhanced[key]) > float(initial[key]), "furniture effect works: " + key)
+	effect_service.refresh_configuration()
+	var cat: Dictionary = context.get_cat(1)
+	cat["bond"] = 80
+	var good: float = effect_service.interaction_score("cat_lover", cat)
+	cat["health"] = 20
+	cat["mood"] = 20
+	cat["bond"] = 0
+	var low: float = effect_service.interaction_score("cat_lover", cat)
+	check(good > low and float(effect_service.quote("cat_lover", "standard", good)["rating"]) > float(effect_service.quote("cat_lover", "standard", low)["rating"]), "cat health, mood and bond change interaction ratings")
+	var online := fresh()
+	var online_service = model(online)
+	online_service.tick(600)
+	var offline := fresh()
+	var offline_service := Service.new(offline)
+	var offline_report: Dictionary = offline_service.start(100600)
+	check(online.cafe_pending == offline.cafe_pending and online_service.totals == offline_service.totals, "online and offline run the same sales rules for equal elapsed time")
+	var paid_once: int = offline.cafe_pending
+	offline_service.start(100600)
+	var second_start := Service.new(offline)
+	second_start.start(100600)
+	check(offline.cafe_pending == paid_once, "restarting settlement does not grant the same offline income twice")
+	check(int(offline_report.get("served", 0)) > 0, "offline report contains completed orders")
+	var closed := fresh()
+	closed.cafe_operation["is_open"] = false
+	var closed_service := Service.new(closed)
+	var closed_report: Dictionary = closed_service.start(100000 + 13 * 3600)
+	check(int(closed_report["seconds"]) == 43200 and bool(closed_report["capped"]), "offline report applies the twelve-hour cap")
+	check(closed.cafe_pending == 0 and int(closed_report["served"]) == 0, "closed cafes get no offline sales")
+	check(service.customers.size() <= service.seat_capacity() + 4, "visible customers and queue remain bounded")
+	var queued := fresh()
+	var queue_service = model(queued)
+	for index in 2:
+		var occupant: Dictionary = Customer.create(800 + index, "regular", Room.seat_position(index), "standard")
+		occupant["seat"] = index
+		occupant["state"] = "consuming"
+		occupant["timer"] = 100.0
+		queue_service.customers.append(occupant)
+	var impatient: Dictionary = Customer.create(900, "vip", Room.FOYER, "standard")
+	impatient["state"] = "waiting"
+	impatient["patience"] = 1.0
+	queue_service.customers.append(impatient)
+	queue_service.tick(25)
+	check(bool(impatient["lost"]) and impatient["seat"] == -1 and not bool(impatient["paid"]), "a guest with no seat times out, leaves and does not pay")
+	var before_day: Dictionary = queue_service.totals.duplicate()
+	queue_service.clock = 172799.75
+	queue_service.tick(.25)
+	check(queue_service.daily["served"] == 0 and queue_service.totals == before_day, "daily totals reset at day boundary while lifetime totals remain")
+
+func _tap(control: Control) -> void:
+	var position := control.get_global_rect().get_center()
+	var down := InputEventScreenTouch.new()
+	down.index = 0
+	down.position = position
+	down.pressed = true
+	get_viewport().push_input(down, true)
+	var up := InputEventScreenTouch.new()
+	up.index = 0
+	up.position = position
+	up.pressed = false
+	get_viewport().push_input(up, true)
+	await get_tree().process_frame
+
+func _capture(filename: String) -> void:
+	if capture_dir.is_empty():
+		return
+	await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var result := get_viewport().get_texture().get_image().save_png(capture_dir.path_join(filename))
+	if result != OK:
+		push_error("Screenshot failed: %s" % filename)
+
+func _seed_restart() -> void:
+	var state := fresh()
+	state.cats[0].name = "奶糖"
+	state.cats[1].name = "团子"
+	state.coins = 777
+	state.cafe_pending = 17
+	state.cafe_operation = Service.default_operation()
+	state.cafe_operation["menu"] = "dessert"
+	state.cafe_operation["last_settled_at"] = Time.get_unix_time_from_system() - 180
+	state.save_game()
+	var file := FileAccess.open(state.SAVE_PATH, FileAccess.READ)
+	var payload: Dictionary = JSON.parse_string(file.get_as_text())
+	check(not payload.has("customers"), "runtime customer objects never enter the save file")
+	print("RESTART_FIXTURE_READY")
+
+func _restart_and_ui() -> void:
+	var state: Node = get_node("/root/GameState")
+	check(state.coins == 777 and state.cafe_pending == 17, "a new Godot process restores coins and pending money")
+	check(String(state.cafe_operation["menu"]) == "dessert", "menu selection survives a real process restart")
+	var main = load("res://main.tscn").instantiate()
+	get_tree().root.add_child(main)
+	main.set_process(false)
+	var view: Control = main.cafe_view
+	var service = main.cafe_service
+	check(view.visible and view.modal.visible, "a real restart opens the offline report in the visible cafe UI")
+	check(state.cafe_pending > 17 and int(state.cafe_operation["last_report"]["served"]) > 0, "restart settles elapsed time into pending revenue")
+	view.modal.hide()
+	await get_tree().process_frame
+	await _tap(view.toggle_button)
+	check(not bool(state.cafe_operation["is_open"]), "visible open/rest control is connected")
+	await _tap(view.toggle_button)
+	check(bool(state.cafe_operation["is_open"]), "touch input can reopen the cafe")
+	view.menu_select.item_selected.emit(2)
+	check(state.cafe_operation["menu"] == "cat_theme", "visible menu selector changes the operating menu")
+	view.show_promotions()
+	var promotion: Button = view.modal_content.get_node("CafePromo_photo_day")
+	promotion.pressed.emit()
+	check(state.cafe_operation["promotion"] == "photo_day", "visible promotion button starts a paid activity")
+	view.modal.hide()
+	main.set_process(true)
+	var found_interaction := false
+	for frame in 600:
+		await get_tree().process_frame
+		for guest in service.customers:
+			if guest["state"] == "interacting" and float(guest.timer) < 3.5:
+				found_interaction = true
+				break
+		if found_interaction:
+			break
+	main.set_process(false)
+	view.refresh()
+	check(found_interaction, "native scene receives a real interacting guest and cat")
+	var scene_id: int = view.scene_view.get_instance_id()
+	main.refresh_ui()
+	main.refresh_ui()
+	check(view.scene_view.get_instance_id() == scene_id, "HUD refresh preserves the live cafe scene")
+	check(view.collect_button.get_global_rect().end.x <= 720 and view.collect_button.get_global_rect().end.y <= 1140, "primary cafe controls fit the portrait viewport")
+	await get_tree().process_frame
+	await _tap(view.get_node("CafeReport"))
+	check(view.modal.visible and view.modal_title.text == "猫咖营业报告", "touching report opens the actual report panel")
+	view.modal.hide()
+	if not capture_dir.is_empty():
+		await _capture("cafe-live.png")
+		view.show_report()
+		await _capture("cafe-report.png")
+		view.modal.hide()
+	var pending: int = state.cafe_pending
+	var coins: int = state.coins
+	await _tap(view.collect_button)
+	check(state.coins == coins + pending and state.cafe_pending == 0, "visible collect control transfers revenue exactly once")
+	view.show_cat(1)
+	view.modal_content.get_node("CafeRemoveCat").pressed.emit()
+	check(not state.get_cat(1)["at_cafe"] and not service.cat_actors.has(1), "visible cat removal releases its scene actor")
+	main.queue_free()
+
+func _seed_recovery() -> void:
+	var state := fresh(false)
+	state.cats[0].name = "奶糖"
+	state.cats[1].name = "团子"
+	state.cats[1].quality = "良好"
+	state.cats.append(state.make_cat(3, "橘宝", "橘猫", "普通", 1, "亲人"))
+	for cat in state.cats:
+		cat.sick = true
+		cat.health = 0
+		cat.mood = 0
+		cat.satiety = 0
+		cat.at_cafe = false
+	state.room_cleanliness = 0
+	state.cafe_slots.assign([2, -1, -1])
+	state.cafe_operation = {"is_open": true, "satisfaction": 0,
+		"last_settled_at": Time.get_unix_time_from_system() - 1800,
+		"last_report": {"seconds": 100, "served": 3, "income": 42, "tips": 4}}
+	state.save_game()
+
+func _recovery_and_ui() -> void:
+	var state := get_node("/root/GameState")
+	var cash: int = state.coins
+	var pending: int = state.cafe_pending
+	var food: int = state.food_stock
+	var legacy_report: Dictionary = state.cafe_operation.last_report
+	var main = load("res://main.tscn").instantiate()
+	get_tree().root.add_child(main)
+	var view: Control = main.cafe_view
+	var service = main.cafe_service
+	await get_tree().process_frame
+	check(state.cafe_slots == [-1, -1, -1] and state.cats.all(func(cat: Dictionary) -> bool: return cat.sick and not cat.at_cafe), "stale sick slots are cleared without silently curing or assigning any cat")
+	check(service.cat_actors.is_empty() and service.customers.is_empty() and state.cafe_pending == pending, "an unstaffed save does not generate offline visitors or money")
+	check(view.shift_button.is_visible_in_tree() and not view.modal.visible and view.shift_button.text.contains("治疗团子"), "a visible treatment action replaces the empty shop and is not obscured by an empty report")
+	check(not view.roster.get_child(0).text.contains("团子"), "the roster does not claim that the sick cat is working")
+	await _capture("cafe-recovery.png")
+	await _tap(view.shift_button)
+	check(state.get_cat(2).at_cafe and not state.get_cat(2).sick and state.cafe_slots[0] == 2 and state.treatment_slots.is_empty(), "one touch completes treatment and puts the selected cat on duty")
+	check(state.coins == cash and state.food_stock == food and state.get_cat(1).sick and state.get_cat(3).sick, "recovery preserves coins, food and the other cats")
+	check(service.cat_actors.has(2) and not view.shift_button.visible and view.roster.get_child(0).text.contains("团子"), "active actor, roster and recovery prompt agree after the touch")
+
+	# Leave main._process enabled: both the simulation and the drawing loop must run.
+	var start_clock: float = service.clock
+	var first_guest := -1.0
+	var met_cat := false
+	for frame in 600:
+		await get_tree().process_frame
+		if service.customers.is_empty():
+			continue
+		var guest: Dictionary = service.customers[0]
+		var drawn: Dictionary = view.scene_view.drawn_positions
+		if first_guest < 0 and drawn.has("guest-%d" % int(guest.id)) and drawn.has("cat-2"):
+			first_guest = service.clock - start_clock
+		if not met_cat and guest.state == "interacting" and float(guest.timer) < 3.5:
+			met_cat = true
+			var cat_pos: Vector2 = drawn["cat-2"]
+			var guest_pos: Vector2 = drawn["guest-%d" % int(guest.id)]
+			check(cat_pos.distance_to(guest_pos + Room.CAT_OFFSET) < 2.0 and guest_pos.x - cat_pos.x >= 85, "rendered actors meet side by side without covering one another")
+			await _capture("cafe-recovered.png")
+		if not service.completed.is_empty():
+			break
+	check(first_guest >= 0 and first_guest <= 2.0, "the normal scene loop displays both cat and guest within two seconds")
+	check(met_cat and state.cafe_pending > pending and not service.completed.is_empty(), "the recovered shop completes an interaction, payment and departure in the normal scene loop")
+	print("RECOVERY first_guest_seconds=", first_guest, " served=", service.daily.served, " pending_gain=", state.cafe_pending - pending)
+	var restored := State.new()
+	stores.append(restored)
+	restored.load_game()
+	check(restored.cafe_slots[0] == 2 and restored.get_cat(2).at_cafe and not restored.get_cat(2).sick, "recovery is saved and remains valid on reload")
+	await _tap(view.roster.get_child(0))
+	await _tap(view.modal_content.get_node("CafeFeed"))
+	check(state.food_stock == food - 1 and state.get_cat(2).satiety >= 15, "the working cat can be fed without leaving the cafe")
+	var cleaning_price: int = state.cleaning_cost()
+	await _tap(view.modal_content.get_node("CafeClean"))
+	check(state.room_cleanliness == 100 and state.coins == cash - cleaning_price, "cleaning is a separate explicit purchase at the displayed price")
+	view.modal.hide()
+	state.cafe_operation.last_report = legacy_report
+	await _tap(view.get_node("CafeReport"))
+	check(view.modal.visible and view.modal_content.get_child_count() >= 6, "legacy reports without sales and satisfaction fields can be opened")
+	view.modal.hide()
+	await _tap(view.roster.get_child(1))
+	await _tap(view.modal_content.get_node("CafeAssign1"))
+	check(state.cafe_slots[1] == 1 and service.cat_actors.has(1) and service.cat_actors.has(2), "an empty roster slot offers treatment for another sick cat")
+	main.switch_scene("house")
+	await get_tree().process_frame
+	main.switch_scene("cafe")
+	await get_tree().process_frame
+	check(view.scene_view.drawn_positions.has("cat-2") and not view.shift_button.visible, "returning from the house shows the recovered cat and the active shift")
+	main.queue_free()
