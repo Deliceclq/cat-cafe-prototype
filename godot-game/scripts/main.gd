@@ -47,8 +47,8 @@ var top_hud: Control
 var bottom_nav: Control
 var scene_badge: Button
 var collect_income_button: Button
-var event_badge: Button
-var task_badge: Button
+var event_badge: BaseButton
+var task_badge: BaseButton
 var cafe_back_button: Button
 const PORTRAIT_VIEWPORT := Vector2(720, 1280)
 const PANORAMA_VIEW_SIZE := Vector2(2275.556, 1280)
@@ -236,6 +236,7 @@ func build_reference_hud() -> void:
 	manager.add_theme_stylebox_override("normal", hud_panel_style("#fff4df", "#c88d5d", 18))
 	manager.add_theme_stylebox_override("pressed", hud_panel_style("#f4d0a0", "#bc774a", 18))
 	manager.text = ""
+	manager.clip_contents = true
 	manager.pressed.connect(_more_pressed)
 	top_hud.add_child(manager)
 	var manager_box := HBoxContainer.new()
@@ -245,7 +246,10 @@ func build_reference_hud() -> void:
 	manager.add_child(manager_box)
 	var manager_icon := TextureRect.new()
 	manager_icon.texture = load("res://assets/ui/badge_01_manager.png")
-	manager_icon.custom_minimum_size = Vector2(82, 90)
+	manager_icon.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
+	manager_icon.position = Vector2.ZERO
+	manager_icon.size = Vector2(82, 90)
+	manager_icon.custom_minimum_size = Vector2.ZERO
 	manager_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	manager_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	manager_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -364,43 +368,32 @@ func hud_label(value: String, size: int, color: String) -> Label:
 	node.add_theme_color_override("font_color", Color(color))
 	return node
 
-func hud_action_badge(path: String, pos: Vector2, dimensions: Vector2, text_value: String, action: Callable) -> Button:
-	var button := Button.new()
+func hud_action_badge(path: String, pos: Vector2, dimensions: Vector2, text_value: String, action: Callable) -> BaseButton:
+	# These PNGs are complete UI badges, including their label and wood frame.
+	# Use them directly as a fixed-size TextureButton so their source size never
+	# changes the layout or covers the room.
+	var button := TextureButton.new()
 	button.position = pos
 	button.size = dimensions
-	button.text = "\n" + text_value
-	button.add_theme_font_size_override("font_size", 16)
-	button.add_theme_color_override("font_color", Color("#704633"))
-	button.add_theme_stylebox_override("normal", hud_panel_style("#fff2d9", "#d59b69", 18))
-	button.add_theme_stylebox_override("pressed", hud_panel_style("#f4d0a0", "#bc774a", 18))
-	var icon := TextureRect.new()
-	icon.texture = load(path)
-	icon.position = Vector2(10, 0)
-	icon.size = Vector2(dimensions.x - 20, dimensions.y - 30)
-	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	button.add_child(icon)
+	button.ignore_texture_size = true
+	button.stretch_mode = TextureButton.STRETCH_SCALE
+	button.texture_normal = load(path)
+	button.texture_hover = button.texture_normal
+	button.texture_pressed = button.texture_normal
+	button.tooltip_text = text_value
 	button.pressed.connect(action)
 	top_hud.add_child(button)
 	return button
 
 func make_nav_button(parent: Container, path: String, text_value: String, action: Callable) -> void:
-	var button := Button.new()
+	var button := TextureButton.new()
 	button.custom_minimum_size = Vector2(166, 116)
-	button.text = text_value
-	button.add_theme_font_size_override("font_size", 19)
-	button.add_theme_color_override("font_color", Color("#6e4937"))
-	button.add_theme_stylebox_override("normal", hud_panel_style("#fff8ed", "#fff8ed", 16))
-	button.add_theme_stylebox_override("pressed", hud_panel_style("#f4dec5", "#d5aa82", 16))
-	var icon := TextureRect.new()
-	icon.texture = load(path)
-	icon.position = Vector2(49, 4)
-	icon.size = Vector2(68, 68)
-	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	button.add_child(icon)
+	button.ignore_texture_size = true
+	button.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
+	button.texture_normal = load(path)
+	button.texture_hover = button.texture_normal
+	button.texture_pressed = button.texture_normal
+	button.tooltip_text = text_value
 	button.pressed.connect(action)
 	parent.add_child(button)
 
@@ -607,8 +600,10 @@ func set_button_icon(button: Button, path: String, dimensions: Vector2) -> void:
 	button.clip_contents = false
 	var icon := TextureRect.new()
 	icon.texture = load(path)
+	icon.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
 	icon.position = (button.size - dimensions) * 0.5
 	icon.size = dimensions
+	icon.custom_minimum_size = Vector2.ZERO
 	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
