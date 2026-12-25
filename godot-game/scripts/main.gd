@@ -42,6 +42,8 @@ var art_assets := {"main": "res://assets/ui/main_menu.png", "cafe": "res://asset
 var art_icon_buttons: Array[Button] = []
 var login_panel: PanelContainer
 var logged_in := false
+const PORTRAIT_VIEWPORT := Vector2(720, 1280)
+const PANORAMA_VIEW_SIZE := Vector2(2275.556, 1280)
 
 func _ready() -> void:
 	RenderingServer.set_default_clear_color(Color("#faf4e9"))
@@ -186,7 +188,8 @@ func build_art_scene() -> void:
 	# The game root is Node2D, so anchors have no Control parent to resolve
 	# against. Keep an explicit portrait canvas size for the artwork layer.
 	art_root.position = Vector2.ZERO
-	art_root.size = Vector2(720, 1280)
+	art_root.size = PORTRAIT_VIEWPORT
+	art_root.clip_contents = true
 	art_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	art_root.z_index = -10
 	add_child(art_root)
@@ -198,10 +201,10 @@ func build_art_scene() -> void:
 	art_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	art_root.add_child(art_background)
 	art_scene = TextureRect.new()
-	# The source artwork is a 16:9 panorama.  Keep its native aspect ratio so a
-	# phone-sized viewport can pan across the room without stretching it.
-	art_scene.position = Vector2((720.0 - 1653.0) * .5, 150)
-	art_scene.size = Vector2(1653, 930)
+	# The source artwork is a 16:9 panorama. Scale it to the full portrait
+	# height, then crop and pan horizontally inside the phone viewport.
+	art_scene.position = Vector2((PORTRAIT_VIEWPORT.x - PANORAMA_VIEW_SIZE.x) * .5, 0)
+	art_scene.size = PANORAMA_VIEW_SIZE
 	art_scene.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	art_scene.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	art_scene.texture = load(art_assets.cafe)
@@ -299,20 +302,20 @@ func _art_scene_input(event: InputEvent) -> void:
 
 func move_art_scene(delta: Vector2) -> void:
 	var next := art_scene_start + Vector2(delta.x, 0)
-	var min_x := 720.0 - art_scene.size.x * art_zoom
+	var min_x := PORTRAIT_VIEWPORT.x - art_scene.size.x * art_zoom
 
 	art_scene.position.x = clampf(next.x, min_x, 0.0)
 
 func set_art_scene(mode: String) -> void:
 	art_scene.texture = load(art_assets.cafe if mode == "cafe" else art_assets.cattery)
-	art_scene.position = Vector2((720.0 - art_scene.size.x) * .5, 150)
+	art_scene.position = Vector2((PORTRAIT_VIEWPORT.x - art_scene.size.x) * .5, 0)
 	art_scene.scale = Vector2.ONE
 	art_zoom = 1.0
 
 func _art_zoom(delta: float) -> void:
 	art_zoom = clampf(art_zoom + delta, 1.0, 1.35)
 	art_scene.scale = Vector2.ONE * art_zoom
-	var min_x := 720.0 - art_scene.size.x * art_zoom
+	var min_x := PORTRAIT_VIEWPORT.x - art_scene.size.x * art_zoom
 	art_scene.position.x = clampf(art_scene.position.x, min_x, 0.0)
 
 func build_art_buttons() -> void:
