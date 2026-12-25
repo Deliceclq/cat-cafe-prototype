@@ -42,6 +42,7 @@ var art_assets := {"main": "res://assets/ui/main_menu.png", "cafe": "res://asset
 var art_icon_buttons: Array[Button] = []
 var login_panel: PanelContainer
 var logged_in := false
+var cafe_panel_open := false
 const PORTRAIT_VIEWPORT := Vector2(720, 1280)
 const PANORAMA_VIEW_SIZE := Vector2(2275.556, 1280)
 
@@ -362,7 +363,22 @@ func _set_art_buttons_visible(value: bool) -> void:
 			node.visible = value
 
 func set_button_icon(button: Button, path: String, dimensions: Vector2) -> void:
-	button.clip_contents = true
+	# Keep the Button as the hit target and draw the PNG as a transparent child.
+	# The style is cleared first so the child is never hidden behind a tile
+	# background.  (Button has no icon_max_width property in Godot 4.8.)
+	var transparent := _art_icon_button_style()
+	button.add_theme_stylebox_override("normal", transparent)
+	button.add_theme_stylebox_override("hover", transparent)
+	button.add_theme_stylebox_override("pressed", transparent)
+	button.add_theme_stylebox_override("hover_pressed", transparent)
+	button.add_theme_stylebox_override("focus", transparent)
+	button.add_theme_stylebox_override("disabled", transparent)
+	button.add_theme_color_override("font_color", Color.TRANSPARENT)
+	button.add_theme_color_override("font_hover_color", Color.TRANSPARENT)
+	button.add_theme_color_override("font_pressed_color", Color.TRANSPARENT)
+	button.add_theme_color_override("font_focus_color", Color.TRANSPARENT)
+	button.text = ""
+	button.clip_contents = false
 	var icon := TextureRect.new()
 	icon.texture = load(path)
 	icon.position = (button.size - dimensions) * 0.5
@@ -372,6 +388,19 @@ func set_button_icon(button: Button, path: String, dimensions: Vector2) -> void:
 	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	icon.z_index = 2
 	button.add_child(icon)
+
+func _art_icon_button_style() -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0, 0, 0, 0)
+	style.border_width_left = 0
+	style.border_width_top = 0
+	style.border_width_right = 0
+	style.border_width_bottom = 0
+	style.content_margin_left = 0
+	style.content_margin_right = 0
+	style.content_margin_top = 0
+	style.content_margin_bottom = 0
+	return style
 
 func make_label(value: String, pos: Vector2, font_size: int) -> Label:
 	var label := Label.new()
@@ -403,6 +432,10 @@ func make_button(value: String, pos: Vector2, size: Vector2) -> Button:
 
 func switch_scene(mode: String) -> void:
 	scene_mode = mode
+	# The illustrated room is the default view. The legacy cafe controls are
+	# opened explicitly from the cafe-management action so they do not cover the
+	# room while the player is panning it.
+	cafe_panel_open = false
 	set_art_scene("cafe" if mode == "cafe" else "cattery")
 	detail_panel.visible = false
 	feature_panel.visible = false
@@ -420,7 +453,10 @@ func refresh_ui() -> void:
 	# Existing simulation controls remain available through the fixed badge menu.
 	cat_list.visible = false
 	world.visible = false
-	cafe_view.visible = false
+	# Keep the legacy cafe controls hidden while the art scene is idle.  When a
+	# cafe action opens its modal, `_feature_cafe` turns this layer back on so
+	# the previously available assignment/report features remain reachable.
+	cafe_view.visible = cafe_panel_open and scene_mode == "cafe"
 	art_root.visible = true
 	if is_instance_valid(login_panel) and not logged_in:
 		login_panel.visible = true
@@ -548,6 +584,7 @@ func _more_pressed() -> void:
 func open_feature_menu() -> void:
 	detail_panel.visible = false
 	cafe_view.modal.hide()
+	cafe_view.visible = false
 	feature_panel.visible = true
 	feature_title.text = "⚙ 功能菜单"
 	feature_body.text = "猫舍等级 %d    猫咖等级 %d\n当前猫咪 %d 只" % [GameState.house_level, GameState.cafe_level, GameState.cats.size()]
@@ -641,6 +678,11 @@ func _feature_treatment() -> void:
 
 func _feature_cafe() -> void:
 	switch_scene("cafe")
+	# CafeView owns the existing assignment, report, promotion, service,
+	# collection, and customer interaction flows. Keep it as a full operational
+	# overlay so none of the previous cafe functions are lost behind the art.
+	cafe_panel_open = true
+	cafe_view.visible = true
 	if GameState.cafe_slots.has(-1):
 		cafe_view.show_assignment(GameState.cafe_slots.find(-1))
 	else:
