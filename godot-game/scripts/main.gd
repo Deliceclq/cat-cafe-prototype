@@ -50,6 +50,7 @@ var collect_income_button: Button
 var event_badge: BaseButton
 var task_badge: BaseButton
 var cafe_back_button: Button
+var my_cats_panel: Control
 const PORTRAIT_VIEWPORT := Vector2(720, 1280)
 const PANORAMA_VIEW_SIZE := Vector2(2275.556, 1280)
 
@@ -157,7 +158,10 @@ func build_ui() -> void:
 	var close := Button.new()
 	close.text = "关闭"
 	close.custom_minimum_size = Vector2(120, 48)
-	close.pressed.connect(func(): detail_panel.visible = false)
+	close.pressed.connect(func():
+		detail_panel.visible = false
+		if is_instance_valid(my_cats_panel): my_cats_panel.visible = true
+	)
 	detail_box.add_child(close)
 	notice_label = make_label("", Vector2(24, 112), 20)
 	notice_label.size = Vector2(672, 35)
@@ -217,6 +221,61 @@ func build_ui() -> void:
 		feature_panel.visible = false
 		top_hud.visible = logged_in
 	)
+	build_my_cats_panel()
+
+func make_texture_button(path: String, rect: Rect2, action: Callable) -> TextureButton:
+	var button := TextureButton.new()
+	button.position = rect.position
+	button.size = rect.size
+	button.ignore_texture_size = true
+	button.stretch_mode = TextureButton.STRETCH_SCALE
+	button.texture_normal = load(path)
+	button.texture_hover = button.texture_normal
+	button.texture_pressed = button.texture_normal
+	button.pressed.connect(action)
+	return button
+
+func build_my_cats_panel() -> void:
+	my_cats_panel = Control.new()
+	my_cats_panel.name = "MyCatsPanel"
+	my_cats_panel.position = Vector2(18, 40)
+	my_cats_panel.size = Vector2(684, 1100)
+	my_cats_panel.visible = false
+	my_cats_panel.z_index = 80
+	hud.add_child(my_cats_panel)
+	var frame := TextureRect.new()
+	frame.texture = load("res://assets/ui/my_cats/frame_dialog_large.png")
+	frame.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	frame.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	frame.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	my_cats_panel.add_child(frame)
+	var title := TextureRect.new()
+	title.texture = load("res://assets/ui/my_cats/title_signpost.png")
+	title.position = Vector2(132, 24)
+	title.size = Vector2(420, 140)
+	title.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	title.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	my_cats_panel.add_child(title)
+	my_cats_panel.add_child(make_texture_button("res://assets/ui/my_cats/btn_close_red_wood.png", Rect2(575, 30, 78, 78), func(): my_cats_panel.visible = false; top_hud.visible = logged_in))
+	var capacity := TextureRect.new()
+	capacity.texture = load("res://assets/ui/my_cats/badge_cattery_capacity.png")
+	capacity.position = Vector2(102, 168)
+	capacity.size = Vector2(480, 75)
+	capacity.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	capacity.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	capacity.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	my_cats_panel.add_child(capacity)
+	my_cats_panel.add_child(make_texture_button("res://assets/ui/my_cats/btn_cta_batch_feed_all.png", Rect2(287, 985, 385, 100), _batch_feed_from_cats))
+	var footer := TextureRect.new()
+	footer.texture = load("res://assets/ui/my_cats/footer_total_cats_capsule.png")
+	footer.position = Vector2(42, 995)
+	footer.size = Vector2(270, 66)
+	footer.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	footer.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	footer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	my_cats_panel.add_child(footer)
 
 func build_reference_hud() -> void:
 	# The room is the main play space. This HUD stays in the screen canvas and
@@ -806,10 +865,26 @@ func _care_pressed() -> void:
 	show_notice("已喂养 %d 只猫%s" % [fed, "，猫粮不足" if GameState.food_stock == 0 else ""])
 	refresh_ui()
 
+func _batch_feed_from_cats() -> void:
+	var fed := 0
+	var ordered: Array = GameState.cats.duplicate()
+	ordered.sort_custom(func(a, b): return int(a.satiety) < int(b.satiety))
+	for cat in ordered:
+		if GameState.food_stock <= 0: break
+		if int(cat.satiety) < 100 and GameState.feed(int(cat.id)): fed += 1
+	show_notice("已喂养 %d 只猫%s" % [fed, "，猫粮不足" if GameState.food_stock == 0 else ""])
+	refresh_my_cats_panel()
+	refresh_ui()
+
 func _more_pressed() -> void:
 	open_feature_menu()
 
 func _open_cat_menu() -> void:
+	my_cats_panel.visible = true
+	top_hud.visible = false
+	refresh_my_cats_panel()
+	return
+	# Legacy text list retained below for fallback data inspection.
 	open_feature_menu()
 	feature_title.text = "🐱 我的猫咪"
 	feature_body.text = "查看猫咪档案、状态、喂食和陪玩。"
@@ -817,6 +892,28 @@ func _open_cat_menu() -> void:
 	for cat in GameState.cats:
 		var cat_id := int(cat.id)
 		add_feature_button("%s · %s · %s\n健康 %d  饱腹 %d  心情 %d  亲密 %d" % [cat.name, cat.breed, cat.quality, cat.health, cat.satiety, cat.mood, cat.bond], func(): open_cat_detail(cat_id))
+
+func refresh_my_cats_panel() -> void:
+	if not is_instance_valid(my_cats_panel): return
+	for child in my_cats_panel.get_children():
+		if child.name.begins_with("CatRow"):
+			child.queue_free()
+	var cards := ["card_row_sample_01_orange.png", "card_row_sample_02_tuxedo.png", "card_row_sample_03_siamese.png", "card_row_sample_04_calico.png"]
+	for index in GameState.cats.size():
+		var row := TextureButton.new()
+		row.name = "CatRow%d" % index
+		row.position = Vector2(28, 262 + index * 175)
+		row.size = Vector2(628, 170)
+		row.ignore_texture_size = true
+		row.stretch_mode = TextureButton.STRETCH_SCALE
+		row.texture_normal = load("res://assets/ui/my_cats/%s" % cards[index % cards.size()])
+		row.texture_hover = row.texture_normal
+		row.texture_pressed = row.texture_normal
+		var cat_id := int(GameState.cats[index].id)
+		row.pressed.connect(func():
+			my_cats_panel.visible = false
+			open_cat_detail(cat_id))
+		my_cats_panel.add_child(row)
 
 func _open_breeding_menu() -> void:
 	open_feature_menu()
