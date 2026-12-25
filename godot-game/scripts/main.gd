@@ -43,6 +43,13 @@ var art_icon_buttons: Array[Button] = []
 var login_panel: PanelContainer
 var logged_in := false
 var cafe_panel_open := false
+var top_hud: Control
+var bottom_nav: Control
+var scene_badge: Button
+var collect_income_button: Button
+var event_badge: Button
+var task_badge: Button
+var cafe_back_button: Button
 const PORTRAIT_VIEWPORT := Vector2(720, 1280)
 const PANORAMA_VIEW_SIZE := Vector2(2275.556, 1280)
 
@@ -87,13 +94,21 @@ func build_ui() -> void:
 	hud = CanvasLayer.new()
 	add_child(hud)
 	var top := ColorRect.new()
-	top.color = Color("#fff7e8")
+	# The reference UI keeps the illustrated room visible under the fixed HUD.
+	# Individual panels provide the cream backgrounds, so this legacy strip must
+	# remain transparent instead of covering the top of the room.
+	top.color = Color(1, 1, 1, 0)
 	top.position = Vector2(0, 0)
 	top.size = Vector2(720, 150)
+	top.visible = false
 	hud.add_child(top)
 	title_label = make_label("", Vector2(28, 18), 30)
+	title_label.visible = false
+	title_label.visible = false
 	coins_label = make_label("", Vector2(30, 78), 24)
+	coins_label.visible = false
 	resource_label = make_label("", Vector2(330, 82), 18)
+	resource_label.visible = false
 	resource_label.add_theme_color_override("font_color", Color("#805b4c"))
 	var house := make_button("猫舍", Vector2(20, 1140), Vector2(155, 90))
 	var cafe := make_button("猫咖", Vector2(185, 1140), Vector2(155, 90))
@@ -110,6 +125,7 @@ func build_ui() -> void:
 	care.visible = false
 	more.visible = false
 	build_art_buttons()
+	build_reference_hud()
 	var minus := make_button("−", Vector2(310, 180), Vector2(54, 54))
 	var plus := make_button("＋", Vector2(374, 180), Vector2(54, 54))
 	minus.pressed.connect(func(): _art_zoom(-0.1))
@@ -154,6 +170,24 @@ func build_ui() -> void:
 	cafe_view.notice.connect(show_notice)
 	cafe_view.economy_changed.connect(refresh_ui)
 	hud.add_child(cafe_view)
+	cafe_back_button = Button.new()
+	cafe_back_button.name = "CafeBackToRoom"
+	cafe_back_button.position = Vector2(18, 18)
+	cafe_back_button.size = Vector2(150, 58)
+	cafe_back_button.text = "← 返回场景"
+	cafe_back_button.add_theme_font_size_override("font_size", 20)
+	cafe_back_button.add_theme_color_override("font_color", Color("#6b493b"))
+	cafe_back_button.add_theme_stylebox_override("normal", hud_panel_style("#fff4df", "#c88d5d", 18))
+	cafe_back_button.add_theme_stylebox_override("pressed", hud_panel_style("#f4d0a0", "#bc774a", 18))
+	cafe_back_button.visible = false
+	cafe_back_button.pressed.connect(func():
+		cafe_panel_open = false
+		cafe_view.modal.hide()
+		cafe_view.visible = false
+		cafe_back_button.visible = false
+		top_hud.visible = logged_in
+		refresh_ui())
+	hud.add_child(cafe_back_button)
 	feature_panel = PanelContainer.new()
 	feature_panel.position = Vector2(24, 190)
 	feature_panel.size = Vector2(672, 900)
@@ -179,8 +213,196 @@ func build_ui() -> void:
 	var feature_close := Button.new()
 	feature_close.text = "关闭功能菜单"
 	feature_close.custom_minimum_size = Vector2(180, 48)
-	feature_close.pressed.connect(func(): feature_panel.visible = false)
-	feature_box.add_child(feature_close)
+	feature_close.pressed.connect(func():
+		feature_panel.visible = false
+		top_hud.visible = logged_in
+	)
+
+func build_reference_hud() -> void:
+	# The room is the main play space. This HUD stays in the screen canvas and
+	# follows the familiar portrait management-game layout from the reference.
+	top_hud = Control.new()
+	top_hud.name = "PortraitTopHud"
+	top_hud.position = Vector2.ZERO
+	top_hud.size = PORTRAIT_VIEWPORT
+	top_hud.visible = false
+	# Only the individual HUD buttons should receive input. The transparent
+	# root lets touch/mouse drags continue to reach the panorama below.
+	top_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hud.add_child(top_hud)
+	var manager := Button.new()
+	manager.position = Vector2(18, 18)
+	manager.size = Vector2(246, 104)
+	manager.add_theme_stylebox_override("normal", hud_panel_style("#fff4df", "#c88d5d", 18))
+	manager.add_theme_stylebox_override("pressed", hud_panel_style("#f4d0a0", "#bc774a", 18))
+	manager.text = ""
+	manager.pressed.connect(_more_pressed)
+	top_hud.add_child(manager)
+	var manager_box := HBoxContainer.new()
+	manager_box.position = Vector2(10, 7)
+	manager_box.size = Vector2(226, 90)
+	manager_box.add_theme_constant_override("separation", 8)
+	manager.add_child(manager_box)
+	var manager_icon := TextureRect.new()
+	manager_icon.texture = load("res://assets/ui/badge_01_manager.png")
+	manager_icon.custom_minimum_size = Vector2(82, 90)
+	manager_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	manager_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	manager_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	manager_box.add_child(manager_icon)
+	var manager_text := VBoxContainer.new()
+	manager_text.add_theme_constant_override("separation", 2)
+	manager_box.add_child(manager_text)
+	manager_text.add_child(hud_label("店长设置", 17, "#6b493b"))
+	manager_text.add_child(hud_label("Lv.%d" % GameState.house_level, 24, "#a7653e"))
+	var xp := ProgressBar.new()
+	xp.custom_minimum_size = Vector2(125, 14)
+	xp.value = minf(100.0, float(GameState.reputation) * 4.0)
+	xp.show_percentage = false
+	xp.add_theme_stylebox_override("background", hud_panel_style("#e8c8a0", "#d1a071", 7))
+	xp.add_theme_stylebox_override("fill", hud_panel_style("#efb44e", "#c78438", 7))
+	manager_text.add_child(xp)
+	var coin_panel := PanelContainer.new()
+	coin_panel.position = Vector2(456, 18)
+	coin_panel.size = Vector2(246, 64)
+	coin_panel.add_theme_stylebox_override("panel", hud_panel_style("#fff4df", "#c88d5d", 18))
+	top_hud.add_child(coin_panel)
+	var coin_box := HBoxContainer.new()
+	coin_box.add_theme_constant_override("separation", 8)
+	coin_panel.add_child(coin_box)
+	var coin_icon := Label.new()
+	coin_icon.text = "🪙"
+	coin_icon.add_theme_font_size_override("font_size", 31)
+	coin_box.add_child(coin_icon)
+	var coin_text := VBoxContainer.new()
+	coin_box.add_child(coin_text)
+	coin_text.add_child(hud_label("我的金币", 15, "#80624e"))
+	var coin_value := hud_label("", 25, "#8d542d")
+	coin_value.name = "CoinValue"
+	coin_text.add_child(coin_value)
+	coins_label = coin_value
+	var income_panel := PanelContainer.new()
+	income_panel.position = Vector2(456, 88)
+	income_panel.size = Vector2(246, 58)
+	income_panel.add_theme_stylebox_override("panel", hud_panel_style("#f29b54", "#c56a36", 16))
+	top_hud.add_child(income_panel)
+	var income_box := HBoxContainer.new()
+	income_box.add_theme_constant_override("separation", 6)
+	income_panel.add_child(income_box)
+	income_box.add_child(hud_label("☕", 26, "#fff8e9"))
+	var income_value := hud_label("", 20, "#fff8e9")
+	income_value.name = "IncomeValue"
+	income_box.add_child(income_value)
+	resource_label = income_value
+	var scene_title := Button.new()
+	scene_title.position = Vector2(250, 184)
+	scene_title.size = Vector2(220, 68)
+	scene_title.text = "阳光猫咖\n点击前往经营"
+	scene_title.add_theme_font_size_override("font_size", 20)
+	scene_title.add_theme_color_override("font_color", Color("#6b493b"))
+	scene_title.add_theme_stylebox_override("normal", hud_panel_style("#ffe6b8", "#b77748", 18))
+	scene_title.add_theme_stylebox_override("pressed", hud_panel_style("#f3c987", "#a96740", 18))
+	scene_title.pressed.connect(_feature_cafe)
+	top_hud.add_child(scene_title)
+	scene_badge = scene_title
+	var task_panel := hud_action_badge("res://assets/ui/badge_02_task.png", Vector2(16, 265), Vector2(102, 105), "任务", func():
+		open_feature_menu()
+		_feature_events())
+	task_badge = task_panel
+	var event_panel := hud_action_badge("res://assets/ui/badge_03_event.png", Vector2(16, 390), Vector2(102, 105), "事件", func():
+		open_feature_menu()
+		_feature_events())
+	event_badge = event_panel
+	hud_action_badge("res://assets/ui/badge_07_market.png", Vector2(602, 276), Vector2(102, 105), "宠物市场", func():
+		open_feature_menu()
+		_feature_market())
+	var collect := Button.new()
+	collect.position = Vector2(535, 1010)
+	collect.size = Vector2(165, 78)
+	collect.text = "🪙 +1\n一键迎客"
+	collect.add_theme_font_size_override("font_size", 22)
+	collect.add_theme_color_override("font_color", Color("#fff8e9"))
+	collect.add_theme_stylebox_override("normal", hud_panel_style("#e89142", "#b86431", 24))
+	collect.add_theme_stylebox_override("pressed", hud_panel_style("#c87332", "#9a4e28", 24))
+	collect.pressed.connect(_care_pressed)
+	top_hud.add_child(collect)
+	collect_income_button = collect
+	build_bottom_nav()
+
+func build_bottom_nav() -> void:
+	bottom_nav = PanelContainer.new()
+	bottom_nav.name = "PortraitBottomNav"
+	bottom_nav.position = Vector2(0, 1140)
+	bottom_nav.size = Vector2(720, 140)
+	bottom_nav.add_theme_stylebox_override("panel", hud_panel_style("#fff8ed", "#e4c9a8", 24))
+	top_hud.add_child(bottom_nav)
+	var nav := HBoxContainer.new()
+	nav.add_theme_constant_override("separation", 6)
+	nav.alignment = BoxContainer.ALIGNMENT_CENTER
+	bottom_nav.add_child(nav)
+	make_nav_button(nav, "res://assets/ui/switch_02_cafe_512.png", "首页", func(): switch_scene("cafe"))
+	make_nav_button(nav, "res://assets/ui/badge_06_my_cats.png", "猫咪", func(): switch_scene("house"))
+	make_nav_button(nav, "res://assets/ui/badge_05_breeding.png", "互动", _care_pressed)
+	make_nav_button(nav, "res://assets/ui/badge_01_manager.png", "菜单", _more_pressed)
+
+func hud_panel_style(fill: String, border: String, radius: int) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(fill)
+	style.border_color = Color(border)
+	style.set_border_width_all(2)
+	style.set_corner_radius_all(radius)
+	style.content_margin_left = 12
+	style.content_margin_right = 12
+	style.content_margin_top = 8
+	style.content_margin_bottom = 8
+	return style
+
+func hud_label(value: String, size: int, color: String) -> Label:
+	var node := Label.new()
+	node.text = value
+	node.add_theme_font_size_override("font_size", size)
+	node.add_theme_color_override("font_color", Color(color))
+	return node
+
+func hud_action_badge(path: String, pos: Vector2, dimensions: Vector2, text_value: String, action: Callable) -> Button:
+	var button := Button.new()
+	button.position = pos
+	button.size = dimensions
+	button.text = "\n" + text_value
+	button.add_theme_font_size_override("font_size", 16)
+	button.add_theme_color_override("font_color", Color("#704633"))
+	button.add_theme_stylebox_override("normal", hud_panel_style("#fff2d9", "#d59b69", 18))
+	button.add_theme_stylebox_override("pressed", hud_panel_style("#f4d0a0", "#bc774a", 18))
+	var icon := TextureRect.new()
+	icon.texture = load(path)
+	icon.position = Vector2(10, 0)
+	icon.size = Vector2(dimensions.x - 20, dimensions.y - 30)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	button.add_child(icon)
+	button.pressed.connect(action)
+	top_hud.add_child(button)
+	return button
+
+func make_nav_button(parent: Container, path: String, text_value: String, action: Callable) -> void:
+	var button := Button.new()
+	button.custom_minimum_size = Vector2(166, 116)
+	button.text = text_value
+	button.add_theme_font_size_override("font_size", 19)
+	button.add_theme_color_override("font_color", Color("#6e4937"))
+	button.add_theme_stylebox_override("normal", hud_panel_style("#fff8ed", "#fff8ed", 16))
+	button.add_theme_stylebox_override("pressed", hud_panel_style("#f4dec5", "#d5aa82", 16))
+	var icon := TextureRect.new()
+	icon.texture = load(path)
+	icon.position = Vector2(49, 4)
+	icon.size = Vector2(68, 68)
+	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	button.add_child(icon)
+	button.pressed.connect(action)
+	parent.add_child(button)
 
 func build_art_scene() -> void:
 	art_root = Control.new()
@@ -251,6 +473,7 @@ func build_art_scene() -> void:
 	enter.add_theme_stylebox_override("pressed", _art_button_style("#b97f5b"))
 	enter.pressed.connect(func():
 		logged_in = true
+		top_hud.visible = true
 		login_panel.visible = false
 		art_background.visible = false
 		art_scene.visible = true
@@ -354,13 +577,16 @@ func build_art_buttons() -> void:
 	house_switch.pressed.connect(func() -> void: switch_scene("house"))
 
 func _set_art_buttons_visible(value: bool) -> void:
+	# The old two-row badge bar belongs to the previous layout. The reference HUD
+	# uses fixed side badges and the bottom navigation created by
+	# `build_reference_hud`, so these legacy controls stay hidden.
 	for button in art_icon_buttons:
-		button.visible = value
+		button.visible = false
 	# The two scene switch buttons are created by the art button builder and
 	# remain in the HUD layer. Keep the icon bar visible only after login.
 	for node in hud.get_children():
 		if node is Button and (node.tooltip_text == "猫咖" or node.tooltip_text == "猫舍"):
-			node.visible = value
+			node.visible = false
 
 func set_button_icon(button: Button, path: String, dimensions: Vector2) -> void:
 	# Keep the Button as the hit target and draw the PNG as a transparent child.
@@ -448,7 +674,13 @@ func refresh_ui() -> void:
 		return
 	title_label.text = "🐾 %s" % ("温暖猫舍" if scene_mode == "house" else "阳光猫咖")
 	coins_label.text = "💰 %d 金币" % GameState.coins
-	resource_label.text = "🍖 猫粮 %d    🧸 玩具 %d" % [GameState.food_stock, GameState.toy_uses]
+	# The portrait HUD uses this slot for the live cafe rate. Stock counts stay
+	# available inside the care and shop panels.
+	resource_label.text = "%d 金币 / 分钟" % GameState.cafe_income_per_minute()
+	if is_instance_valid(scene_badge):
+		scene_badge.text = ("阳光猫咖\n点击前往经营" if scene_mode == "cafe" else "温暖猫舍\n点击查看猫咪")
+	if is_instance_valid(collect_income_button):
+		collect_income_button.text = "🪙 %d\n一键迎客" % GameState.cafe_pending
 	# The image scene is the single source of truth for the room presentation.
 	# Existing simulation controls remain available through the fixed badge menu.
 	cat_list.visible = false
@@ -470,7 +702,8 @@ func refresh_ui() -> void:
 	art_scene.visible = true
 	_set_art_buttons_visible(true)
 	for node in zoom_controls:
-		node.visible = true
+		node.visible = false
+	top_hud.visible = logged_in and not feature_panel.visible and not cafe_panel_open
 	care_button.text = "收取收益" if scene_mode == "cafe" else "今日照护"
 	if scene_mode == "cafe":
 		cafe_view.refresh()
@@ -585,6 +818,7 @@ func open_feature_menu() -> void:
 	detail_panel.visible = false
 	cafe_view.modal.hide()
 	cafe_view.visible = false
+	top_hud.visible = false
 	feature_panel.visible = true
 	feature_title.text = "⚙ 功能菜单"
 	feature_body.text = "猫舍等级 %d    猫咖等级 %d\n当前猫咪 %d 只" % [GameState.house_level, GameState.cafe_level, GameState.cats.size()]
@@ -683,6 +917,8 @@ func _feature_cafe() -> void:
 	# overlay so none of the previous cafe functions are lost behind the art.
 	cafe_panel_open = true
 	cafe_view.visible = true
+	top_hud.visible = false
+	cafe_back_button.visible = true
 	if GameState.cafe_slots.has(-1):
 		cafe_view.show_assignment(GameState.cafe_slots.find(-1))
 	else:
