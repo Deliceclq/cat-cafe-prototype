@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'godot-game/**'
+      - 'scripts/build-godot-web.py'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -51,17 +52,11 @@ jobs:
           set -euo pipefail
           godot="$HOME/.local/bin/godot"
           mkdir -p public
-          "$godot" --headless --path godot-game --import --quit
-          # Distinct file names prevent Pages from mixing cached files across releases.
           game="cats-${GITHUB_SHA:0:12}"
-          "$godot" --headless --path godot-game --export-release Web "$PWD/public/$game.html"
-          mv "public/$game.html" public/index.html
-          cp godot-game/assets/ui/scene_badges/coin.png public/paw.png
-          cp godot-game/assets/fonts/OFL.txt public/OFL.txt
-          cp godot-game/web/NOTICE.txt public/NOTICE.txt
-          test -s "public/$game.wasm"
+          python3 scripts/build-godot-web.py --godot "$godot" --output public --name "$game"
+          test -s public/engine-*.wasm
           test -s "public/$game.pck"
-          grep -q "$game.js" public/index.html
+          grep -q "$game.pck" public/index.html
           grep -q '"canvasResizePolicy":0' public/index.html
       - uses: actions/upload-pages-artifact@v5.0.1
         with:

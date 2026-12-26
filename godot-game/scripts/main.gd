@@ -46,6 +46,11 @@ var _needs_tick := 0.0
 var art_root: Control
 var art_background: TextureRect
 var art_scene: TextureRect
+var _room_urls := {}
+var _panoramas := {}
+var _room_request: HTTPRequest
+var _pending_room := ""
+var _enter: Button
 var art_zoom := 1.0
 var _pointers := {}
 var _panning := false
@@ -81,6 +86,11 @@ func _ready() -> void:
 	_notice_timer.timeout.connect(notice_label.hide)
 	add_child(_notice_timer)
 	refresh_ui()
+	if OS.has_feature("web"):
+		var files = JavaScriptBridge.get_interface("catRooms")
+		if files != null:
+			_room_urls = {"cafe": str(files.cafe), "house": str(files.house)}
+			_fetch_panorama("cafe")
 
 func _on_payment(_amount: int, _tip: int, _position: Vector2) -> void:
 	if not logged_in:
@@ -145,6 +155,53 @@ func show_notice(value: String) -> void:
 	notice_label.show()
 	_notice_timer.start(2.0)
 
+func _fetch_panorama(mode: String) -> void:
+	if _room_request or _panoramas.has(mode):
+		return
+	_room_request = HTTPRequest.new()
+	_room_request.timeout = 40.0
+	_room_request.body_size_limit = 8 * 1024 * 1024
+	add_child(_room_request)
+	_room_request.request_completed.connect(_on_panorama.bind(mode))
+	if _room_request.request(_room_urls[mode]) != OK:
+		_on_panorama(-1, 0, [], PackedByteArray(), mode)
+
+func _on_panorama(result: int, code: int, _headers: PackedStringArray, bytes: PackedByteArray, mode: String) -> void:
+	_room_request.queue_free()
+	_room_request = null
+	var image := Image.new()
+	# Don't send truncated files or an HTML error response to the WebP decoder.
+	var complete := result == HTTPRequest.RESULT_SUCCESS and code == 200 and bytes.size() >= 25 \
+		and bytes.decode_u32(4) == bytes.size() - 8 and bytes.slice(8, 16).get_string_from_ascii() == "WEBPVP8L"
+	if complete and image.load_webp_from_buffer(bytes) == OK and image.get_size() == Vector2i(2816, 1584):
+		_panoramas[mode] = ImageTexture.create_from_image(image)
+	if _pending_room != mode:
+		return
+	_pending_room = ""
+	_enter.text = "进入猫咖"
+	_enter.disabled = false
+	if _panoramas.has(mode):
+		_go_to_room(mode)
+	elif logged_in:
+		show_notice("猫舍未加载，请再次点击")
+	else:
+		_enter.text = "重新进入"
+
+func _go_to_room(mode: String) -> void:
+	if not _room_urls.is_empty() and not _panoramas.has(mode):
+		_pending_room = mode
+		if logged_in:
+			show_notice("正在准备猫舍…")
+		else:
+			_enter.text = "加载中…"
+			_enter.disabled = true
+		_fetch_panorama(mode)
+		return
+	logged_in = true
+	switch_scene(mode)
+	if mode == "cafe" and not _room_urls.is_empty():
+		_fetch_panorama("house")
+
 func switch_scene(mode: String) -> void:
 	if mode not in SceneHUD.RIGHT:
 		return
@@ -159,7 +216,7 @@ func switch_scene(mode: String) -> void:
 	cafe_panel_open = false
 	cafe_view.modal.hide()
 	notice_label.hide()
-	art_scene.texture = load(art_assets.cafe if mode == "cafe" else art_assets.cattery)
+	art_scene.texture = _panoramas[mode] if _panoramas.has(mode) else load(art_assets.cafe if mode == "cafe" else art_assets.cattery)
 	art_scene.position = (PORTRAIT_VIEWPORT - PANORAMA_VIEW_SIZE) * .5
 	art_scene.scale = Vector2.ONE
 	art_zoom = 1.0
@@ -188,6 +245,7 @@ func refresh_ui() -> void:
 
 func logout() -> void:
 	GameState.save_game()
+	_pending_room = ""
 	logged_in = false
 	for field in login_panel.find_children("*", "LineEdit", true, false):
 		field.clear()
@@ -196,6 +254,8 @@ func logout() -> void:
 func open_action(key: String) -> void:
 	if not logged_in or _editing or cafe_panel_open or (is_instance_valid(cat_roster) and cat_roster.visible):
 		return
+	# Opening another action cancels a pending switch, never the download.
+	_pending_room = ""
 	_reset_input()
 	notice_label.hide()
 	if key in SceneHUD.RIGHT.cafe and scene_mode != "cafe":
@@ -209,7 +269,7 @@ func open_action(key: String) -> void:
 		GameState.save_game()
 	match key:
 		"switch":
-			switch_scene("house" if scene_mode == "cafe" else "cafe")
+			_go_to_room("house" if scene_mode == "cafe" else "cafe")
 		"cats":
 			_open_cat_menu()
 		"income":
@@ -570,7 +630,6 @@ func build_art_scene() -> void:
 	art_scene.size = PANORAMA_VIEW_SIZE
 	art_scene.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	art_scene.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	art_scene.texture = load(art_assets.cafe)
 	art_scene.mouse_filter = Control.MOUSE_FILTER_PASS
 	art_root.add_child(art_scene)
 	art_scene.gui_input.connect(_art_scene_input)
@@ -607,9 +666,8 @@ func build_art_scene() -> void:
 			entry.mouse_filter = Control.MOUSE_FILTER_STOP
 	else:
 		top_hud.text(cover, "欢迎回到你的温暖猫咖", Rect2(120, 901, 480, 55), 23, Flat.MUTED)
-	var enter := top_hud.button(cover, "EnterCafe", Rect2(132, 957, 456, 98), func():
-		logged_in = true
-		switch_scene("cafe"))
+	var enter := top_hud.button(cover, "EnterCafe", Rect2(132, 957, 456, 98), _go_to_room.bind("cafe"))
+	_enter = enter
 	Flat.skin(enter, Flat.YELLOW, 35, 49)
 	enter.text = "进入猫咖"
 	top_hud.image(enter, Flat.icon("to_cafe"), Rect2(61, 16, 70, 70))

@@ -10,17 +10,15 @@
 
 网页版直接点「进入猫咖」，无需账号。使用支持 WebGL 2 和 WebAssembly 的浏览器。进度通过 Godot 的 `user://` 写入浏览器本地存储。请使用同一个浏览器和设备继续游玩，无痕模式关闭后可能丢失进度。
 
-- GitHub Pages 使用 GitHub Actions 作为发布源。推送 `godot-game/` 或发布工作流的改动到 `main`，或在 Actions 中手动运行 `Publish Godot Web`。工作流校验 Godot 官方二进制包，从工程导出单线程 Web 版本，仅发布导出的文件。构建名带有提交编号，避免新旧资源混用。
-- 本地复现时安装 Godot 4.8 stable 对应版本的导出模板，使用 [Web 预设](export_presets.cfg)。从仓库根目录进入 PowerShell 执行下列命令，打开 [本地试玩](http://127.0.0.1:8060/)。
+GitHub Pages 使用 GitHub Actions 发布。推送 `godot-game/`、[Web 构建脚本](../scripts/build-godot-web.py)或工作流的改动到 `main` 会自动部署，也可以手动运行 `Publish Godot Web`。启动资源包使用提交编号，Godot 引擎和场景图以内容摘要命名，浏览器可以复用未变更的资源。
+
+[Web 预设](export_presets.cfg)排除了旧版徽章、切换图和历史清单。直接从编辑器导出时两张全景图仍在包内。发布脚本会在临时工程中把两张全景图单独导出，直接复用 Godot 4.8 的无损 WebP 数据，不缩放或重新编码。登录页出现后加载猫咖，进入猫咖后加载猫舍。慢网下会保留当前画面，若下载中断，可再次点击进入。更新 Godot 版本时需复核 CTEX 格式和场景分辨率。
+
+本地复现发布包需安装 Python 3.10+ 和 Godot 4.8 stable 对应版本的导出模板。从仓库根目录执行下列命令后，打开 [本地试玩](http://127.0.0.1:8060/)。
 
 ```powershell
-$engine = 'G:\Godot_v4.8-stable_win64_console.exe'
-$site = (New-Item -Force -ItemType Directory -Path build/web).FullName
-& $engine --headless --path godot-game --import --quit
-& $engine --headless --path godot-game --export-release Web "$site/index.html"
-Copy-Item godot-game/assets/ui/scene_badges/coin.png "$site/paw.png"
-Copy-Item godot-game/assets/fonts/OFL.txt, godot-game/web/NOTICE.txt $site
-python -m http.server 8060 --bind 127.0.0.1 --directory $site
+python scripts/build-godot-web.py --godot 'G:\Godot_v4.8-stable_win64_console.exe' --output build/web/site
+python -m http.server 8060 --bind 127.0.0.1 --directory build/web/site
 ```
 
 Web 载入页位于 [web/shell.html](web/shell.html)。[字体](assets/fonts/OFL.txt) 由 Noto Sans SC 按游戏用字精简，加入了原创猫爪字形。新增文案时可用 [web-font.py](../scripts/art/web-font.py) 和原版 NotoSansSC-VF.ttf 重新生成。引擎和第三方许可见 [NOTICE.txt](web/NOTICE.txt)。
@@ -50,9 +48,9 @@ Web 载入页位于 [web/shell.html](web/shell.html)。[字体](assets/fonts/OFL
 
 ## 我的猫咪
 
-点底栏最左边的「我的猫咪」，用窗台两侧的箭头切换猫咪。顶部显示已拥有数量和猫舍容量，立绘下方显示名字、品种、品阶、品质和当前状态。四个圆环分别显示饱腹、健康、心情和亲密度，可直接喂食或陪玩。
+点底栏最左边的「我的猫咪」，左右滑动窗台或点两侧箭头切换猫咪。顶部显示已拥有数量和猫舍容量，立绘下方显示名字、品种、品阶、品质和当前状态。四个圆环分别显示饱腹、健康、心情和亲密度，可直接喂食或陪玩。
 
-底部的头像每行最多五只，超过一行可以上下滑动。点头像或窗台上的立绘打开档案，查看个性和同时存在的状态。点左上角箭头或按 Esc 回到列表。底部显示猫粮库存，「一键喂食」按饱腹从低到高给未吃饱的猫各喂一份。
+点头像只切换当前猫咪，超过五只时可以左右拖动单行头像。点「档案」或窗台上的大图查看个性和状态，档案中也可以横滑切猫。点左上角箭头或按 Esc 返回，保留最后选中的猫。喂食和陪玩后显示实际增加的数值及剩余库存。底部显示猫粮和玩具，「一键喂食」按饱腹从低到高给未吃饱的猫各喂一份。
 
 [新存档截图](../outputs/godot-cat-roster-fresh.png) · [演示存档](../outputs/godot-cat-roster.png) · [橘猫档案](../outputs/godot-cat-profile.png) · [黑白猫档案](../outputs/godot-cat-profile-tux.png) · [八款猫咪形象](../outputs/godot-cats.png)
 
@@ -99,7 +97,7 @@ node scripts/art/cat-roster.cjs --export outputs/roster-art
 - 登录界面和场景使用 720×1280 竖屏逻辑分辨率。单指拖动、双指缩放，桌面端用鼠标拖动和滚轮。Windows 下检查了 360×640 和 1080×1920 窗口的画面，另用 Chrome 在 390×844 模拟触屏环境检查 Web 版的登录、场景切换、猫咪列表、档案、治疗室和商店。尚未验证手机真机。
 - [room_cats.gd](scripts/room_cats.gd) 负责两间房里的自由活动、互动动作和结账提示。上岗猫只在猫咖显示，治疗和派遣中的猫暂时离开房间。猫舍的猫会散步、眨眼、摇尾巴、舔爪或打盹。主场景与店内详情共用同一个 [CafeService](scripts/cafe_service.gd) 实例，客人配对、状态、收入和离线结算都由它处理。
 - [room_paths.gd](scripts/room_paths.gd) 按墙壁、吧台和已保存的家具占地建立可行走区域，给每个座位寻找一对相邻的互动位置。按脚底高度绘制人物、猫和家具，角色经过彼此时可能短暂重叠。
-- [cat_sprite.gd](scripts/cat_sprite.gd) 和 [guest_sprite.gd](scripts/guest_sprite.gd) 分别读取 8 款猫咪和 4 类客人的透明图集。修改 [cat-poses.cjs](../scripts/art/cat-poses.cjs) 后需同时生成列表坐姿和移动图集。每款猫咪有 15 个日常姿势、8 帧行走和 5 帧起身动作，落座时倒序播放起身动作。两张移动图集各有四种猫，每行 10 格，每格 200×184 像素。各帧的脚底锚点为 (92, 162)，按移动距离推进步态。客人动作来自 [cafe-guests.cjs](../scripts/art/cafe-guests.cjs)。
+- [cat_sprite.gd](scripts/cat_sprite.gd) 和 [guest_sprite.gd](scripts/guest_sprite.gd) 分别读取 8 款猫咪和 4 类客人的透明图集。修改 [cat-poses.cjs](../scripts/art/cat-poses.cjs) 后需同时生成列表坐姿和移动图集。每款猫咪有 15 个日常姿势、8 帧行走和 5 帧起身动作，落座时倒序播放起身动作。两张移动图集各有四种猫，每行 10 格，每格 200×184 像素。各帧的脚底锚点为 (92, 162)，按移动距离推进步态。闲逛每秒播放 12～14 帧，落脚时肩膀下沉、摆腿时爪子向胸前收起。客人动作来自 [cafe-guests.cjs](../scripts/art/cafe-guests.cjs)。
 - [room_editor.gd](scripts/room_editor.gd) 负责两套独立布局。进入「家具布局 → 开始装饰」后猫咪暂时隐藏。选取已拥有的家具，拖动查看绿色可放区域或红色冲突区域。保存布局才会写入存档，取消可撤销预览。家具加成仍按已拥有的等级计算，收起家具不扣除加成。
 
 [图标、底栏和界面插画](../outputs/godot-main-icons.zip)由 [flat-hud.cjs](../scripts/art/flat-hud.cjs) 和 [window-art.cjs](../scripts/art/window-art.cjs) 生成。修改后用第一条命令同步刷新图集和区域表。第二条命令将可编辑 SVG 与独立透明 PNG 导出到指定目录。部分 PNG 带有程序生成的奶白描边。
@@ -120,13 +118,13 @@ node scripts/art/room-furniture.cjs
 
 ## 引擎验收
 
-三组测试共 384 项，包含主场景 257 项、猫咪列表 47 项和猫咖 80 项。单独验证主场景时，运行下面的命令，检查 257 项场景切换、按钮边界与重叠、触控、弹窗、选猫、提醒、金币、家具布局、寻路、起身与落座、角色互动行为。
+三组测试共 410 项，包含主场景 257 项、猫咪列表 73 项和猫咖 80 项。单独验证主场景时，运行下面的命令，检查 257 项场景切换、按钮边界与重叠、触控、弹窗、选猫、提醒、金币、家具布局、寻路、起身与落座、角色互动行为。
 
 ```powershell
 .\scripts\verify-godot.ps1 -Godot 'G:\Godot_v4.8-stable_win64_console.exe' -HudOnly
 ```
 
-仅验证猫咪列表时，在仓库根目录执行以下命令。将 `-Godot` 后的路径换成本机控制台版引擎路径。脚本复制一份项目，使用独立存档，运行 47 项模拟触摸、导航、图像匹配、状态和库存检查。
+仅验证猫咪列表时，在仓库根目录执行以下命令。将 `-Godot` 后的路径换成本机控制台版引擎路径。脚本复制一份项目，使用独立存档，运行 73 项模拟触摸、鼠标拖动、横向切猫、导航、图像匹配、状态和库存检查。
 
 ```powershell
 .\scripts\verify-godot.ps1 -Godot 'G:\Godot_v4.8-stable_win64_console.exe' -RosterOnly

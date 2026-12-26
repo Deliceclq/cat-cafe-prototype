@@ -18,8 +18,8 @@ const COLUMNS := 10
 const STAND_TIME := .35
 const TURN_TIME := STAND_TIME / STAND_FRAMES
 const DRAW_SCALE := .91
-# The diagonal ground contact moves by (35.75, 14.875) artwork units per frame.
-const STRIDE := 38.721159 * WALK_FRAMES * .18 * DRAW_SCALE
+# Each planted paw moves back by (34, 16) drawing units per frame.
+const STRIDE := 37.576588 * WALK_FRAMES * .18 * DRAW_SCALE
 
 # Return the part of this frame available for movement after standing up.
 static func prepare_walk(actor: Dictionary, dt: float, dx: float) -> float:

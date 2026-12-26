@@ -175,7 +175,9 @@ func _wander(cat: Dictionary, dt: float) -> void:
 			_stop(cat)
 		Cat.rest(cat, "doze", dt)
 		return
-	if _move(cat, dt, 86.0 + (cat.id % 3) * 6.0):
+	# Match the eight drawn poses to a relaxed 12–14 fps walk at every depth.
+	var pace := (12.0 + int(cat.id) % 3) * Cat.STRIDE / Cat.WALK_FRAMES
+	if _move(cat, dt, pace * _zoom_at(cat.pos)):
 		if cat.route.is_empty():
 			cat.turn += 1
 			cat.pause = _rng.randf_range(2.1, 4.0)

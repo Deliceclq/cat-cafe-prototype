@@ -150,89 +150,85 @@ function sleeping(id,k){
    line(tail,ink,110)+line(tail,tailColor,97)+
    (tabby(id)?line('M236 812 l17 6 M320 835 l14 1',mark,95):'');
 }
-// Eight contact / compression / pass / lift poses for the diagonal walk.
-// Five extra drawings interpolate body, paw and tail positions during the turn.
+// The leading forepaw alternates every four poses. The opposite back paw
+// takes the weight. Coordinates are in drawing units, before atlas scaling.
 const walkCount=8, riseCount=5;
-const tau=Math.PI*2, sin=Math.sin,cos=Math.cos, PI=Math.PI;
-const sat=(x)=>Math.min(1,Math.max(0,x));
-const mix=(a,b,q)=>a+(b-a)*q, ease=x=>.5-.5*cos(Math.PI*sat(x));
+const mix=(a,b,q)=>a+(b-a)*q;
 const arr=(...pairs)=>pairs.map(pair=>pair.join(' ')).join(' ');
+const down=[0,35,2,-19,0,34,1,-19];
+const sways=[-9,-3,7,12,9,3,-7,-12];
+// Ground contacts are 34 right, 16 down per drawing. On the return arc
+// the wrist tucks under the chest before the round toes reach forward.
+const steps=[
+ [68,32,0,-8],[34,16,0,-3],[0,0,0,1],[-34,-16,0,5],
+ [-68,-32,0,10],[-76,-40,26,22],[-27,-9,70,-15],[46,25,66,-18]
+];
 function gait(id,n,r=1){
  const [fur,mark,,sx,sy]=defs[id], tux=id==='tux',pattern=tabby(id),rag=fluffy(id), siam=id==='siam',cal=id==='calico';
- const dark=tux?'18171a':(id==='brit'?'778596':(id==='rag'?'cfbda8':cal?'e2d6c6':pattern?(id==='coon'?'784435':'d5772b'):'ab8d7a'));
- const a=n*tau/walkCount;
- const bounce= r*(14*sin(2*a) + 2.5*cos(2*a)), sway=10*sin(a+.25)*r;
- const hip=[mix(492,359,r)-sway*.8,mix(667,507,r)+bounce*.64-6*r*sin(a)];
- const shoulder=[mix(461,595,r)+sway,mix(535,545,r)+bounce];
- const [hx,hy]=hip, [cx,cy]=shoulder;
- const R=(x,y)=>mix(x,y,r);
+ const farColor=tux?'272326':(id==='brit'?'778596':(id==='rag'?'cfbda8':cal?'e2d6c6':pattern?(id==='coon'?'784435':'d5772b'):'ab8d7a'));
+ const R=(a,b)=>mix(a,b,r),turn=Math.sin(Math.PI*r);
+ const bounce=down[n], sway=sways[n];
+ const hx=R(483,365-sway),hy=R(655,550+bounce*.53);
+ const cx=R(468,594+sway),cy=R(563,593+bounce);
  const tailFur=pointed(id)||cal?mark:fur;
- const tailTipX=mix(876,86+22*sin(a-.7),ease(r)),tailTipY=R(627,279+29*sin(a-.1))-67*sin(PI*r);
- const tailBase=[R(677,hx-33),R(770,hy+27)];
- const tip=[tailTipX,tailTipY];
- const pivot=[R(802,145-10*sin(a)),R(717,372+25*cos(a))-73*sin(PI*r)];
- const s1=[R(754,185),R(781,hy-6)-125*sin(PI*r)],s2=[R(783,155),R(761,483+19*cos(a))-146*sin(PI*r)];
- const s3=[R(821,148-8*sin(a)),R(675,251+29*cos(a))-116*sin(PI*r)],s4=[R(842,92+20*sin(a-.7)),R(639,220+28*sin(a-.1))-125*sin(PI*r)];
- let tailPath='M'+arr(tailBase)+' C'+arr(s1,s2,pivot)+' C'+arr(s3,s4,tip);
- const bush=rag?99:72;
- let tail=line(tailPath,ink,bush)+line(tailPath,tailFur,bush-13);
- if(pattern||cal){
-  const point=(f)=>[0,1].map(j=>pivot[j]*(1-f)**3+3*s3[j]*f*(1-f)**2+3*s4[j]*f*f*(1-f)+tip[j]*f*f*f);
-  tail+=line('M'+arr(point(.03),point(.085))+' M'+arr(point(.49),point(.56)),cal?'ea8d3b':mark,bush-15);
- }
- // Grounded paws travel exactly opposite to the forward displacement of the body.
+ // The tip hooks back toward the rump and follows the hips a beat late.
+ const tx=mix(876,151+[4,-16,-19,0,16,21,7,-6][n],r*r*(3-2*r));
+ const ty=R(627,[235,346,286,253,221,304,282,242][n])+133*turn;
+ const tailPath='M'+arr([R(677,hx-92),R(770,hy-9)])+
+  ' C'+arr([R(800,126),R(795,hy-47)-87*turn],[mix(794,tx+151,r),ty+R(17,27)],[tx+R(-40,69),ty+R(8,-18)])+
+  ' Q'+arr([tx+R(-18,30),ty+R(4,-38)],[tx,ty]);
+ const bush=R(rag?104:65,rag?118:91);
+ let tail=line(tailPath,ink,bush)+line(tailPath,tailFur,bush-16);
+ if(pattern||cal)tail+='<path d="'+tailPath+'" fill="none" stroke="#'+(cal?'ea8d3b':mark)+'" stroke-width="'+(bush-20)+'" stroke-linecap="butt" stroke-dasharray="0 125 36 61 34 900"/>';
+ // The belly curves over the far paws. Near legs merge into the flank:
+ // avoid outlining a full vertical leg up to the shoulder.
+ const left=[hx-R(211,185),hy+8], right=[cx+R(237,166),cy+13];
+ const trunk='M'+arr(left)+' C'+arr([left[0],hy-116],[hx-101,hy-207],[hx+28,hy-207])+
+  ' Q'+arr([cx-51,cy-243],[cx+74,cy-196])+
+  ' C'+arr([right[0]-55,cy-150],[right[0]+7,cy-92],right)+
+  ' C'+arr([right[0]-2,cy+131],[cx+46,cy+R(279,165)],[cx-11,cy+R(279,165)])+
+  ' C'+arr([hx+35,hy+R(204,191)],[left[0]-6,hy+136],left)+'Z';
+ let torso=p(trunk,fur,ink,9);
+ if(pattern&&id!=='gold')torso+=at(hx,hy,p('M-69 -180 Q-45 -81 -11 -71 Q-7 -96 -23 -195 M9 -201 Q37 -105 69 -86 Q72 -103 54 -201 M96 -202 Q116 -138 144 -112 L139 -200',mark));
+ if(cal)torso+=at(hx,hy,p('M-146 -95 Q-104 -178 -29 -187 Q63 -180 44 -73 Q18 16 -120 14 Q-177 -31 -146 -95',mark)+oval(130,-65,70,81,'e3893e'));
+ const bib=rag?'M-153 -131 Q-150 -38 -177 -17 L-155 -18 L-175 17 L-125 1 Q-96 52 -64 65 L-76 87 L-33 81 L-32 72 L10 120 L40 81 L47 94 Q62 68 105 51 L99 30 L136 25 L132 9 L159 15 Q142 -15 143 -35 L161 -24 L145 -146 Q14 -198 -153 -131Z':
+  'M-144 -144 Q-172 -57 -125 3 Q-97 57 -99 104 Q-42 159 18 146 C111 124 162 60 146 -16 L148 -135 Q14 -193 -144 -144Z';
+ const chest=siam?'':at(cx+7*r,cy,p(bib,id==='brit'?'b5bfca':bibColor(id),rag?ink:'none',6),R(1.08,1));
  function limb(front,near){
-   const t=(n+(near?0:4)+(front?0:1.75))%walkCount;
-   const tContact=4.75;
-   const u=sat((t-tContact)/(walkCount-tContact));
-   const swing=sin(u*PI), curl=sin(PI*2*u);
-   const offset=t<tContact?tContact/2-t:-tContact/2+(tContact+1.1)*ease(u)-1.1*u;
-   const lift=(front?99:79)*swing;
+   const [dx,dy,height,angle]=steps[(n+(near?4:0)+(front?0:4))%8];
+   const lift=height*(front?1:.50);
    const x=R(front?(near?411:540):(near?356:634),
-       (front?(near?531:691):(near?262:382)) + 35.75*offset + (front?-6:5)*swing);
+       (front?(near?553:716):(near?238:350))+dx);
    const y=R(front?(near?863:866):(near?833:836),
-       (front?(near?884:832):(near?805:768)) + 14.875*offset-lift)-sin(PI*r)*(front?(near?19:27):(near?24:5));
-   const ax=front?cx+R(near?-63:69,near?-75:67):hx+R(near?-144:142,near?-77:60);
-   const ay=front?cy+R(110,28):hy+R(21,34);
-   const radius=front?60:67;
-   const color=near||r<.45?fur:dark;
-   const kx=front?mix(ax,x,.42)-R(5,30)-r*35*swing:mix(ax,x,.44)+R(0,37)+r*14*swing;
-   const ky=mix(ay,y,.53) - r*14*swing;
-   let limbPath;
-   if(front) limbPath='M'+arr([ax-radius,ay])+' Q'+arr([kx-radius,ky-18],[kx-48,ky+8])+
-       ' Q'+arr([kx-42,ky+41],[x-38,y-7])+' L'+arr([x+38,y-6])+
-       ' Q'+arr([kx+48,ky+27],[kx+47,ky-3])+' Q'+arr([ax+radius-9,ay+79],[ax+radius,ay]);
-   else limbPath='M'+arr([ax-radius,ay])+' C'+arr([ax-85,ay+86],[kx-91,ky+11],[kx-74,ky+28])+
-       ' Q'+arr([x-45,y-46],[x-42,y-9])+' L'+arr([x+37,y-8])+
-       ' C'+arr([x+34,y-54],[kx-1,ky+44],[kx+21,ky+25])+' C'+arr([kx+76,ky-23],[ax+83,ay+59],[ax+radius,ay]);
-   let leg=p(limbPath,color,near&&tux?'353136':ink,near&&tux?5:7);
-   leg+=oval(ax,ay,radius-.25,front?48:65,color);
-   if(siam)leg+=line('M'+arr([mix(x,kx,.25),y-52],[x,y-17]),mark,68);
-   const foot=paw(id,x+(front?4:0),y,(front?1.075:.99)*(near?1:.952),R(near?4:-3,5+curl*19-5*swing));
-   return leg+foot;
+       (front?(near?851:825):(near?720:690))+dy-lift)-turn*(near?14:8);
+   const ax=front?cx+R(near?-64:70,near?-101:77):hx+R(near?-135:139,near?-102:21);
+   const ay=front?cy+R(117,37):hy+R(40,43);
+   const knee=mix(ax,x,.51)+(front?-13-15*lift/83:22)*r;
+   const ky=mix(ay,y,.54);
+   const w=R(56,front?75:79);
+   const foot=R(49,front?58:55)*(near?1:.96);
+   const color=near||r<.4?fur:farColor;
+   const edge=tux&&near?'31292b':ink;
+   const shape='M'+arr([ax-w,ay])+
+    ' C'+arr([ax-w-6,ky-28],[knee-w,ky],[x-foot,y-6])+
+    ' C'+arr([x-foot,y+54],[x+foot,y+51],[x+foot,y-7])+
+    ' C'+arr([x+foot,ky+19],[knee+w+8,ky-22],[ax+w,ay-3]);
+   const leg=p(shape,color,edge,tux&&near?5:10);
+   // A continuous rounded sock rather than a small separate oval shoe.
+   const mitten='M'+arr([-foot,-7])+' C'+arr([-foot,-64],[foot,-67],[foot,-7])+
+     ' C'+arr([foot,53],[-foot,54],[-foot,-7])+'Z';
+   const sock=at(x,y,p(mitten,toes(id),ink,9)+
+      line('M-17 14 Q-18 26 -12 35 M13 13 Q12 23 19 34',siam?'36251e':'bba193',4.7),1,R(0,angle));
+   return leg+oval(ax,ay-4,w-1,40,color)+sock;
  }
- const sideL=[hx-R(215,161),hy+13],sideR=[cx+R(250,165),cy+13];
- let trunk='M'+arr(sideL)+' C'+arr([hx-R(217,158),hy-R(120,135)],[hx-R(99,67),hy-R(234,192)],[hx+23,hy-R(249,192)])+
-  ' Q'+arr([cx-48,cy-R(173,208)],[cx+74,cy-R(167,190)])+
-  ' C'+arr([cx+159,cy-150],[sideR[0]+7,cy-92],sideR)+
-  ' C'+arr([sideR[0]-2,cy+R(311,136)],[cx+50,cy+R(285,174)],[cx-6,cy+R(285,174)])+
-  ' Q'+arr([hx+15,hy+R(186,204)],[hx-76,hy+R(169,171)])+
-  ' Q'+arr([sideL[0]-6,hy+114],sideL)+'Z';
- let torso=p(trunk,fur,ink,7.25);
- if(pattern&&id!=='gold'){
-   torso+=at(hx,hy,p('M-73 -164 Q-43 -60 -16 -54 Q-8 -63 -28 -184 M10 -187 Q21 -94 59 -74 Q63 -91 54 -185 M89 -181 Q104 -102 133 -102 L136 -178',mark));
- }
- if(cal) torso+=at(hx,hy,p('M-135 -86 Q-112 -151 -32 -177 Q56 -153 50 -67 Q30 36 -117 43 Q-170 -9 -135 -86',mark)+oval(133,-11,67,96,'e3893e'));
- const bib=rag?'M-155 -129 Q-140 -59 -185 -25 L-153 -29 L-162 7 L-128 -7 Q-99 47 -67 60 L-77 81 L-33 78 L-30 67 L11 104 L40 70 L47 88 Q62 58 105 46 L99 30 L136 25 L132 9 L159 15 Q142 -15 143 -35 L161 -24 L145 -146 Q14 -198 -155 -129Z':'M-153 -135 Q-170 -24 -84 53 Q-43 90 -15 128 L-9 121 L12 155 L26 129 L33 138 Q37 103 87 66 Q171 12 142 -143 Q27 -217 -153 -135Z';
- const chest=siam?'':at(cx+24*r,cy,p(bib,id==='brit'?'b5bfca':bibColor(id),rag?ink:'none',5));
- const nod= r*(8*sin(2*a-.64)+2*cos(a));
- const aim=r<1?6:0;
- const face=at(R(0,158)+sway*.75,R(0,66)+nod+14*sin(Math.PI*r),head(id,{tilt:1.8*r+1.55*r*sin(a-.45)-2.5*sin(Math.PI*r),look:aim+9*r}));
- const farFront=limb(true,false), farBack=limb(false,false);
- // Before the shoulders have turned, keep the lower far foreleg in front of the chest.
+ const nod=R(0,[0,31,-4,-18,0,30,-3,-17][n]);
+ const face=at(R(461,620+sway*.65),R(318,418)+nod+8*turn,
+   at(-461,-318,head(id,{side:r>.5,look:4*r,tilt:1.3*r+sway*.09*r-2*turn})),R(1,1.09));
+ const far=limb(true,false);
  const heel='heel-'+id+'-'+Math.round(r*(riseCount+1));
- const liftPaw=r<.4?'<defs><clipPath id="'+heel+'"><rect x="0" y="'+R(733,779)+'" width="820" height="155"/></clipPath></defs><g clip-path="url(#'+heel+')">'+farFront+'</g>':'';
- return around(tail+farBack+farFront+torso+liftPaw+limb(false,true)+limb(true,true)+chest+face,470,899,0,sx,sy);
+ const shoe=r<.48?'<defs><clipPath id="'+heel+'"><rect x="0" y="765" width="824" height="185"/></clipPath></defs><g clip-path="url(#'+heel+')">'+far+'</g>':'';
+ return around(tail+limb(false,false)+far+torso+chest+limb(false,true)+limb(true,true)+
+   shoe+face,470,899,0,sx,sy);
 }
 const frames=[...Array.from({length:4},(_,k)=>['sit',k]),['blink',0],['doze',0],['doze',1],
  ...Array.from({length:4},(_,k)=>['groom',k]),...Array.from({length:4},(_,k)=>['pet',k]),

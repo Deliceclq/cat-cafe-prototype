@@ -42,6 +42,15 @@
   <script src="$GODOT_URL"></script>
   <script>
     const config = $GODOT_CONFIG;
+    // The optimized build supplies independently cacheable lossless panoramas.
+    // A standard export from the editor keeps both textures inside its PCK.
+    const roomFiles = null;
+    if (roomFiles) {
+      window.catRooms = {
+        cafe: new URL(roomFiles.cafe, location.href).href,
+        house: new URL(roomFiles.house, location.href).href
+      };
+    }
     const loader = document.getElementById('loader');
     const bar = document.getElementById('bar');
     const message = document.getElementById('message');
