@@ -2,7 +2,6 @@ extends Node2D
 
 const Flat = preload("res://scripts/flat_ui.gd")
 const CafeServiceScript = preload("res://scripts/cafe_service.gd")
-const CafeViewScript = preload("res://scripts/cafe_view.gd")
 const CatRosterScript = preload("res://scripts/cat_roster.gd")
 const SceneHUD = preload("res://scripts/scene_hud.gd")
 const HouseActions = preload("res://scripts/house_actions.gd")
@@ -20,9 +19,6 @@ var bottom_nav: Control
 var login_panel: PanelContainer
 var logged_in := false
 var cafe_service := CafeServiceScript.new()
-var cafe_view := CafeViewScript.new()
-var cafe_back_button: Button
-var cafe_panel_open := false
 var cat_roster: CatRosterScript
 var house_actions := HouseActions.new()
 var cafe_actions := CafeActions.new()
@@ -75,7 +71,6 @@ func _ready() -> void:
 	editor.hint.connect(show_notice)
 	editor.focus_requested.connect(_center_item)
 	editor.setup(scene_mode, GameState.room_layouts[scene_mode])
-	_build_live_view()
 	_build_panel()
 	_build_toolbar()
 	notice_label = top_hud.text(hud, "", Rect2(58, 143, 604, 62), 23, Flat.PAPER)
@@ -213,8 +208,6 @@ func switch_scene(mode: String) -> void:
 	_reset_input()
 	_page = ""
 	feature_panel.hide()
-	cafe_panel_open = false
-	cafe_view.modal.hide()
 	notice_label.hide()
 	art_scene.texture = _panoramas[mode] if _panoramas.has(mode) else load(art_assets.cafe if mode == "cafe" else art_assets.cattery)
 	art_scene.position = (PORTRAIT_VIEWPORT - PANORAMA_VIEW_SIZE) * .5
@@ -229,19 +222,15 @@ func refresh_ui() -> void:
 	login_panel.visible = not logged_in
 	art_background.visible = not logged_in
 	art_scene.visible = logged_in
-	cafe_view.visible = logged_in and cafe_panel_open and scene_mode == "cafe"
-	cafe_back_button.visible = cafe_view.visible
-	top_hud.visible = logged_in and not cafe_panel_open and not _editing
+	top_hud.visible = logged_in and not _editing
 	if not logged_in:
 		return
-	room_cats.visible = not _editing and not cafe_view.visible
+	room_cats.visible = not _editing
 	if not _editing:
 		room_cats.refresh(scene_mode, editor.furnishings())
 	top_hud.refresh(scene_mode, house_actions.care_count(), house_actions.market_free(), common_actions.task_ready(), _notices)
 	if is_instance_valid(cat_roster) and cat_roster.visible:
 		cat_roster.refresh()
-	if cafe_view.visible:
-		cafe_view.refresh()
 
 func logout() -> void:
 	GameState.save_game()
@@ -252,7 +241,7 @@ func logout() -> void:
 	switch_scene("cafe")
 
 func open_action(key: String) -> void:
-	if not logged_in or _editing or cafe_panel_open or (is_instance_valid(cat_roster) and cat_roster.visible):
+	if not logged_in or _editing or (is_instance_valid(cat_roster) and cat_roster.visible):
 		return
 	# Opening another action cancels a pending switch, never the download.
 	_pending_room = ""
@@ -299,33 +288,6 @@ func _open_cat_menu() -> void:
 func open_cat_profile(id: int) -> void:
 	_open_cat_menu()
 	cat_roster.show_profile(id)
-
-func _build_live_view() -> void:
-	cafe_view.name = "CafeView"
-	cafe_view.auto_show_report = false
-	cafe_view.service = cafe_service
-	cafe_view.position = Vector2.ZERO
-	cafe_view.notice.connect(show_notice)
-	cafe_view.economy_changed.connect(refresh_ui)
-	hud.add_child(cafe_view)
-	cafe_back_button = top_hud.button(hud, "CafeBackToRoom", Rect2(15, 24, 191, 86), _leave_cafe)
-	Flat.skin(cafe_back_button, Flat.SOFT, 23, 43)
-	cafe_back_button.icon = Flat.icon("back")
-	cafe_back_button.expand_icon = true
-	cafe_back_button.add_theme_constant_override("icon_max_width", 48)
-	cafe_back_button.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-	cafe_back_button.text = "返回场景"
-
-func _feature_cafe() -> void:
-	_close_page()
-	cafe_panel_open = true
-	cafe_view.modal.hide()
-	refresh_ui()
-
-func _leave_cafe() -> void:
-	cafe_panel_open = false
-	cafe_view.modal.hide()
-	refresh_ui()
 
 func _build_panel() -> void:
 	feature_panel.name = "FeaturePanel"
@@ -545,7 +507,7 @@ func _reset_input() -> void:
 	_panning = false
 
 func _art_scene_input(event: InputEvent) -> void:
-	if not logged_in or cafe_panel_open or feature_panel.visible or editor.active_drag() or (is_instance_valid(cat_roster) and cat_roster.visible):
+	if not logged_in or feature_panel.visible or editor.active_drag() or (is_instance_valid(cat_roster) and cat_roster.visible):
 		_reset_input()
 		return
 	# The panorama moves beneath the pointer. Convert its local coordinates back
@@ -595,8 +557,6 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		_end_decor(false)
 	elif feature_panel.visible:
 		_close_page()
-	elif cafe_panel_open:
-		_leave_cafe()
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:

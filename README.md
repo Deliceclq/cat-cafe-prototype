@@ -1,20 +1,20 @@
 # 猫舍猫咖
 
-**[在线游玩 Godot 版](https://deliceclq.github.io/cat-cafe-prototype/)** · [主界面预览](outputs/godot-main-pair.png) · [猫咖高清图](outputs/godot-main-cafe.png) · [猫舍高清图](outputs/godot-main-house.png) · [更新日志](CHANGELOG.md)
+**[在线游玩 Godot 版](https://deliceclq.github.io/cat-cafe-prototype/)** · [工程预览](outputs/sumi-rooms.png) · [猫咖与猫舍实录](outputs/sumi-in-game.gif) · [更新日志](CHANGELOG.md)
 
 用支持 WebGL 2 的现代浏览器打开链接，点「进入猫咖」即可开始。手机竖屏游玩，左右拖动画面、双指缩放。进度保存在当前浏览器的本地存储中，清理站点数据会删除存档。不同设备和旧版原型的进度独立。
 
 ## Godot 游戏工程
 
-![猫咖和猫舍主界面，使用演示存档截图](outputs/godot-main-pair.png)
+![猫咖、猫舍和窗台，使用本地演示存档截图](outputs/sumi-rooms.png)
 
 在「我的猫咪」左右滑动窗台切猫，点底部头像也能直接选中。可以在当前页喂食、陪玩，点「档案」或大图看详细信息。新版登录页、双场景、经营和照护页面共用一套日系绘本风的图标与插画。
 
-![我的猫咪、猫咪档案、经营、商店、繁育、任务和宠物市场等界面，来自桌面版演示存档](outputs/godot-ui-preview.png)
+![猫咪图鉴、宠物市场和猫咖管理](outputs/sumi-menus.png)
 
-猫咪在猫舍会自由走动、舔爪、摇尾巴或蜷起来打盹。在猫咖，它们会靠近客人接受抚摸或拍照。新版步态使用弯曲的短腿、圆爪和随落脚起伏的肩膀，闲逛时每秒播放 12～14 帧。
+猫咪在猫舍会自由走动、舔爪、摇尾巴或蜷起来打盹。它们还会伸懒腰、歪头张望和追尾巴，每只猫独立选择休息动作。上岗后，猫咪会优先接待客人。猫咖管理可直接查看在店和等位人数、客座及上岗情况。
 
-[八款猫咪形象](outputs/godot-cats.png) · [猫舍走动实录](outputs/godot-walk8-house.gif) · [步态特写](outputs/godot-walk8-detail.gif)
+[13 款猫咪形象](outputs/sumi-coats.png) · [三种新动作](outputs/sumi-actions.gif) · [客人摸猫](outputs/sumi-petting.gif)
 
 在猫咖安排猫咪上岗、调整菜单、宣传和收取收益。切换猫舍后可以照护、治疗和派遣猫咪，也可以逛宠物市场、领养流浪猫。两个场景的家具可以分别摆放、预览和保存。底部导航可以打开我的猫咪、繁育、任务和商店。
 

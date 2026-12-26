@@ -260,7 +260,9 @@ func _tap(control: Control) -> void:
 	up.position = position
 	up.pressed = false
 	get_viewport().push_input(up, true)
-	await get_tree().process_frame
+	# Let the newly opened sheet finish wrapping text and fitting its scroll area.
+	for frame in 3:
+		await get_tree().process_frame
 
 func _capture(filename: String) -> void:
 	if capture_dir.is_empty():
@@ -293,32 +295,41 @@ func _restart_and_ui() -> void:
 	var main = load("res://main.tscn").instantiate()
 	get_tree().root.add_child(main)
 	main.set_process(false)
-	var view: Control = main.cafe_view
+	var room = main.room_cats
+	var actions: VBoxContainer = main.feature_actions
+	var buttons: Dictionary = main.top_hud.buttons
+	var close: Button = main.feature_panel.find_child("CloseFeature", true, false)
 	var service = main.cafe_service
 	await _tap(main.login_panel.find_children("*", "Button", true, false)[0])
 	check(main.top_hud.buttons.report.get_node("Hint").is_visible_in_tree(), "an unread offline report lights up the cafe shortcut after login")
 	await _tap(main.top_hud.buttons.report)
 	check(main._page == "report" and main.feature_panel.visible, "the report shortcut opens the offline report")
-	await _tap(main.feature_panel.find_child("CloseFeature", true, false))
-	await _tap(main.top_hud.buttons.cafe)
-	await get_tree().process_frame
-	await get_tree().process_frame
-	await _tap(main.feature_actions.get_child(1))
-	check(view.visible, "cafe management opens the live customer view")
+	await _tap(close)
+	await _tap(buttons.cafe)
+	check(main._page == "cafe" and room.is_visible_in_tree() and not actions.get_children().any(
+		func(node): return node is Button and node.text.contains("查看店内客人")),
+		"management keeps the live cafe in place with no duplicate visitor screen")
 	check(state.cafe_pending > 17 and int(state.cafe_operation["last_report"]["served"]) > 0, "restart settles elapsed time into pending revenue")
-	view.modal.hide()
-	await get_tree().process_frame
-	await _tap(view.toggle_button)
+	check(main.feature_body.text.contains("上岗 2 / 3") and main.feature_body.text.contains("在店 0 人")
+		and main.feature_body.text.contains("等位 0 人") and main.feature_body.text.contains("客座 2 个"),
+		"management shows staffing, live visits, queue and seat capacity")
+	await _tap(actions.get_node("CafeToggle"))
 	check(not bool(state.cafe_operation["is_open"]), "visible open/rest control is connected")
-	await _tap(view.toggle_button)
+	await _tap(actions.get_node("CafeToggle"))
 	check(bool(state.cafe_operation["is_open"]), "touch input can reopen the cafe")
-	view.menu_select.item_selected.emit(2)
+	main._process(2.0)
+	check(service.customers.size() == 1 and main.feature_body.text.contains("在店 1 人"),
+		"live occupancy updates while management stays open")
+	await _capture("cafe-management.png")
+	await _tap(close)
+	await _tap(buttons.menu)
+	await _tap(actions.get_child(2))
 	check(state.cafe_operation["menu"] == "cat_theme", "visible menu selector changes the operating menu")
-	view.show_promotions()
-	var promotion: Button = view.modal_content.get_node("CafePromo_photo_day")
-	promotion.pressed.emit()
+	await _tap(close)
+	await _tap(buttons.promo)
+	await _tap(actions.get_child(1))
 	check(state.cafe_operation["promotion"] == "photo_day", "visible promotion button starts a paid activity")
-	view.modal.hide()
+	await _tap(close)
 	main.set_process(true)
 	var found_interaction := false
 	for frame in 600:
@@ -330,28 +341,23 @@ func _restart_and_ui() -> void:
 		if found_interaction:
 			break
 	main.set_process(false)
-	view.refresh()
 	check(found_interaction, "native scene receives a real interacting guest and cat")
-	var scene_id: int = view.scene_view.get_instance_id()
+	var scene_id: int = room.get_instance_id()
 	main.refresh_ui()
 	main.refresh_ui()
-	check(view.scene_view.get_instance_id() == scene_id, "HUD refresh preserves the live cafe scene")
-	check(view.collect_button.get_global_rect().end.x <= 720 and view.collect_button.get_global_rect().end.y <= 1140, "primary cafe controls fit the portrait viewport")
-	await get_tree().process_frame
-	await _tap(view.get_node("CafeReport"))
-	check(view.modal.visible and view.modal_title.text == "猫咖营业报告", "touching report opens the actual report panel")
-	view.modal.hide()
-	if not capture_dir.is_empty():
-		await _capture("cafe-live.png")
-		view.show_report()
-		await _capture("cafe-report.png")
-		view.modal.hide()
+	check(main.room_cats.get_instance_id() == scene_id, "HUD refresh preserves the live cafe scene")
+	check(buttons.income.get_global_rect().end.x <= 720 and buttons.income.get_global_rect().end.y <= 1140, "primary cafe controls fit the portrait viewport")
+	await _capture("cafe-live.png")
+	await _tap(buttons.report)
+	check(main.feature_panel.visible and main.feature_title.text == "营业报告", "touching report opens the actual report panel")
+	await _capture("cafe-report.png")
+	await _tap(close)
 	var pending: int = state.cafe_pending
 	var coins: int = state.coins
-	await _tap(view.collect_button)
+	await _tap(buttons.income)
 	check(state.coins == coins + pending and state.cafe_pending == 0, "visible collect control transfers revenue exactly once")
-	view.show_cat(1)
-	view.modal_content.get_node("CafeRemoveCat").pressed.emit()
+	await _tap(buttons.shift)
+	await _tap(actions.get_node("CafeSlot0"))
 	check(not state.get_cat(1)["at_cafe"] and not service.cat_actors.has(1), "visible cat removal releases its scene actor")
 	main.queue_free()
 
@@ -382,23 +388,26 @@ func _recovery_and_ui() -> void:
 	var legacy_report: Dictionary = state.cafe_operation.last_report
 	var main = load("res://main.tscn").instantiate()
 	get_tree().root.add_child(main)
-	var view: Control = main.cafe_view
+	var room = main.room_cats
+	var actions: VBoxContainer = main.feature_actions
+	var buttons: Dictionary = main.top_hud.buttons
+	var close: Button = main.feature_panel.find_child("CloseFeature", true, false)
 	var service = main.cafe_service
 	await get_tree().process_frame
 	await _tap(main.login_panel.find_children("*", "Button", true, false)[0])
-	await _tap(main.top_hud.buttons.cafe)
-	await get_tree().process_frame
-	await get_tree().process_frame
-	await _tap(main.feature_actions.get_child(1))
+	await _tap(buttons.cafe)
 	check(state.cafe_slots == [-1, -1, -1] and state.cats.all(func(cat: Dictionary) -> bool: return cat.sick and not cat.at_cafe), "stale sick slots are cleared without silently curing or assigning any cat")
 	check(service.cat_actors.is_empty() and service.customers.is_empty() and state.cafe_pending == pending, "an unstaffed save does not generate offline visitors or money")
-	check(view.shift_button.is_visible_in_tree() and not view.modal.visible and view.shift_button.text.contains("治疗团子"), "a visible treatment action replaces the empty shop and is not obscured by an empty report")
-	check(not view.roster.get_child(0).text.contains("团子"), "the roster does not claim that the sick cat is working")
+	var quick: Button = actions.get_node("CafeQuickShift")
+	check(quick.is_visible_in_tree() and quick.text.contains("治疗团子"), "a visible treatment action replaces the empty shop and is not obscured by an empty report")
+	check(main.feature_body.text.contains("上岗 0 / 3") and room._visible_cats.is_empty(), "the roster does not claim that the sick cat is working")
 	await _capture("cafe-recovery.png")
-	await _tap(view.shift_button)
+	await _tap(quick)
 	check(state.get_cat(2).at_cafe and not state.get_cat(2).sick and state.cafe_slots[0] == 2 and state.treatment_slots.is_empty(), "one touch completes treatment and puts the selected cat on duty")
 	check(state.coins == cash and state.food_stock == food and state.get_cat(1).sick and state.get_cat(3).sick, "recovery preserves coins, food and the other cats")
-	check(service.cat_actors.has(2) and not view.shift_button.visible and view.roster.get_child(0).text.contains("团子"), "active actor, roster and recovery prompt agree after the touch")
+	check(service.cat_actors.has(2) and not actions.has_node("CafeQuickShift") and main.feature_body.text.contains("上岗 1 / 3"),
+		"active actor, roster and recovery prompt agree after the touch")
+	await _tap(close)
 
 	# Leave main._process enabled: both the simulation and the drawing loop must run.
 	var start_clock: float = service.clock
@@ -409,14 +418,17 @@ func _recovery_and_ui() -> void:
 		if service.customers.is_empty():
 			continue
 		var guest: Dictionary = service.customers[0]
-		var drawn: Dictionary = view.scene_view.drawn_positions
-		if first_guest < 0 and drawn.has("guest-%d" % int(guest.id)) and drawn.has("cat-2"):
+		var visitor: Dictionary = room._guests.get(guest.id, {})
+		if visitor.is_empty() or room._visible_cats.is_empty() or not room.is_visible_in_tree():
+			continue
+		var cat: Dictionary = room._visible_cats[0]
+		if first_guest < 0 and cat.id == 2:
 			first_guest = service.clock - start_clock
-		if not met_cat and guest.state == "interacting" and float(guest.timer) < 3.5:
+		if not met_cat and guest.state == "interacting" and cat.action == "pet" and visitor.action == "pet":
 			met_cat = true
-			var cat_pos: Vector2 = drawn["cat-2"]
-			var guest_pos: Vector2 = drawn["guest-%d" % int(guest.id)]
-			check(cat_pos.distance_to(guest_pos + Room.CAT_OFFSET) < 2.0 and guest_pos.x - cat_pos.x >= 85, "rendered actors meet side by side without covering one another")
+			var offset: Vector2 = cat.pos - visitor.pos
+			check(cat.partner == guest.id and absf(offset.y) < 2 and absf(offset.x) >= 85 and absf(offset.x) < 108,
+				"rendered actors meet side by side without covering one another")
 			await _capture("cafe-recovered.png")
 		if not service.completed.is_empty():
 			break
@@ -427,24 +439,26 @@ func _recovery_and_ui() -> void:
 	stores.append(restored)
 	restored.load_game()
 	check(restored.cafe_slots[0] == 2 and restored.get_cat(2).at_cafe and not restored.get_cat(2).sick, "recovery is saved and remains valid on reload")
-	await _tap(view.roster.get_child(0))
-	await _tap(view.modal_content.get_node("CafeFeed"))
+	await _tap(buttons.shift)
+	await _tap(actions.get_node("CafeFeed2"))
 	check(state.food_stock == food - 1 and state.get_cat(2).satiety >= 15, "the working cat can be fed without leaving the cafe")
 	var cleaning_price: int = state.cleaning_cost()
-	await _tap(view.modal_content.get_node("CafeClean"))
+	await _tap(actions.get_node("CafeClean"))
 	check(state.room_cleanliness == 100 and state.coins == cash - cleaning_price, "cleaning is a separate explicit purchase at the displayed price")
-	view.modal.hide()
+	check(not actions.has_node("CafeFeed2") and not actions.has_node("CafeClean"), "care shortcuts disappear when conditions recover")
+	await _tap(close)
 	state.cafe_operation.last_report = legacy_report
-	await _tap(view.get_node("CafeReport"))
-	check(view.modal.visible and view.modal_content.get_child_count() >= 6, "legacy reports without sales and satisfaction fields can be opened")
-	view.modal.hide()
-	await _tap(view.roster.get_child(1))
-	await _tap(view.modal_content.get_node("CafeAssign1"))
+	await _tap(buttons.report)
+	check(main.feature_panel.visible and actions.get_child(1).text.contains("42 金币"), "legacy reports without sales and satisfaction fields can be opened")
+	await _tap(close)
+	await _tap(buttons.shift)
+	await _tap(actions.get_node("CafeSlot1"))
+	await _tap(actions.get_node("CafeAssign1"))
 	check(state.cafe_slots[1] == 1 and service.cat_actors.has(1) and service.cat_actors.has(2), "an empty roster slot offers treatment for another sick cat")
 	main.switch_scene("house")
 	await get_tree().process_frame
 	main.switch_scene("cafe")
-	main._feature_cafe()
 	await get_tree().process_frame
-	check(view.scene_view.drawn_positions.has("cat-2") and not view.shift_button.visible, "returning from the house shows the recovered cat and the active shift")
+	check(room.is_visible_in_tree() and room._visible_cats.any(func(cat): return cat.id == 2)
+		and not main.feature_panel.visible, "returning from the house shows the recovered cat and the active shift")
 	main.queue_free()

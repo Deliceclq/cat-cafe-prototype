@@ -9,6 +9,8 @@ const COATS := {
 	"英短": "brit", "蓝猫": "brit", "布偶": "rag", "橘猫": "orange", "橘狸": "orange",
 	"暹罗": "siam", "缅因": "coon", "金渐层": "gold", "三花": "calico",
 	"奶牛": "tux", "黑白": "tux", "燕尾服": "tux",
+	"银渐层": "silver", "孟加拉": "bengal", "玳瑁": "tortie",
+	"临清狮子": "lion", "土耳其梵": "van",
 }
 const QUALITIES := ["普通", "良好", "稀有", "臻品", "传说"]
 const UI := preload("res://scripts/flat_ui.gd")
@@ -519,8 +521,8 @@ func _draw_selected(cat: Dictionary, states: Array) -> void:
 	_clear(_stats)
 	var coat := coat_for(cat)
 	_art(_portrait_art, _tex(coat), Rect2(7, 27, 418, 423))
-	_icon(_portrait_art, "shine", 100, 94, 39)
-	_icon(_portrait_art, "heart_note", 357, 61, 116).name = "HeartNote"
+	_icon(_portrait_art, "shine", 50, 94, 39)
+	_icon(_portrait_art, "heart_note", 385, 61, 116).name = "HeartNote"
 	var title := str(cat.name)
 	var viewing := _profile.visible
 	if viewing:

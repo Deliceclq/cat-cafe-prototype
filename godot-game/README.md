@@ -27,9 +27,7 @@ Web 载入页位于 [web/shell.html](web/shell.html)。[字体](assets/fonts/OFL
 
 ## 场景入口
 
-[两间房的主界面](../outputs/godot-main-pair.png) · [猫咖高清图](../outputs/godot-main-cafe.png) · [猫舍高清图](../outputs/godot-main-house.png) · [图标素材包](../outputs/godot-main-icons.zip)
-
-[新版界面预览](../outputs/godot-ui-preview.png) · [猫舍实录](../outputs/godot-walk8-house.gif) · [步态特写](../outputs/godot-walk8-detail.gif)
+[猫咖、猫舍与窗台](../outputs/sumi-rooms.png) · [两间房实录](../outputs/sumi-in-game.gif) · [客人互动](../outputs/sumi-petting.gif) · [图标素材包](../outputs/godot-main-icons.zip)
 
 主界面及功能预览使用独立演示存档，桌面版的账号输入区在 Web 版中隐藏。登录页、快捷入口、经营详情、猫咪档案与功能弹窗共用一套扁平插画和图标，弹窗样式由 [flat_ui.gd](scripts/flat_ui.gd) 统一管理。
 
@@ -46,7 +44,7 @@ Web 载入页位于 [web/shell.html](web/shell.html)。[字体](assets/fonts/OFL
 
 两侧的小箭头可单独收起或展开一列，设置会写入存档。店长设置里可关闭角标提醒。事件列表用于处理邀请，营业报告记录客流和收入。任务页可领取每日喂食、陪玩以及每周收取收益的奖励。
 
-猫咖管理可扩张营业位、暂停迎客，点击「查看店内客人」可查看座位、顾客状态和当班猫咪详情。猫舍管理可以升级容量。繁育需手选两只猫并确认，每条派遣路线手选一至三只。今日照护可一键喂食，点击需要照护的猫可以进入档案。
+猫咖管理直接显示营业状态、上岗数量、在店人数、等位人数和客座数。可暂停迎客、恢复营业或扩张，关闭面板就能继续看客人互动。猫舍管理可以升级容量。繁育需手选两只猫并确认，每条派遣路线手选一至三只。今日照护可一键喂食，点击需要照护的猫可以进入档案。
 
 ## 我的猫咪
 
@@ -54,29 +52,29 @@ Web 载入页位于 [web/shell.html](web/shell.html)。[字体](assets/fonts/OFL
 
 点头像只切换当前猫咪，超过五只时可以左右拖动单行头像。点「档案」或窗台上的大图查看个性和状态，档案中也可以横滑切猫。点左上角箭头或按 Esc 返回，保留最后选中的猫。喂食和陪玩后显示实际增加的数值及剩余库存。底部显示猫粮和玩具，「一键喂食」按饱腹从低到高给未吃饱的猫各喂一份。
 
-[新存档截图](../outputs/godot-cat-roster-fresh.png) · [演示存档](../outputs/godot-cat-roster.png) · [橘猫档案](../outputs/godot-cat-profile.png) · [黑白猫档案](../outputs/godot-cat-profile-tux.png) · [八款猫咪形象](../outputs/godot-cats.png)
+[13 款猫咪形象](../outputs/sumi-coats.png) · [新动作演示](../outputs/sumi-actions.gif) · [图鉴、市场与猫咖管理](../outputs/sumi-menus.png)
 
-界面由 [cat_roster.gd](scripts/cat_roster.gd) 创建。美术源文件为 [cat-roster.cjs](../scripts/art/cat-roster.cjs)，高清立绘图集与区域表位于 `assets/ui/cat_roster/`，每张立绘占 651×660 像素。图鉴按当前拥有的猫咪点亮八种形象，尚未拥有的品种显示黑色剪影。流浪猫救助也可能出现奶牛猫和三花。
+界面由 [cat_roster.gd](scripts/cat_roster.gd) 创建。图鉴、市场和流浪猫救助共用 [game_state.gd](scripts/game_state.gd) 的 13 种猫名单，含银渐层、孟加拉豹猫、玳瑁猫、临清狮子猫和土耳其梵猫。图鉴按当前拥有的品种点亮，未拥有的品种显示黑色剪影。市场每天按日期打乱品种顺序，每批 6 只，当天相邻两批的品种不重复。新生猫继承父母一方的品种。
 
-正常运行游戏只需 Godot。[猫咪与客人素材包](../outputs/cat-roster-art.zip)包含猫咪坐姿、动作图集和绘图脚本。重新生成美术时，在已安装 Node.js 22 和 sharp 0.35.5 的环境下从仓库根目录运行以下命令。前三条更新工程图集，最后一条单独导出坐姿和旧版界面组件的透明 PNG 和可编辑 SVG。
+### 重新生成猫咪素材
+
+游戏运行时只需要 Godot。猫咪使用 [Blender 模型](../scripts/art/sumi/Sumi.blend) 预渲染的透明 2D 图集。姿势由 [render.py](../scripts/art/sumi/render.py) 生成，毛色、表情与区域表由 [pack.py](../scripts/art/sumi/pack.py) 生成。外轮廓沿用模型本身的透明边缘，保留毛色中的白色花纹。每张窗台立绘占 651×660 像素。
+
+如需重新制作，使用 Blender 4.5 和装有 NumPy、SciPy、Pillow 的 Python，从仓库根目录执行以下命令。可按本机情况调整 Blender 路径。第二条命令会更新 `godot-game/assets/ui/cat_roster/`。旧脚本 `cat-roster.cjs` 和 `cat-poses.cjs` 会覆盖新图集，仅供历史版本使用。
 
 ```powershell
-node scripts/art/cat-roster.cjs
-node scripts/art/cat-poses.cjs
-node scripts/art/cafe-guests.cjs
-node scripts/art/cat-roster.cjs --export outputs/roster-art
+& 'G:\Blender\blender-4.5.18-windows-x64\blender.exe' --background --factory-startup scripts/art/sumi/Sumi.blend --python-exit-code 1 --python scripts/art/sumi/render.py -- godot-test-local/sumi-trial/frames
+python scripts/art/sumi/pack.py godot-test-local/sumi-trial/frames
 ```
 
 ## 店里没有猫和客人时
 
-从猫咖「管理 → 查看店内客人」进入下列操作所在的动态营业画面。
+在猫咖主场景打开「管理」查看营业状态，打开「阵容」调整上岗猫咪。
 
 - 已有存档保留有效排班。读档时会清理重复、失效或由无法工作的猫咪占用的营业位。主动撤下所有猫咪后，重启仍保持空班。
-- 有可上岗的猫咪时，点击店内的「安排…上岗」。若猫咪都生病了，可点「免费治疗…并上岗」，使用治疗室已有的免费加速，康复后立即上岗。也可以点空位自行选猫。
-- 上岗后的猫咪如果饥饿，或房间需要清洁，点击猫咪可选择喂食或清洁。两项操作分别消耗猫粮或金币，费用会显示在按钮上。
-- 若右上角显示「开始营业」，点击后才会迎客。繁育、派遣中的猫咪要等任务结束才能上岗。
-
-使用隔离测试存档的运行截图：[恢复入口](../outputs/godot-cafe-recovery.png) · [治疗后接待客人](../outputs/godot-cafe-recovered.png) · [营业中](../outputs/godot-cafe-live.png) · [营业报告](../outputs/godot-cafe-report.png)。
+- 无猫上岗时，管理面板提供「安排…上岗」。若猫咪都生病了，可点「免费治疗…并上岗」，使用治疗室已有的免费加速，康复后立即上岗。也可以在阵容里点空位自行选猫。
+- 在岗猫饱腹低于 15 或房间清洁低于 20 时，阵容下方显示喂食或清洁按钮，操作前会显示猫粮或金币消耗。
+- 若管理面板显示「开始营业」，点击后才会迎客。繁育、派遣中的猫咪要等任务结束才能上岗。
 
 ## 当前猫咖闭环
 
@@ -88,7 +86,7 @@ node scripts/art/cat-roster.cjs --export outputs/roster-art
 - 咖啡桌提高客流和消费，猫爬架提高互动评价，猫窝加快疲劳恢复，窗台吸引拍照客人，绿植改善客流和环境评价。
 - 菜单收入与小费只在客人结账时加入待收取金额；空收取不再生成金币。
 - 在线、离线使用同一套营业规则，离线最多结算 12 小时。离线至少 1 分钟且有客人时，重启后猫咖右侧的报告图标出现提醒，打开报告后清除提醒。经营统计与上次结算时间写入 `user://cat_cafe_save.json`，客人对象不保存。
-- 场景、UI、客人状态机、寻路和经营结算分别位于 `scripts/cafe_scene.gd`、`cafe_view.gd`、`cafe_customer.gd`、`cafe_room.gd`、`cafe_service.gd`。
+- 主场景由 `room_cats.gd` 和 `room_paths.gd` 负责活动与路径。经营面板由 `cafe_actions.gd` 创建，`cafe_customer.gd`、`cafe_room.gd` 和 `cafe_service.gd` 负责顾客行为、座位与结算。
 
 ## 美术场景与移动端布局
 
@@ -97,9 +95,9 @@ node scripts/art/cat-roster.cjs --export outputs/roster-art
 - [scene_hud.gd](scripts/scene_hud.gd) 将 `assets/ui/flat_hud/` 中的图标和底栏固定在单独的屏幕层。猫咪互动爱心和结账金币共用这套图集。公共、猫咖、猫舍交互由 [common_actions.gd](scripts/common_actions.gd)、[cafe_actions.gd](scripts/cafe_actions.gd) 和 [house_actions.gd](scripts/house_actions.gd) 分别处理。
 - 猫咖和猫舍背景会先按 720×1280 竖屏高度完整覆盖，再裁剪横向超出部分。背景支持左右拖动，缩放范围限制在 100%～135%，拖动不会露出场景外的空白。
 - 登录界面和场景使用 720×1280 竖屏逻辑分辨率。单指拖动、双指缩放，桌面端用鼠标拖动和滚轮。Windows 下检查了 360×640 和 1080×1920 窗口的画面，另用 Chrome 在 390×844 模拟触屏环境检查 Web 版的登录、场景切换、猫咪列表、档案、治疗室和商店。尚未验证手机真机。
-- [room_cats.gd](scripts/room_cats.gd) 负责两间房里的自由活动、互动动作和结账提示。上岗猫只在猫咖显示，治疗和派遣中的猫暂时离开房间。猫舍的猫会散步、眨眼、摇尾巴、舔爪或打盹。主场景与店内详情共用同一个 [CafeService](scripts/cafe_service.gd) 实例，客人配对、状态、收入和离线结算都由它处理。
+- [room_cats.gd](scripts/room_cats.gd) 负责两间房里的自由活动、互动动作和结账提示。上岗猫只在猫咖显示，治疗和派遣中的猫暂时离开房间。休息动作包括坐下摇尾、舔爪、伸懒腰、歪头张望和追尾巴，猫舍还会打盹。每只猫独立随机选取，一轮内不重复，尽量与身边的猫错开。当班猫优先接待客人，生病猫优先休息。客人配对、收入和离线结算由 [CafeService](scripts/cafe_service.gd) 处理。
 - [room_paths.gd](scripts/room_paths.gd) 按墙壁、吧台和已保存的家具占地建立可行走区域，给每个座位寻找一对相邻的互动位置。按脚底高度绘制人物、猫和家具，角色经过彼此时可能短暂重叠。
-- [cat_sprite.gd](scripts/cat_sprite.gd) 和 [guest_sprite.gd](scripts/guest_sprite.gd) 分别读取 8 款猫咪和 4 类客人的透明图集。修改 [cat-poses.cjs](../scripts/art/cat-poses.cjs) 后需同时生成列表坐姿和移动图集。每款猫咪有 15 个日常姿势、8 帧行走和 5 帧起身动作，落座时倒序播放起身动作。两张移动图集各有四种猫，每行 10 格，每格 200×184 像素。各帧的脚底锚点为 (92, 162)，按移动距离推进步态。闲逛每秒播放 12～14 帧，落脚时肩膀下沉、摆腿时爪子向胸前收起。客人动作来自 [cafe-guests.cjs](../scripts/art/cafe-guests.cjs)。
+- [cat_sprite.gd](scripts/cat_sprite.gd) 读取 6 张动作图集和一张起身图集。每种猫有 15 帧日常动作、8 帧行走、21 帧新动作和 5 帧起身动作，落座时倒序播放起身动作。每行 10 格，每格 200×184 像素，脚底锚点为 (92, 162)，按移动距离推进步态。[guest_sprite.gd](scripts/guest_sprite.gd) 读取 4 类客人的图集，来源为 [cafe-guests.cjs](../scripts/art/cafe-guests.cjs)。
 - [room_editor.gd](scripts/room_editor.gd) 负责两套独立布局。进入「家具布局 → 开始装饰」后猫咪暂时隐藏。选取已拥有的家具，拖动查看绿色可放区域或红色冲突区域。保存布局才会写入存档，取消可撤销预览。家具加成仍按已拥有的等级计算，收起家具不扣除加成。
 
 [图标、底栏和界面插画](../outputs/godot-main-icons.zip)由 [flat-hud.cjs](../scripts/art/flat-hud.cjs) 和 [window-art.cjs](../scripts/art/window-art.cjs) 生成。修改后用第一条命令同步刷新图集和区域表。第二条命令将可编辑 SVG 与独立透明 PNG 导出到指定目录。部分 PNG 带有程序生成的奶白描边。
@@ -120,13 +118,13 @@ node scripts/art/room-furniture.cjs
 
 ## 引擎验收
 
-三组测试共 410 项，包含主场景 257 项、猫咪列表 73 项和猫咖 80 项。单独验证主场景时，运行下面的命令，检查 257 项场景切换、按钮边界与重叠、触控、弹窗、选猫、提醒、金币、家具布局、寻路、起身与落座、角色互动行为。
+三组测试共 470 项，包含主场景 296 项、猫咪列表与市场 91 项和猫咖 83 项。下列命令验证场景切换、按钮边界与重叠、触控、弹窗、选猫、提醒、金币、家具布局、寻路、动作图集、休息动作轮换与角色互动。
 
 ```powershell
 .\scripts\verify-godot.ps1 -Godot 'G:\Godot_v4.8-stable_win64_console.exe' -HudOnly
 ```
 
-仅验证猫咪列表时，在仓库根目录执行以下命令。将 `-Godot` 后的路径换成本机控制台版引擎路径。脚本复制一份项目，使用独立存档，运行 73 项模拟触摸、鼠标拖动、横向切猫、导航、图像匹配、状态和库存检查。
+仅验证猫咪列表、图鉴和市场时，在仓库根目录执行以下命令。将 `-Godot` 后的路径换成本机控制台版引擎路径。脚本使用独立存档，验证切猫手势、照护、市场刷新、购买读档、领养和繁育。
 
 ```powershell
 .\scripts\verify-godot.ps1 -Godot 'G:\Godot_v4.8-stable_win64_console.exe' -RosterOnly
@@ -144,8 +142,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify-godot.ps1 -Ca
 
 - Godot 导入与脚本编译。
 - 48 项规则检查涵盖新存档、手选繁育、排班修复、生病下岗、完整客人流程、座位互斥、菜单/宣传、休息清场、禁止重复收取、日统计和在线/离线一致性等。
-- 16 项重启及界面检查涵盖存档、未读报告、模拟触摸事件、菜单/宣传按钮、收取和撤下等。
-- 16 项旧存档恢复检查：模拟三只猫生病、营业位残留的存档，在新进程中点击治疗上岗按钮，通过主场景帧循环验证角色位置、互动、结账、离店以及照护、切换场景和再次读档。
-- `-Capture` 使用 OpenGL 渲染营业、报告和恢复前后四张截图，保存在脚本输出的临时目录中。
+- 18 项重启及界面检查涵盖存档、未读报告、管理摘要、模拟触摸事件、菜单、宣传、收取和撤下等。
+- 17 项旧存档恢复检查模拟三只猫生病、营业位残留的存档，在新进程中点击治疗上岗按钮，通过主场景验证角色位置、互动、结账、离店以及照护、切换场景和再次读档。
+- `-Capture` 使用 OpenGL 渲染管理、营业、报告和恢复前后五张截图，保存在脚本输出的临时目录中。
 
 每阶段检查退出码和引擎错误日志，并要求明确的通过结果；进程超过 45 秒会被结束并报告失败。

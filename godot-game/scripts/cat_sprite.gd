@@ -1,25 +1,32 @@
 extends RefCounted
-## Each coat has 15 stationary and 8 walking poses plus 5 reversible transition frames.
+## 44 regular poses per coat, plus five reversible transition frames.
 ## Motion state belongs to each view, never to the business simulation.
 const SHEETS := [
 	preload("res://assets/ui/cat_roster/movement-0.png"),
-	preload("res://assets/ui/cat_roster/movement-1.png")
+	preload("res://assets/ui/cat_roster/movement-1.png"),
+	preload("res://assets/ui/cat_roster/movement-2.png"),
+	preload("res://assets/ui/cat_roster/movement-3.png"),
+	preload("res://assets/ui/cat_roster/movement-4.png"),
+	preload("res://assets/ui/cat_roster/movement-5.png")
 ]
 const STAND := preload("res://assets/ui/cat_roster/stand.png")
-const COATS := ["brit", "rag", "orange", "calico", "siam", "tux", "coon", "gold"]
+const COATS := ["brit", "rag", "orange", "calico", "siam", "tux", "coon", "gold",
+	"silver", "bengal", "tortie", "lion", "van"]
 const CELL := Vector2(200, 184)
 const ANCHOR := Vector2(92, 162)
 const SWISH := [0, 1, 0, 2, 3, 2]
 const WALK_FRAMES := 8
 const STAND_FRAMES := 5
-const FRAMES_PER_COAT := 15 + WALK_FRAMES
-const COATS_PER_SHEET := 4
+const FRAMES_PER_COAT := 44
+const SHEET_CAPACITY := 100
 const COLUMNS := 10
+const STRETCH := [0, 23, 24, 25, 26, 27, 27, 27, 27, 26, 25, 24, 23, 0]
+const LOOK := [0, 28, 29, 29, 29, 28, 0, 30, 31, 31, 30, 0]
 const STAND_TIME := .35
 const TURN_TIME := STAND_TIME / STAND_FRAMES
 const DRAW_SCALE := .91
-# Each planted paw moves back by (34, 16) drawing units per frame.
-const STRIDE := 37.576588 * WALK_FRAMES * .18 * DRAW_SCALE
+# Project a 1.15-unit stride through the 53° / 17° walking camera at 52 px/unit.
+const STRIDE := 48.9 * DRAW_SCALE
 
 # Return the part of this frame available for movement after standing up.
 static func prepare_walk(actor: Dictionary, dt: float, dx: float) -> float:
@@ -69,20 +76,29 @@ static func frame_for(action: String, phase: float) -> int:
 		"pet": return 11 + posmod(floori(phase * 3.75), 4)
 		"groom": return 7 + posmod(floori(phase * 4.0), 4)
 		"doze": return 5 + posmod(floori(phase * 1.35), 2)
+		"stretch": return STRETCH[mini(floori(phase * 8), STRETCH.size()-1)]
+		"look": return LOOK[mini(floori(phase * 7), LOOK.size()-1)]
+		"chase": return 32 + floori(phase * 10) if phase < 1.2 else 0
 		_:
 			return 4 if fposmod(phase, 3.25) > 3.09 else SWISH[posmod(floori(phase * 3.6), SWISH.size())]
 
 static func cell_for(index: int, action: String, phase: float) -> Vector2i:
 	var frame := frame_for(action, phase)
 	if action == "stand":
-		return Vector2i(frame, index)
-	var slot := (index % COATS_PER_SHEET) * FRAMES_PER_COAT + frame
+		return Vector2i(frame + index % 2 * STAND_FRAMES, floori(index / 2.0))
+	var slot := (index * FRAMES_PER_COAT + frame) % SHEET_CAPACITY
 	return Vector2i(slot % COLUMNS, floori(float(slot) / COLUMNS))
+
+static func sheet_for(index: int, action: String, phase: float) -> Texture2D:
+	if action == "stand":
+		return STAND
+	var slot := index * FRAMES_PER_COAT + frame_for(action, phase)
+	return SHEETS[floori(float(slot) / SHEET_CAPACITY)]
 
 static func paint(canvas: Control, pos: Vector2, coat: String, action: String, facing: float,
 		phase: float, scale_factor := 1.0) -> void:
 	var index := maxi(0, COATS.find(coat))
-	var sheet: Texture2D = STAND if action == "stand" else SHEETS[floori(float(index) / COATS_PER_SHEET)]
+	var sheet := sheet_for(index, action, phase)
 	var cell := Vector2(cell_for(index, action, phase))
 	var breath := 1.0 if action in ["walk", "stand"] else 1.0 + .009 * sin(phase * 3.5)
 	canvas.draw_set_transform(pos, 0.0, Vector2(facing, breath) * scale_factor * DRAW_SCALE)

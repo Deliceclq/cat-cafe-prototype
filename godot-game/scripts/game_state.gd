@@ -3,6 +3,11 @@ extends Node
 const SAVE_PATH := "user://cat_cafe_save.json"
 const APP_VERSION := "godot-0.1.0"
 const CAFE_SLOT_COUNT := 3
+const BREEDS := [
+	"英短", "布偶", "橘猫", "三花", "暹罗", "奶牛猫", "缅因", "金渐层",
+	"银渐层", "孟加拉豹猫", "玳瑁猫", "临清狮子猫", "土耳其梵猫"
+]
+const MARKET_NAMES := ["云朵", "小麦", "星河", "焦糖", "芝士", "薄荷"]
 
 var coins: int = 320
 var reputation: int = 0
@@ -234,10 +239,24 @@ func refresh_market(free_refresh: bool = false) -> bool:
 		if coins < cost: return false
 		coins -= cost
 		market_refreshes += 1
+	# Deal six at a time from one shuffled deck per day. Buying a cat or
+	# reopening the game cannot bring it back in the next batch.
+	var breeds := BREEDS.duplicate()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = Time.get_date_string_from_system().hash()
+	for i in range(breeds.size() - 1, 0, -1):
+		var j := rng.randi_range(0, i)
+		var swap: String = breeds[i]
+		breeds[i] = breeds[j]
+		breeds[j] = swap
+	var offset := market_refreshes * MARKET_NAMES.size()
 	market_cats.clear()
-	var breeds := ["英短", "布偶", "金渐层", "暹罗", "缅因", "橘猫"]
-	for index in 6:
-		market_cats.append({"id": 100 + index, "name": ["云朵", "小麦", "星河", "焦糖", "芝士", "薄荷"][index], "breed": breeds[index], "quality": 1 + (index % 4), "tier": 1 + (index % 2), "price": 180 + index * 80, "traits": ["亲人", "好喂养"]})
+	for index in MARKET_NAMES.size():
+		market_cats.append({
+			"id": 100 + index, "name": MARKET_NAMES[index], "breed": breeds[(offset + index) % breeds.size()],
+			"quality": 1 + index % 4, "tier": mini(1 + index % 2, house_level),
+			"price": 180 + index * 80, "traits": ["亲人", "好喂养"]
+		})
 	_save_now()
 	return true
 

@@ -269,3 +269,59 @@ func _run() -> void:
 	roster.refresh()
 	await _swipe(window_center, Vector2(115, 0))
 	_check(not profile.visible and not portrait.visible and not roster.find_child("FeedCat", true, false).is_visible_in_tree(), "An empty roster drops the previous profile and ignores swipes")
+	roster.hide()
+	main.set_process(false)
+	await _expanded_breeds(main)
+
+
+func _expanded_breeds(main) -> void:
+	GameState.reconcile_cafe_slots()
+	GameState.house_level = 1
+	GameState.coins = 1000
+	main.open_action("market")
+	await _settle()
+	var seen := {}
+	var previous := []
+	for batch in 3:
+		if batch > 0:
+			if not await _press(main.feature_actions.get_child(0), "Refresh the market with coins"):
+				return
+		var offered := []
+		for offer in GameState.market_cats:
+			offered.append(offer.breed)
+			seen[offer.breed] = true
+		_check(offered.size() == 6 and offered.all(func(b): return offered.count(b) == 1 and not previous.has(b)),
+			"Six different breeds per batch without repeating the previous batch")
+		_check(GameState.market_cats.all(func(offer): return offer.tier == 1), "Market tiers respect a level-one cattery")
+		previous = offered
+	_check(seen.size() == 13 and GameState.BREEDS.all(func(b): return seen.has(b)),
+		"The first three batches cover all thirteen breeds")
+	_check(GameState.coins == 700, "One free refresh followed by 100 and 200 coins")
+	var rescue := main.feature_actions.get_child(2) as Button
+	if not await _press(rescue, "Adopt the day's stray after refreshing the market"):
+		return
+	var stray := GameState.cats.front() as Dictionary
+	_check(GameState.BREEDS.has(stray.breed) and stray.health == 45 and stray.satiety == 25 and stray.mood == 30
+		and GameState.coins == 700, "Rescue stays free and brings home a cat that needs care")
+	_check(not main.feature_actions.get_children().any(func(node): return node is Button and node.text.contains("免费领养")),
+		"Adoption removes the daily rescue offer")
+	var bought: String = GameState.market_cats[0].breed
+	if not _check(GameState.buy_market_cat(0), "Buy the first market cat"):
+		return
+	GameState.load_game()
+	_check(GameState.cats.size() == 2 and GameState.cats[1].breed == bought and GameState.market_cats.size() == 5,
+		"The purchased breed and remaining offers persist through reload")
+	GameState.cats.assign([
+		GameState.make_cat(20, "雪团", "临清狮子猫", "普通", 1, "亲人"),
+		GameState.make_cat(21, "星星", "孟加拉豹猫", "普通", 1, "亲人")
+	])
+	if not _check(GameState.start_breeding(20, 21), "New breeds can start breeding"):
+		return
+	GameState.breeding.finish = 0
+	_check(GameState.process_breeding() and GameState.cats.back().breed in ["临清狮子猫", "孟加拉豹猫"],
+		"A kitten inherits a parent's breed")
+	main.open_action("album")
+	await _settle()
+	var grid := main.feature_actions.get_child(0) as GridContainer
+	_check(grid != null and grid.get_child_count() == 13 and main.feature_body.text.contains("2 / 13"),
+		"The album shows thirteen breeds and counts each owned breed only once")

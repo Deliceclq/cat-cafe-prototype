@@ -16,7 +16,7 @@ const CAFE_SPOTS := [Vector2(1275, 992), Vector2(990, 965), Vector2(1280, 810),
 	Vector2(783, 858), Vector2(1602, 878), Vector2(677, 1020)]
 const HOME_SPOTS := [Vector2(1024, 712), Vector2(1218, 908), Vector2(972, 970),
 	Vector2(1290, 505), Vector2(852, 566), Vector2(1441, 786)]
-const REST := ["sit", "groom", "sit", "doze"]
+const REST := ["sit", "groom", "stretch", "look", "chase"]
 
 var service
 var _room := ""
@@ -34,7 +34,7 @@ func _ready() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
 	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_rng.seed = 11652
+	_rng.randomize()
 	service.payment_received.connect(_payment)
 	visibility_changed.connect(func():
 		if not is_visible_in_tree():
@@ -85,7 +85,13 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 			var spots := CAFE_SPOTS if room == "cafe" else HOME_SPOTS
 			var start: Vector2 = spots[index] if index < spots.size() else Vector2(350 + 121 * index, 928)
 			cat = _new_actor(id, _vacant(start), "sit")
+			cat.rest_pool = []
+			cat.resting = "sit"
 			cat.pause = 1.0 + fmod(index * 1.31, 2.8)
+			if room == "house":
+				cat.resting = _next_rest(cat)
+				cat.pause = 2.1 + fmod(index * 1.31, 2.8)
+				cat.phase = 0.0
 			cat.turn = id * 2
 			cat.first_walk = index == 0 and room == "cafe"
 			cat.partner = -1
@@ -169,6 +175,23 @@ func _move(actor: Dictionary, dt: float, speed: float) -> bool:
 		_pose(actor, "walk", travelled / 149.0)
 	return true
 
+# Draw without replacement per cat. Avoid matching another resting cat
+# when there are alternatives, including the first poses on room entry.
+func _next_rest(cat: Dictionary) -> String:
+	if cat.rest_pool.is_empty():
+		cat.rest_pool = REST.duplicate()
+		if _room == "house":
+			cat.rest_pool.append("doze")
+	var choices: Array = cat.rest_pool.duplicate()
+	if choices.size() > 1:
+		choices.erase(cat.resting)
+	for other in _visible_cats:
+		if choices.size() > 1 and other.id != cat.id and other.route.is_empty():
+			choices.erase(other.resting)
+	var action: String = choices[_rng.randi_range(0, choices.size()-1)]
+	cat.rest_pool.erase(action)
+	return action
+
 func _wander(cat: Dictionary, dt: float) -> void:
 	if cat.unwell:
 		if not cat.route.is_empty():
@@ -180,9 +203,8 @@ func _wander(cat: Dictionary, dt: float) -> void:
 	if _move(cat, dt, pace * _zoom_at(cat.pos)):
 		if cat.route.is_empty():
 			cat.turn += 1
-			cat.pause = _rng.randf_range(2.1, 4.0)
-			if _room == "cafe" and REST[cat.turn % 4] == "doze":
-				cat.turn += 1
+			cat.resting = _next_rest(cat)
+			cat.pause = _rng.randf_range(2.25, 3.7)
 		return
 	cat.pause -= dt
 	if cat.pause <= 0:
@@ -204,7 +226,7 @@ func _wander(cat: Dictionary, dt: float) -> void:
 		cat.pause = 1.0
 		if cat.route.is_empty():
 			cat.turn += 1
-	Cat.rest(cat, REST[cat.turn % 4], dt)
+	Cat.rest(cat, cat.resting, dt)
 
 func _sync_guests(dt: float) -> void:
 	var active := {}
@@ -294,7 +316,7 @@ func advance(dt: float) -> void:
 		if cat.partner >= 0:
 			_stop(cat)
 			cat.partner = -1
-			cat.turn += cat.turn % 2
+			cat.resting = "sit"
 			cat.pause = .6
 		_wander(cat, dt)
 	_join_visit = false

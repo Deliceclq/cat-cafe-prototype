@@ -5,9 +5,9 @@ const Flat = preload("res://scripts/flat_ui.gd")
 const Roster = preload("res://scripts/cat_roster.gd")
 const ROUTES := ["街区宣传", "外出采购", "展会协作"]
 const HOUSE_LIMIT := 10
-const RESCUES := [
-	["小麦", "橘猫"], ["芝麻", "奶牛猫"], ["花卷", "三花"], ["云朵", "布偶"],
-	["桃酥", "金渐层"], ["蓝莓", "英短"], ["可可", "暹罗"], ["松果", "缅因"]
+const RESCUE_NAMES := [
+	"蓝莓", "云朵", "小麦", "花卷", "可可", "芝麻", "松果", "桃酥",
+	"银星", "麦芽", "黑糖", "小雪", "奶茶"
 ]
 
 var _ui
@@ -190,13 +190,14 @@ func _market() -> void:
 	_ui.add_feature_button("今日刷新次数已用完" if count >= 10 else label, _refresh_offers.bind(free), count >= 10, "arrow", Flat.YELLOW)
 	var today := Time.get_date_string_from_system()
 	if GameState.tasks.get("stray_day", "") != today:
-		var stray: Array = RESCUES[posmod(today.hash(), RESCUES.size())]
+		var pick := posmod(today.hash(), GameState.BREEDS.size())
+		var stray := [RESCUE_NAMES[pick], GameState.BREEDS[pick]]
 		_ui.panel_line("流浪猫救助  ·  领养后记得喂食和陪玩")
 		_ui.add_feature_button("免费领养   ·   %s   ·   %s" % stray, _rescue.bind(today, stray), full, "", "caeadb", Roster.coat_for({"id": 0, "breed": stray[1]}))
 	_ui.panel_line("精选猫咪   ·   %d 只" % GameState.market_cats.size())
 	for index in GameState.market_cats.size():
 		var offer := GameState.market_cats[index]
-		var text := "%s  ·  %s  ·  %s %d阶  ·  %d 金币" % [offer.name, offer.breed,
+		var text := "%s  ·  %s\n%s %d阶  ·  %d 金币" % [offer.name, offer.breed,
 			GameState.quality_name(int(offer.quality)), offer.tier, offer.price]
 		_ui.add_feature_button(text, _purchase.bind(offer), full, "", "f8ebd1", Roster.coat_for(offer))
 
@@ -210,15 +211,6 @@ func _refresh_offers(free: bool, reopen := true) -> void:
 	if not GameState.refresh_market(free):
 		_ui.show_notice("金币不足或刷新次数已用完")
 		return
-	# Retain the original price and quality brackets, but vary the breed offered in each.
-	var breeds := GameState.market_cats.map(func(offer): return offer.breed)
-	var date := Time.get_date_dict_from_system()
-	var offset := int(date.day) + GameState.market_refreshes
-	for index in GameState.market_cats.size():
-		var offer := GameState.market_cats[index]
-		offer.breed = breeds[(index + offset) % breeds.size()]
-		offer.tier = mini(int(offer.tier), GameState.house_level)
-	GameState.save_game()
 	if reopen:
 		_done("market", "市场已刷新")
 

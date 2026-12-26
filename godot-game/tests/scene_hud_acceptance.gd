@@ -350,24 +350,31 @@ func _room_navigation() -> void:
 func _cat_stride() -> void:
 	const Cat = preload("res://scripts/cat_sprite.gd")
 	const Roster = preload("res://scripts/cat_roster.gd")
-	const BREEDS := ["英短", "布偶", "橘猫", "三花", "暹罗", "奶牛猫", "缅因", "金渐层"]
 	var coats := []
-	for breed in BREEDS:
+	for breed in GameState.BREEDS:
 		coats.append(Roster.coat_for({"id": 1, "breed": breed}))
-	_check(Cat.COATS == coats, "Match each roster breed to its own slot in the generated animation sheets")
-	_check(Cat.STAND.get_size() == Cat.CELL * Vector2(5, Cat.COATS.size()), "Each coat has five standing frames")
-	_check(Cat.SHEETS.size() == 2 and Cat.SHEETS[0] != Cat.SHEETS[1]
-		and Cat.SHEETS[0].get_size() == Cat.CELL * Vector2(10, 10)
-		and Cat.SHEETS[1].get_size() == Cat.CELL * Vector2(10, 10),
-		"Load both full-size movement sheets for the eight coats")
+	_check(Cat.COATS == coats and Roster.REGIONS.keys() == coats, "Match every breed to its portrait and animation")
+	_check(Cat.STAND.get_size() == Cat.CELL * Vector2(10, ceili(coats.size()/2.0)), "Each coat has five standing frames")
+	_check(Cat.SHEETS.size() == 6, "Load all movement sheets")
 	for index in coats.size():
-		var start := (index % 4) * 23
+		var start := index * Cat.FRAMES_PER_COAT
 		var slots := []
 		for k in 8:
-			var cell := Cat.cell_for(index, "walk", (k + .5) / 8.0)
-			slots.append(cell.y * 10 + cell.x)
-		_check(slots == range(start + 15, start + 23) and Cat.cell_for(index, "stand", .34) == Vector2i(4, index),
+			var t := (k + .5) / 8.0
+			var cell := Cat.cell_for(index, "walk", t)
+			slots.append(Cat.SHEETS.find(Cat.sheet_for(index, "walk", t)) * 100 + cell.y * 10 + cell.x)
+		_check(slots == range(start + 15, start + 23) and Cat.cell_for(index, "stand", .34) == Vector2i(4+index%2*5, floori(index/2.0)),
 			"Keep the transition and all eight strides on the correct coat for " + coats[index])
+		var unique := {}
+		for action in ["stretch", "look", "chase"]:
+			for step in 60:
+				var t := step / 30.0
+				var sheet := Cat.sheet_for(index, action, t)
+				var cell := Cat.cell_for(index, action, t)
+				var frame := Cat.SHEETS.find(sheet) * 100 + cell.y * 10 + cell.x - start
+				if frame != 0 and sheet.get_size().x >= (cell.x+1)*200 and sheet.get_size().y >= (cell.y+1)*184:
+					unique[frame] = true
+		_check(unique.keys() == range(23,44), "All 21 extra poses in bounds for " + coats[index])
 	_check(Cat.frame_for("sit", 3.2) == 4 and Cat.frame_for("doze", 1.0) == 6
 		and Cat.frame_for("groom", .85) == 10 and Cat.frame_for("pet", .9) == 14,
 		"Keep blinking, napping, grooming and petting in their original slots before the walk cycle")
@@ -423,6 +430,15 @@ func _living_rooms() -> void:
 	main.set_process(false)
 	floor_view.set_process(false)
 	main.switch_scene("house")
+	var probe := {"id": 101, "resting": "sit", "rest_pool": []}
+	for cycle in 3:
+		var sequence := []
+		for k in 6:
+			var next: String = floor_view._next_rest(probe)
+			_check(probe.resting != next and not sequence.has(next), "Avoid repeated resting actions, including across cycles")
+			sequence.append(next)
+			probe.resting = next
+		_check(sequence.has("stretch") and sequence.has("look") and sequence.has("chase"), "All new actions appear before reshuffling")
 	var starts := {}
 	var walked := {}
 	for cat in floor_view._visible_cats:

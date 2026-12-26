@@ -17,7 +17,6 @@ const EFFECTS := {
 	"cat_tree": "每级互动评分 +0.04，拍照客出现权重 +0.25",
 	"bed": "每级疲劳恢复 +0.35 / 秒，环境评分 +0.5"
 }
-const BREEDS := ["英短", "布偶", "橘猫", "三花", "暹罗", "奶牛猫", "缅因", "金渐层"]
 const TASKS := {
 	"daily_feed": {"name": "每日喂食", "target": 3, "unit": "次"},
 	"daily_play": {"name": "每日陪玩", "target": 2, "unit": "次"},
@@ -77,14 +76,14 @@ func _album() -> void:
 		var coat := _coat(cat.breed)
 		if not coat.is_empty():
 			counts[coat] = int(counts.get(coat, 0)) + 1
-	_ui.panel_start("album", "猫咪图鉴", "已点亮 %d / %d    ·    迎接新伙伴，点亮剪影" % [counts.size(), BREEDS.size()])
+	_ui.panel_start("album", "猫咪图鉴", "已点亮 %d / %d    ·    迎接新伙伴，点亮剪影" % [counts.size(), GameState.BREEDS.size()])
 	var grid := GridContainer.new()
 	grid.columns = 3
 	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	grid.add_theme_constant_override("h_separation", 18)
 	grid.add_theme_constant_override("v_separation", 14)
 	_ui.feature_actions.add_child(grid)
-	for breed in BREEDS:
+	for breed in GameState.BREEDS:
 		var coat := _coat(breed)
 		var total := int(counts.get(coat, 0))
 		var card := VBoxContainer.new()
