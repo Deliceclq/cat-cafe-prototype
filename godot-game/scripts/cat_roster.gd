@@ -13,6 +13,7 @@ const COATS := {
 	"临清狮子": "lion", "土耳其梵": "van",
 }
 const QUALITIES := ["普通", "良好", "稀有", "臻品", "传说"]
+const CafeEconomy := preload("res://scripts/cafe_economy.gd")
 const UI := preload("res://scripts/flat_ui.gd")
 const WINDOW := preload("res://assets/ui/flat_hud/window.png")
 const STATS := [
@@ -97,6 +98,7 @@ var _toys: Label
 var _empty: Label
 var _profile: Control
 var _current := -1
+var _confirm_level := 0
 var _detail: Control
 var _stats: Control
 var _extra: Control
@@ -289,10 +291,11 @@ func show_list() -> void:
 
 func _show_page(viewing: bool) -> void:
 	_cancel_gesture()
+	_confirm_level = 0
 	_profile.visible = viewing
 	_list.visible = not viewing
 	_feedback.hide()
-	_feedback.position.y = 1133 if viewing else 111
+	_feedback.position.y = 174 if viewing else 111
 	var parent := _profile if viewing else _list
 	if _portrait.get_parent() != parent:
 		_portrait.reparent(parent, false)
@@ -322,6 +325,7 @@ func _select_cat(id: int) -> void:
 	if cat.is_empty():
 		return
 	_current = id
+	_confirm_level = 0
 	_feedback.hide()
 	refresh()
 	_reveal_selected()
@@ -496,7 +500,9 @@ func refresh() -> void:
 			_snapshot[i] = fields
 		if current:
 			var details := fields + [cat.tier, cat.quality, cat.trait, cat.satiety, cat.health,
-				cat.mood, cat.bond, _profile.visible, GameState.food_stock, GameState.toy_uses]
+				cat.mood, cat.bond, _profile.visible, GameState.food_stock, GameState.toy_uses, CafeEconomy.level(cat)]
+			if _profile.visible:
+				details.append_array([_confirm_level, GameState.coins])
 			if _detail.get_meta("fields", []) != details:
 				_draw_selected(cat, states)
 				_detail.set_meta("fields", details)
@@ -533,6 +539,10 @@ func _draw_selected(cat: Dictionary, states: Array) -> void:
 		pts -= 1
 	var nameplate := _text(_stats, title, Rect2(360 - limit * .5, (465 if viewing else 601) - CONTENT_Y, limit, 69), pts)
 	nameplate.add_theme_font_override("font", _display)
+	if not viewing:
+		var badge := Rect2(45, 608 - CONTENT_Y, 114, 54)
+		_plate(_stats, badge, "d9efe5", 27)
+		_text(_stats, "Lv.%d" % CafeEconomy.level(cat), badge, 26, "28594b").name = "WindowLevel"
 	if not viewing and title.length() <= 4:
 		var half := _display.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, pts).x * .5
 		for sign_x in [-1, 1]:
@@ -560,17 +570,21 @@ func _draw_meta(cat: Dictionary, state: Array) -> void:
 		meta = str(cat.breed) + "  ·  " + meta
 	var text_width := ceili(UI.font().get_string_size(meta, HORIZONTAL_ALIGNMENT_LEFT, -1, 23).x) + 5
 	var stars := maxi(1, QUALITIES.find(cat.quality) + 1)
-	var status_width := 58 + str(state[1]).length() * 23 if not _profile.visible else 0
-	var x := 360 - (text_width + 12 + stars * 26 + status_width) / 2
+	var badge_width := 258 if _profile.visible else 58 + str(state[1]).length() * 23
+	var x := 360 - (text_width + 12 + stars * 26 + badge_width) / 2
 	var y := (554 if _profile.visible else 700) - CONTENT_Y
 	_text(_stats, meta, Rect2(x, y - 20, text_width, 40), 23, UI.MUTED)
 	x += text_width + 12
 	for i in stars:
 		_icon(_stats, "star", x + 12, y, 26)
 		x += 26
-	if not _profile.visible:
+	if _profile.visible:
+		var badge := Rect2(x + 18, y - 23, badge_width - 18, 46)
+		_plate(_stats, badge, "d9efe5", 23)
+		_text(_stats, "猫咖吸引力  %s" % CafeEconomy.attraction_text(cat), badge, 25, "28594b").name = "CafeAttraction"
+	else:
 		_icon(_stats, state[0], x + 31, y, 37)
-		_text(_stats, state[1], Rect2(x + 55, y - 20, status_width - 54, 40), 23, state[2])
+		_text(_stats, state[1], Rect2(x + 55, y - 20, badge_width - 54, 40), 23, state[2])
 
 func _draw_extra(cat: Dictionary, states: Array) -> void:
 	_clear(_extra)
@@ -584,11 +598,64 @@ func _draw_extra(cat: Dictionary, states: Array) -> void:
 		var state: Array = states[i]
 		_icon(_extra, state[0], x+29, 89, 41)
 		_text(_extra, state[1], Rect2(x + 50, 67, 97, 44), 23, state[2])
-	_plate(_extra, Rect2(88, 438, 544, 2), "e6dac3", 1)
-	_icon(_extra, "food", 123, 504, 63)
-	_text(_extra, "猫粮  %d 份" % GameState.food_stock, Rect2(157, 470, 165, 68), 24)
-	_icon(_extra, "wand", 394, 504, 57)
-	_text(_extra, "玩具剩余  %d 次" % GameState.toy_uses, Rect2(431, 470, 214, 68), 24)
+	_draw_upgrade(cat)
+	_icon(_extra, "food", 123, 564, 57)
+	_text(_extra, "猫粮  %d 份" % GameState.food_stock, Rect2(157, 536, 165, 56), 24)
+	_icon(_extra, "wand", 394, 564, 53)
+	_text(_extra, "玩具剩余  %d 次" % GameState.toy_uses, Rect2(431, 536, 214, 56), 24)
+
+func _draw_upgrade(cat: Dictionary) -> void:
+	var level := CafeEconomy.level(cat)
+	var cost := CafeEconomy.upgrade_cost(cat)
+	_plate(_extra, Rect2(65, 416, 590, 108), "f7f0e1", 32)
+	_text(_extra, "Lv.%d" % level, Rect2(80, 425, 100, 43), 29).name = "CatLevel"
+	_icon(_extra, "coin", 207, 446, 37)
+	_text(_extra, str(GameState.coins), Rect2(235, 425, 135, 43), 24, UI.MUTED).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	if cost == 0:
+		_text(_extra, "吸引力已达等级上限", Rect2(76, 467, 294, 43), 23, UI.MUTED)
+		_text(_extra, "已满级", Rect2(380, 432, 257, 76), 28, "28594b").name = "MaxLevel"
+		return
+	_text(_extra, "下级吸引力  %s" % CafeEconomy.attraction_text(cat, 1), Rect2(76, 467, 294, 43), 24, "28594b").name = "NextAttraction"
+	if _confirm_level == level:
+		var cancel := _button(_extra, "CancelUpgrade", Rect2(369, 432, 93, 76), _cancel_upgrade)
+		_plate(cancel, Rect2(0, 0, 93, 76), UI.PAPER, 32)
+		_text(cancel, "取消", Rect2(0, 0, 93, 76), 23)
+		var confirm := _button(_extra, "ConfirmUpgrade", Rect2(470, 429, 170, 82), _upgrade.bind(int(cat.id), level))
+		_plate(confirm, Rect2(0, 0, 170, 82), UI.YELLOW, 32)
+		_text(confirm, "确认升级\n%d 金币" % cost, Rect2(1, 1, 168, 80), 22)
+		return
+	var upgrade := _button(_extra, "UpgradeCat", Rect2(380, 432, 257, 76), _preview_upgrade.bind(int(cat.id), level))
+	_plate(upgrade, Rect2(0, 0, 257, 76), UI.YELLOW if GameState.coins >= cost else "e7dfcf", 38)
+	_text(upgrade, "升级  ·  %d 金币" % cost, Rect2(4, 4, 249, 68), 25)
+
+func _preview_upgrade(id: int, level: int) -> void:
+	var cat := GameState.get_cat(id)
+	if cat.is_empty() or not _profile.visible or _current != id or CafeEconomy.level(cat) != level:
+		return
+	var missing := CafeEconomy.upgrade_cost(cat) - GameState.coins
+	if missing > 0:
+		_tell("金币不足，还差 %d 金币" % missing)
+		return
+	_confirm_level = level
+	refresh()
+
+func _cancel_upgrade() -> void:
+	_confirm_level = 0
+	refresh()
+
+func _upgrade(id: int, level: int) -> void:
+	if not _profile.visible or _current != id or _confirm_level != level:
+		return
+	_confirm_level = 0
+	var cat := GameState.get_cat(id)
+	if cat.is_empty() or CafeEconomy.level(cat) != level:
+		return
+	if GameState.upgrade_cat(id, level):
+		care_changed.emit()
+		_tell("升级成功    猫咖吸引力  %s" % CafeEconomy.attraction_text(cat))
+	else:
+		_tell("金币不足，暂时无法升级")
+	refresh()
 
 func _feed_one() -> void:
 	var cat := GameState.get_cat(_current)

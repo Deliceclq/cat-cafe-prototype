@@ -1,5 +1,7 @@
 extends Node
 
+const CafeEconomy = preload("res://scripts/cafe_economy.gd")
+
 const SAVE_PATH := "user://cat_cafe_save.json"
 const APP_VERSION := "godot-0.1.0"
 const CAFE_SLOT_COUNT := 3
@@ -57,7 +59,7 @@ func save_game() -> void:
 
 func make_cat(cat_id: int, cat_name: String, breed: String, quality: String, tier: int, personality: String) -> Dictionary:
 	return {"id": cat_id, "name": cat_name, "breed": breed, "quality": quality, "tier": tier,
-		"trait": personality, "health": 100, "satiety": 70, "mood": 72, "bond": 0,
+		"level": 1, "trait": personality, "health": 100, "satiety": 70, "mood": 72, "bond": 0,
 		"sick": false, "at_cafe": false, "breeding": false, "dispatching": false,
 		"last_update": Time.get_unix_time_from_system()}
 
@@ -207,13 +209,17 @@ func process_breeding() -> bool:
 	_save_now()
 	return true
 
-func cafe_income_per_minute() -> int:
-	var total := 0
-	for index in cafe_slots.size():
-		var cat := cafe_cat_at(index)
-		if not cat.is_empty():
-			total += quality_income(String(cat.quality))
-	return total
+func upgrade_cat(cat_id: int, expected_level: int) -> bool:
+	var cat := get_cat(cat_id)
+	if cat.is_empty() or CafeEconomy.level(cat) != expected_level:
+		return false
+	var cost := CafeEconomy.upgrade_cost(cat)
+	if cost <= 0 or coins < cost:
+		return false
+	coins -= cost
+	cat.level = expected_level + 1
+	_save_now()
+	return true
 
 func collect_income(_minutes: int = 1) -> int:
 	var amount := maxi(0, cafe_pending)
@@ -260,6 +266,9 @@ func refresh_market(free_refresh: bool = false) -> bool:
 	_save_now()
 	return true
 
+func market_preview(offer: Dictionary, id := 0) -> Dictionary:
+	return make_cat(id, String(offer.name), String(offer.breed), quality_name(int(offer.quality)), int(offer.tier), "亲人")
+
 func buy_market_cat(index: int) -> bool:
 	if index < 0 or index >= market_cats.size() or cats.size() >= 4 + house_level:
 		return false
@@ -268,7 +277,7 @@ func buy_market_cat(index: int) -> bool:
 	coins -= int(offer.price)
 	var new_id := 1
 	for cat in cats: new_id = maxi(new_id, int(cat.id) + 1)
-	cats.append(make_cat(new_id, String(offer.name), String(offer.breed), quality_name(int(offer.quality)), int(offer.tier), "亲人"))
+	cats.append(market_preview(offer, new_id))
 	market_cats.remove_at(index)
 	_save_now()
 	return true
@@ -465,7 +474,9 @@ func load_game() -> void:
 	var saved_cats = data.get("cats", [])
 	cats.clear()
 	for saved_cat in saved_cats:
-		if saved_cat is Dictionary: cats.append(saved_cat)
+		if saved_cat is Dictionary:
+			saved_cat.level = CafeEconomy.level(saved_cat)
+			cats.append(saved_cat)
 	var saved_slots = data.get("cafe_slots", [])
 	cafe_slots.clear()
 	if saved_slots is Array:

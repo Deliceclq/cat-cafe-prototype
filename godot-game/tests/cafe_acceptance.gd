@@ -4,6 +4,7 @@ const State = preload("res://scripts/game_state.gd")
 const Service = preload("res://scripts/cafe_service.gd")
 const Customer = preload("res://scripts/cafe_customer.gd")
 const Room = preload("res://scripts/cafe_room.gd")
+const Economy = preload("res://scripts/cafe_economy.gd")
 var checks: int = 0
 var failures: int = 0
 var stores: Array[Node] = []
@@ -60,6 +61,8 @@ func _run() -> void:
 		_seed_recovery()
 	else:
 		_roster_rules()
+		_economy_rules()
+		_interaction_rules()
 		_run_rules()
 		_seed_restart()
 	for state in stores:
@@ -115,11 +118,107 @@ func _roster_rules() -> void:
 	state.cats[0].dispatching = true
 	check(not state.treat_and_assign(1, 0) and state.cats[0].sick, "a shift cannot interrupt dispatch")
 
+func _economy_rules() -> void:
+	var state := fresh(false)
+	var cat: Dictionary = state.get_cat(2)
+	cat.erase("level")
+	cat.quality = "良好"
+	cat.tier = 2
+	state.save_game()
+	state.load_game()
+	cat = state.get_cat(2)
+	check(cat.level == 1 and Economy.attraction_text(cat) == "20", "old saves start at level 1, with tier and cafe trait")
+	check(Economy.attraction_text(cat, 1) == "20.32", "next level keeps fractional attraction on screen")
+	state.coins = 99
+	check(not state.upgrade_cat(2, 1) and not state.upgrade_cat(77, 1) and state.coins == 99, "insufficient funds and missing IDs are safe")
+	state.coins = 10000
+	state.put_at_cafe(2, 0)
+	var service = model(state)
+	var old_interval: float = service.arrival_interval()
+	check(state.upgrade_cat(2, 1) and not state.upgrade_cat(2, 1) and state.coins == 9900, "stale confirmations cannot charge twice")
+	check(service.arrival_interval() < old_interval and is_equal_approx(service.total_attraction(), 20.32), "only working cats attract more visitors after upgrading")
+	var remaining: int = state.coins
+	for lvl in range(2, Economy.MAX_LEVEL):
+		var cost := Economy.upgrade_cost(cat)
+		remaining -= cost
+		check(state.upgrade_cat(2, lvl) and cost > 0 and state.coins == remaining, "upgrade pricing for level %d" % (lvl + 1))
+	check(not state.upgrade_cat(2, Economy.MAX_LEVEL) and state.coins == remaining, "max level has no further cost")
+	state.load_game()
+	cat = state.get_cat(2)
+	check(cat.level == Economy.MAX_LEVEL and state.coins == remaining and state.cafe_slots[0] == 2, "upgrade, payment and assignment survive reloading")
+	cat.health = 49
+	check(Economy.attraction_text(cat) == "18.3", "low health scales the unrounded score and rounds once")
+	cat.health = 50
+	check(Economy.attraction_text(cat) == "22.88", "health boundary restores normal attraction")
+	var basic: Dictionary = state.get_cat(1)
+	basic.tier = 1
+	basic.trait = "好喂养"
+	var values := [10, 16, 25, 38, 55]
+	var fees := [4, 6, 9, 13, 18]
+	for i in values.size():
+		basic.quality = state.quality_name(i + 1)
+		check(Economy.attraction(basic) == values[i] and Economy.interaction_fee(basic) == fees[i],
+			"quality sets base attraction and independent fee: %s" % basic.quality)
+	basic.bond = 100
+	check(Economy.interaction_fee(basic) == 27 and Economy.level(basic) == 1, "bond changes fees independently of level")
+	state.refresh_market(true)
+	var preview: Dictionary = state.market_preview(state.market_cats[2])
+	check(state.buy_market_cat(2) and Economy.attraction(preview) == Economy.attraction(state.cats.back()), "market attraction matches the adopted cat")
+	var starter := _trial("团子", 1)
+	var staffed := _trial("开局三只", 3)
+	var common := _trial("普通", 3)
+	var legendary := _trial("传说", 3)
+	check(starter >= 650 and staffed > starter and legendary > common, "a staffed first half hour funds expansion and rewards stronger teams")
+
+func _trial(label: String, count: int) -> int:
+	var state := fresh(false)
+	state.cats.assign([state.make_cat(1, "团子", "布偶", "良好", 2, "擅长猫咖"),
+		state.make_cat(2, "奶糖", "英短", "普通", 1, "好喂养"),
+		state.make_cat(3, "橘宝", "橘猫", "普通", 1, "亲人")])
+	for i in count:
+		if label in ["普通", "传说"]:
+			state.cats[i] = state.make_cat(i+1, "猫", "英短", label, 1, "好喂养")
+		state.put_at_cafe(i+1, i)
+	state.last_saved_at = 100000
+	var service = model(state)
+	var estimate: int = service.estimated_income()
+	check(state.cafe_pending == 0 and service.customers.is_empty(), "forecast is side effect free for %s" % label)
+	service.tick(1800)
+	var income: int = state.cafe_pending
+	print("BALANCE ", label, " estimated/min=", estimate, " 30min=", income, " visitors=", service.daily.visitors,
+		" paid=", service.daily.served, " fees=", service.daily.fees, " interactions=", service.daily.interactions)
+	return income
+
+func _interaction_rules() -> void:
+	for interrupted in [true, false]:
+		var state := fresh()
+		var service = model(state)
+		var guest := Customer.create(99, "regular", Room.seat_position(0), "standard")
+		guest.cat_id = 1
+		guest.interaction_score = .9
+		service.cat_actors[1].customer_id = guest.id
+		Customer.change(guest, "interacting", .25)
+		if interrupted:
+			state.remove_from_cafe(0)
+			service.refresh_configuration()
+		var fee := 0 if interrupted else Economy.interaction_fee(state.get_cat(1))
+		service._tick_customer(guest, .25, true)
+		check(guest.state == "consuming" and state.cafe_pending == 0, "interaction alone never grants coins")
+		if not interrupted:
+			state.get_cat(1).bond = 100
+			state.remove_from_cafe(0)
+			service.refresh_configuration()
+		service._pay(guest)
+		service._pay(guest)
+		check(service.daily.served == 1 and service.daily.fees == fee and service.cat_stats(1).fees == fee
+			and service.cat_stats(2).fees == 0 and state.cafe_pending == guest.spend,
+			"only a completed visit credits its original host once after a shift change")
+
 func _run_rules() -> void:
 	var empty := fresh(false)
 	var empty_service = model(empty)
 	empty_service.tick(180)
-	check(empty_service.customers.is_empty() and empty.cafe_pending == 0, "no working cats means no visitors or revenue")
+	check(empty_service.customers.is_empty() and empty.cafe_pending == 0 and empty_service.estimated_income() == 0, "no working cats means no visitors or revenue")
 	var state := fresh()
 	var service = model(state)
 	var arrivals_valid := true
@@ -148,7 +247,9 @@ func _run_rules() -> void:
 			full_visit = true
 	check(full_visit, "actual customer walks, meets a cat, consumes, checks out and leaves")
 	check(int(service.totals["served"]) > 0 and int(service.totals["interactions"]) > 0, "cat meetings and completed orders are recorded")
-	check(state.cafe_pending == int(service.totals["sales"]) + int(service.totals["tips"]), "pending money equals actual sales plus tips")
+	check(service.totals.fees > 0 and state.cafe_pending == int(service.totals.sales) + int(service.totals.tips) + int(service.totals.fees), "pending money equals menu sales, tips and paid interactions")
+	check(service.cat_stats(1).fees + service.cat_stats(2).fees == service.totals.fees and
+		service.cat_stats(1).visits + service.cat_stats(2).visits == service.totals.interactions, "per-cat attribution reconciles with cafe totals")
 	var coins: int = state.coins
 	var amount: int = state.collect_income()
 	check(amount > 0 and state.coins == coins + amount and state.cafe_pending == 0, "collect transfers exactly the pending amount")
@@ -159,7 +260,7 @@ func _run_rules() -> void:
 	check(int(service.totals["visitors"]) == visits and service.customers.is_empty(), "rest stops new guests and drains existing visitors")
 	var rest_pending: int = state.cafe_pending
 	service.tick(60)
-	check(state.cafe_pending == rest_pending, "a resting cafe produces no continuing income")
+	check(state.cafe_pending == rest_pending and service.estimated_income() == 0, "a resting cafe produces no continuing income")
 	var unassigned := fresh()
 	var unassigned_service = model(unassigned)
 	unassigned_service.tick(25)
@@ -216,6 +317,12 @@ func _run_rules() -> void:
 	var offline_service := Service.new(offline)
 	var offline_report: Dictionary = offline_service.start(100600)
 	check(online.cafe_pending == offline.cafe_pending and online_service.totals == offline_service.totals, "online and offline run the same sales rules for equal elapsed time")
+	check(online_service.daily.cats == offline_service.daily.cats and offline_report.fees == offline_service.daily.fees,
+		"offline reporting credits the same cats")
+	var reloaded := fresh(false)
+	reloaded.load_game()
+	check(reloaded.cafe_operation.daily.cats.get("1", {}).get("fees", 0) == offline_service.cat_stats(1).fees,
+		"daily interaction income survives serialization")
 	var paid_once: int = offline.cafe_pending
 	offline_service.start(100600)
 	var second_start := Service.new(offline)
@@ -246,7 +353,7 @@ func _run_rules() -> void:
 	var before_day: Dictionary = queue_service.totals.duplicate()
 	queue_service.clock = 172799.75
 	queue_service.tick(.25)
-	check(queue_service.daily["served"] == 0 and queue_service.totals == before_day, "daily totals reset at day boundary while lifetime totals remain")
+	check(queue_service.daily["served"] == 0 and queue_service.daily.cats.is_empty() and queue_service.totals == before_day, "daily totals reset at day boundary while lifetime totals remain")
 
 func _tap(control: Control) -> void:
 	var position := control.get_global_rect().get_center()

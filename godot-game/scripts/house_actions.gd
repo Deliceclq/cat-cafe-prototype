@@ -3,6 +3,7 @@ extends RefCounted
 
 const Flat = preload("res://scripts/flat_ui.gd")
 const Roster = preload("res://scripts/cat_roster.gd")
+const Economy = preload("res://scripts/cafe_economy.gd")
 const ROUTES := ["街区宣传", "外出采购", "展会协作"]
 const HOUSE_LIMIT := 10
 const RESCUE_NAMES := [
@@ -193,12 +194,15 @@ func _market() -> void:
 		var pick := posmod(today.hash(), GameState.BREEDS.size())
 		var stray := [RESCUE_NAMES[pick], GameState.BREEDS[pick]]
 		_ui.panel_line("流浪猫救助  ·  领养后记得喂食和陪玩")
-		_ui.add_feature_button("免费领养   ·   %s   ·   %s" % stray, _rescue.bind(today, stray), full, "", "caeadb", Roster.coat_for({"id": 0, "breed": stray[1]}))
+		var rescue := _rescue_cat(0, stray)
+		_ui.add_feature_button("免费领养   ·   %s   ·   %s\nLv.1   ·   吸引力 %s" % [stray[0], stray[1], Economy.attraction_text(rescue)],
+			_rescue.bind(today, stray), full, "", "caeadb", Roster.coat_for(rescue))
 	_ui.panel_line("精选猫咪   ·   %d 只" % GameState.market_cats.size())
 	for index in GameState.market_cats.size():
 		var offer := GameState.market_cats[index]
-		var text := "%s  ·  %s\n%s %d阶  ·  %d 金币" % [offer.name, offer.breed,
-			GameState.quality_name(int(offer.quality)), offer.tier, offer.price]
+		var preview := GameState.market_preview(offer)
+		var text := "%s  ·  %s  ·  %d 金币\nLv.1  ·  %s %d阶  ·  吸引力 %s" % [offer.name, offer.breed,
+			offer.price, preview.quality, offer.tier, Economy.attraction_text(preview)]
 		_ui.add_feature_button(text, _purchase.bind(offer), full, "", "f8ebd1", Roster.coat_for(offer))
 
 func _refresh_offers(free: bool, reopen := true) -> void:
@@ -221,6 +225,13 @@ func _purchase(offer: Dictionary) -> void:
 	else:
 		_ui.show_notice("金币不足或猫舍容量已满")
 
+func _rescue_cat(id: int, stray: Array) -> Dictionary:
+	var cat := GameState.make_cat(id, stray[0], stray[1], "普通", 1, "亲人")
+	cat.health = 45
+	cat.satiety = 25
+	cat.mood = 30
+	return cat
+
 func _rescue(today: String, stray: Array) -> void:
 	if _free_spaces() <= 0 or GameState.tasks.get("stray_day", "") == today or today != Time.get_date_string_from_system():
 		_market()
@@ -228,10 +239,7 @@ func _rescue(today: String, stray: Array) -> void:
 	var next_id := 1
 	for owned in GameState.cats:
 		next_id = maxi(next_id, int(owned.id) + 1)
-	var cat := GameState.make_cat(next_id, stray[0], stray[1], "普通", 1, "亲人")
-	cat.health = 45
-	cat.satiety = 25
-	cat.mood = 30
+	var cat := _rescue_cat(next_id, stray)
 	GameState.cats.append(cat)
 	GameState.tasks.stray_day = today
 	GameState.save_game()

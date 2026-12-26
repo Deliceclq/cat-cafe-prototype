@@ -5,6 +5,7 @@ signal customer_completed(customer: Dictionary)
 
 const Room = preload("res://scripts/cafe_room.gd")
 const Customer = preload("res://scripts/cafe_customer.gd")
+const Economy = preload("res://scripts/cafe_economy.gd")
 const MAX_OFFLINE_SECONDS := 43200
 const STEP := .25
 const FIRST_ARRIVAL := 1.5
@@ -18,7 +19,9 @@ const PROMOTIONS := {
 	"photo_day": {"label": "拍照日", "cost": 60, "duration": 600, "demand": 1.35, "satisfaction": 2.0},
 	"regular_guest": {"label": "常客回馈", "cost": 45, "duration": 600, "demand": 1.2, "satisfaction": 4.0}
 }
-const STAT_KEYS := ["visitors", "served", "lost", "sales", "tips", "income", "interactions"]
+const STAT_KEYS := ["visitors", "served", "lost", "sales", "tips", "income", "interactions", "fees"]
+const FATIGUE_PER_VISIT := 12.0
+const FEE_PRIORITY_WEIGHT := .015
 
 var store: Node
 var customers: Array[Dictionary] = []
@@ -64,6 +67,8 @@ func _hydrate(now: float) -> void:
 		for key in STAT_KEYS:
 			operation[field][key] = maxi(0, int(operation[field].get(key, 0)))
 	daily = operation["daily"]
+	if not daily.get("cats") is Dictionary:
+		daily["cats"] = {}
 	totals = operation["totals"]
 	operation["satisfaction"] = clampf(float(operation["satisfaction"]), 0.0, 100.0)
 	if float(operation["last_settled_at"]) <= 0.0:
@@ -123,19 +128,17 @@ func active_cats() -> Array[Dictionary]:
 func suggested_cat() -> Dictionary:
 	# Prefer a ready cat, then one who can finish treatment. Never interrupt a job.
 	var best := {}
-	var best_score := -1
+	var best_score := -1.0
+	var best_ready := false
 	for cat in store.cats:
 		if bool(cat.get("at_cafe", false)):
 			continue
 		var ready: bool = store.cat_unavailable_reason(cat).is_empty()
 		if not ready and not store.can_treat_for_cafe(cat):
 			continue
-		var score: int = store.quality_income(String(cat["quality"]))
-		if String(cat.get("trait", "")).contains("猫咖"):
-			score += 20
-		if ready:
-			score += 50
-		if score > best_score:
+		var score := Economy.attraction(cat)
+		if (ready and not best_ready) or (ready == best_ready and score > best_score):
+			best_ready = ready
 			best_score = score
 			best = cat
 	return best
@@ -252,23 +255,71 @@ func _step(dt: float) -> void:
 	for customer in customers.duplicate():
 		_tick_customer(customer, dt, not cat_actors.is_empty())
 
+func total_attraction() -> float:
+	var total := 0.0
+	for cat in active_cats():
+		total += Economy.attraction(cat)
+	return snappedf(total, 0.01)
+
 func arrival_interval() -> float:
 	var menu: Dictionary = MENUS[String(store.cafe_operation["menu"])]
 	var demand := float(menu["demand"]) * float(effects["demand"])
+	demand *= 1.0 + clampf((total_attraction() - 10.0) / 100.0, 0.0, 2.0)
 	demand *= 1.0 + minf(.5, float(store.reputation) * .004)
 	demand *= 1.0 + (float(store.cafe_level) - 1.0) * .05
 	var promotion: Dictionary = promotion_definition()
 	demand *= float(promotion.get("demand", 1.0))
 	return clampf(12.0 / demand, 3.5, 22.0)
 
+func _guest_weights() -> Dictionary:
+	var weights := {"regular": 4.0, "cat_lover": 3.0, "photo": float(effects["photo_weight"]), "vip": .7}
+	if String(store.cafe_operation["promotion"]) == "photo_day":
+		weights["photo"] = float(weights["photo"]) * 3.0
+	return weights
+
+func estimated_income() -> int:
+	# Estimate a steady minute under today's menu and current promotion. Do not
+	# run a second simulation or consume visitor RNG while displaying a preview.
+	var cats := active_cats()
+	if cats.is_empty() or not store.cafe_operation.is_open:
+		return 0
+	var weights := _guest_weights()
+	var weight_sum := 0.0
+	var stay := 0.0
+	for type in weights:
+		weight_sum += float(weights[type])
+		stay += float(weights[type]) * float(Customer.TYPES[type].stay)
+	# Seating, walking up and meeting take about nine seconds on top of dining.
+	var orders := minf(60.0 / arrival_interval(), room.capacity * 60.0 / (9.0 + stay / weight_sum))
+	var menu := String(store.cafe_operation.menu)
+	var expected := 0.0
+	for type in weights:
+		var available := orders
+		var ranked: Array[Dictionary] = []
+		for cat in cats:
+			var score := interaction_score(type, cat)
+			var fee := Economy.interaction_fee(cat)
+			ranked.append({"priority": score + fee * FEE_PRIORITY_WEIGHT, "score": score, "fee": fee})
+		ranked.sort_custom(func(a, b): return a.priority > b.priority)
+		# Each meeting occupies a cat for ~6s, then the fatigue must recover.
+		var visits_per_cat := 60.0 / (6.0 + FATIGUE_PER_VISIT / float(effects.rest))
+		var revenue := 0.0
+		for entry in ranked:
+			var visits := minf(available, visits_per_cat)
+			revenue += visits * float(quote(type, menu, entry.score, 0, entry.fee).income)
+			available -= visits
+			if available <= 0:
+				break
+		revenue += available * float(quote(type, menu, 0.0).income)
+		expected += revenue * float(weights[type]) / weight_sum
+	return roundi(expected)
+
 func _spawn() -> void:
 	_count("visitors", 1)
 	if customers.size() >= room.capacity + 4:
 		_count("lost", 1)
 		return
-	var weights := {"regular": 4.0, "cat_lover": 3.0, "photo": float(effects["photo_weight"]), "vip": .7}
-	if String(store.cafe_operation["promotion"]) == "photo_day":
-		weights["photo"] = float(weights["photo"]) * 3.0
+	var weights := _guest_weights()
 	var total: float = 0.0
 	for weight in weights.values():
 		total += float(weight)
@@ -342,9 +393,18 @@ func _tick_customer(customer: Dictionary, dt: float, has_cats: bool) -> void:
 				_release_cat(customer)
 				Customer.change(customer, "consuming", float(Customer.TYPES[customer["type"]]["stay"]))
 		"interacting":
-			if float(customer["timer"]) <= 0.0 or not cat_actors.has(int(customer["cat_id"])):
-				_release_cat(customer)
-				Customer.change(customer, "consuming", float(Customer.TYPES[customer["type"]]["stay"]))
+			var id := int(customer["cat_id"])
+			if not cat_actors.has(id) or int(cat_actors[id]["customer_id"]) != int(customer["id"]):
+				customer["interaction_score"] = 0.0
+			elif float(customer["timer"]) > 0:
+				return
+			else:
+				# Snapshot a completed interaction before the cat is released. The guest
+				# can take a while to pay, during which the shift or level may change.
+				customer["host_id"] = id
+				customer["fee"] = Economy.interaction_fee(store.get_cat(id))
+			_release_cat(customer)
+			Customer.change(customer, "consuming", float(Customer.TYPES[customer["type"]]["stay"]))
 		"consuming":
 			if float(customer["timer"]) <= 0.0:
 				customer["seat"] = -1
@@ -379,7 +439,7 @@ func _available_cat(customer: Dictionary) -> Dictionary:
 		var cat: Dictionary = store.get_cat(int(id))
 		if float(cat.get("cafe_fatigue", 0)) >= 75:
 			continue
-		var candidate := interaction_score(String(customer["type"]), cat)
+		var candidate := interaction_score(String(customer["type"]), cat) + Economy.interaction_fee(cat) * FEE_PRIORITY_WEIGHT
 		if candidate > score:
 			score = candidate
 			selected = actor
@@ -428,14 +488,14 @@ func _release_cat(customer: Dictionary) -> void:
 		var actor: Dictionary = cat_actors[id]
 		if int(actor["customer_id"]) == int(customer["id"]):
 			var cat: Dictionary = store.get_cat(id)
-			cat["cafe_fatigue"] = minf(100.0, float(cat.get("cafe_fatigue", 0)) + 12.0)
+			cat["cafe_fatigue"] = minf(100.0, float(cat.get("cafe_fatigue", 0)) + FATIGUE_PER_VISIT)
 			actor["customer_id"] = -1
 			actor["state"] = "resting"
 			actor["timer"] = 3.0
 			actor["path"] = []
 	customer["cat_id"] = -1
 
-func quote(type: String, menu: String, score: float, waited: float = 0.0) -> Dictionary:
+func quote(type: String, menu: String, score: float, waited: float = 0.0, fee: int = 0) -> Dictionary:
 	var menu_data: Dictionary = MENUS.get(menu, MENUS["standard"])
 	var guest: Dictionary = Customer.TYPES.get(type, Customer.TYPES["regular"])
 	var promotion := promotion_definition()
@@ -448,21 +508,25 @@ func quote(type: String, menu: String, score: float, waited: float = 0.0) -> Dic
 	var sales := maxi(1, int(round(float(menu_data["price"]) * float(guest["price"]) *
 		float(effects["price"]) * (.85 + score * .25))))
 	var tip := maxi(0, int(round(sales * float(guest["tip"]) * rating / 100.0)))
-	return {"sales": sales, "tips": tip, "income": sales + tip, "rating": rating}
+	return {"sales": sales, "tips": tip, "fees": fee, "income": sales + tip + fee, "rating": rating}
 
 func _pay(customer: Dictionary) -> void:
 	if bool(customer["paid"]):
 		return
-	var bill := quote(customer["type"], customer["menu"], float(customer["interaction_score"]), float(customer["waited"]))
+	var bill := quote(customer["type"], customer["menu"], float(customer["interaction_score"]),
+		float(customer["waited"]), int(customer.get("fee", 0)))
 	customer["paid"] = true
 	customer["spend"] = bill["income"]
 	customer["bill"] = bill
 	store.add_cafe_pending(int(bill["income"]))
-	for key in ["sales", "tips", "income"]:
+	for key in ["sales", "tips", "fees", "income"]:
 		_count(key, int(bill[key]))
 	_count("served", 1)
-	if float(customer["interaction_score"]) > 0:
+	if bill.fees > 0:
 		_count("interactions", 1)
+		var key := str(int(customer["host_id"]))
+		var stats := cat_stats(int(customer["host_id"]))
+		daily.cats[key] = {"fees": int(stats.fees) + int(bill.fees), "visits": int(stats.visits) + 1}
 	store.cafe_operation["satisfaction"] = lerpf(float(store.cafe_operation["satisfaction"]), float(bill["rating"]), .12)
 	if not settling_offline:
 		payment_received.emit(int(bill["income"]), int(bill["tips"]), customer["position"])
@@ -482,12 +546,17 @@ func _roll_day() -> void:
 	if String(store.cafe_operation["day"]) == key:
 		return
 	store.cafe_operation["day"] = key
+	daily["cats"] = {}
 	for stat in STAT_KEYS:
 		daily[stat] = 0
 
 func _count(key: String, amount: int) -> void:
 	daily[key] = int(daily[key]) + amount
 	totals[key] = int(totals[key]) + amount
+
+func cat_stats(id: int) -> Dictionary:
+	# String IDs survive JSON round trips without changing the lookup key.
+	return daily.cats.get(str(id), {"fees": 0, "visits": 0})
 
 func set_menu(menu: String) -> bool:
 	if not MENUS.has(menu):

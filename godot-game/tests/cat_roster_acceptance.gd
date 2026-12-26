@@ -1,6 +1,7 @@
 extends Node
 
 const REGIONS := preload("res://assets/ui/cat_roster/regions.gd").REGIONS
+const CafeEconomy := preload("res://scripts/cafe_economy.gd")
 
 var checks := 0
 var failures := 0
@@ -89,6 +90,13 @@ func _has_coat(container: Control, coat: String) -> bool:
 	return false
 
 
+func _check_attraction(profile: Control, cat: Dictionary) -> void:
+	var badge := profile.find_child("CafeAttraction", true, false) as Label
+	_check(is_instance_valid(badge) and badge.is_visible_in_tree() and
+		badge.text == "猫咖吸引力  %s" % CafeEconomy.attraction_text(cat),
+		"Show the selected cat's cafe attraction in the profile for %s" % cat.name)
+
+
 func _run() -> void:
 	# Use non-sequential IDs and names that don't appear in the sample artwork.
 	GameState.cats.assign([
@@ -103,6 +111,7 @@ func _run() -> void:
 	GameState.get_cat(8).satiety = 48
 	GameState.food_stock = 2
 	GameState.toy_uses = 1
+	GameState.coins = CafeEconomy.upgrade_cost(GameState.get_cat(8))
 	GameState.save_game()
 	GameState.load_game()
 
@@ -160,8 +169,39 @@ func _run() -> void:
 	if not _check(is_instance_valid(profile) and profile.is_visible_in_tree(), "Display the cat profile"):
 		return
 	_check(_has_coat(profile, "orange"), "Keep the orange cat in its profile")
+	_check_attraction(profile, selected)
+	var next_value := CafeEconomy.attraction_text(selected, 1)
+	_check(profile.find_child("NextAttraction", true, false).text.ends_with(next_value),
+		"Preview the selected cat's next attraction before spending")
+	var balance := GameState.coins
+	_check(selected.level == 1, "Feeding and play do not upgrade a cat")
+	if not await _press(profile.find_child("UpgradeCat", true, false), "Review the cost before upgrading"):
+		return
+	if not await _press(profile.find_child("CancelUpgrade", true, false), "Cancel the upgrade"):
+		return
+	_check(GameState.coins == balance and selected.level == 1, "Cancel preserves coins and level")
+	if not await _press(profile.find_child("UpgradeCat", true, false), "Open the upgrade confirmation again"):
+		return
+	await _swipe(Vector2(318, 658), Vector2(113, 12))
+	_check(profile.find_child("ConfirmUpgrade", true, false) == null and GameState.coins == balance,
+		"Switching cats cancels the pending confirmation")
+	await _swipe(portrait.get_global_rect().get_center(), Vector2(-110, -10))
+	if not await _press(profile.find_child("UpgradeCat", true, false), "Select the original cat for upgrade"):
+		return
+	if not await _press(profile.find_child("ConfirmUpgrade", true, false), "Confirm this cat's upgrade"):
+		return
+	_check(GameState.coins == 0 and selected.level == 2 and GameState.get_cat(43).level == 1
+		and profile.find_child("CatLevel", true, false).text == "Lv.2",
+		"Charge the displayed price once and level only the selected cat")
+	_check_attraction(profile, selected)
+	_check(CafeEconomy.attraction_text(selected) == next_value, "Match the preview after a fractional attraction gain")
+	if not await _press(profile.find_child("UpgradeCat", true, false), "Try to upgrade with an empty wallet"):
+		return
+	_check(GameState.coins == 0 and selected.level == 2 and "金币不足" in roster.find_child("CareFeedback", true, false).text,
+		"Give feedback without upgrading or overspending")
 	await _swipe(Vector2(318, 658), Vector2(113, 12))
 	_check(profile.visible and _has_coat(profile, "rag"), "Swipe right across the profile to view the previous cat")
+	_check_attraction(profile, GameState.get_cat(43))
 	await _swipe(portrait.get_global_rect().get_center(), Vector2(-110, -10))
 	_check(profile.visible and _has_coat(profile, "orange"), "Swipe left across the profile portrait to return to the orange cat")
 	if not await _press(roster.find_child("PrevCat", true, false), "Show the previous profile"):
@@ -198,6 +238,7 @@ func _run() -> void:
 	GameState.get_cat(108).breed = "奶牛猫"
 	GameState.get_cat(108).name = "一只特别长名字的猫"
 	GameState.get_cat(108).quality = "传说"
+	GameState.get_cat(108).level = CafeEconomy.MAX_LEVEL
 	GameState.get_cat(108).dispatching = true
 	GameState.get_cat(108).sick = true
 	GameState.food_stock = 5
@@ -238,6 +279,9 @@ func _run() -> void:
 	var labels := profile.find_children("*", "Label", true, false).map(func(node): return node.text)
 	_check(title.text.ends_with("…") and labels.has("一只特别长名字的猫 · 奶牛猫"), "Shorten long names on the card only")
 	_check(labels.has("生病待治") and labels.has("派遣中"), "Preserve concurrent states in the profile")
+	_check_attraction(profile, GameState.get_cat(108))
+	_check(profile.find_child("UpgradeCat", true, false) == null and profile.find_child("MaxLevel", true, false) != null,
+		"Show the cap instead of a purchase action on a fully leveled cat")
 	if not await _press(roster.find_child("BackToList", true, false), "Return to the right end of the roster"):
 		return
 	_check(last.global_position.x == offset and scroll.is_visible_in_tree(), "Preserve the scroll position across profile navigation")

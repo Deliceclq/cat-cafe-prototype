@@ -231,8 +231,16 @@ func _decorate() -> void:
 func _shift() -> void:
 	if not await _open("shift"):
 		return
+	_check("总吸引力 20" in main.feature_body.text and "预计每分钟" in main.feature_body.text
+		and "今日互动" in main.feature_actions.get_child(0).text, "Show team forecast and actual interaction revenue")
 	await _tap(main.feature_actions.get_child(1))
+	var first: Button = main.feature_actions.get_node("CafeAssign1")
+	var working: Button = main.feature_actions.get_node("CafeAssign2")
+	_check("吸引力 10" in first.text and "Lv.1" in first.text and "互动 4 金币/次" in first.text
+		and working.disabled and "吸引力 20" in working.text and "已上岗" in working.text,
+		"Compare level, attraction, fee and availability in the assignment list")
 	await _tap(main.feature_actions.get_child(1))
+	_check("总吸引力 30" in main.feature_body.text, "The roster total updates on assignment")
 	_check(GameState.cafe_slots[1] == 1 and _room_ids() == [1, 2], "Show newly assigned cat in the cafe")
 	await _close()
 	await _tap(buttons.switch)
