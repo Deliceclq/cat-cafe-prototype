@@ -38,6 +38,10 @@ ui_cancel={
 ]
 }
 
+[gui]
+
+theme/custom_font.web="res://assets/fonts/CatCafeSC.ttf"
+
 [rendering]
 
 renderer/rendering_method="gl_compatibility"

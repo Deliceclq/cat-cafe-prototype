@@ -17,7 +17,7 @@ var font: Font
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	clip_contents = true
-	font = ThemeDB.fallback_font
+	font = preload("res://assets/fonts/CatCafeSC.ttf") if OS.has_feature("web") else ThemeDB.fallback_font
 	service.payment_received.connect(_payment)
 	visibility_changed.connect(func() -> void:
 		drawn_positions.clear()

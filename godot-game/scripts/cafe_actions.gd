@@ -1,0 +1,192 @@
+extends RefCounted
+## Shortcuts in the illustrated cafe use the same service as the live customer view.
+
+const Service = preload("res://scripts/cafe_service.gd")
+
+var _watch: Button
+var _page := ""
+var _last_promo := []
+var _shift_snapshot := []
+var _slot := -1
+var _ui
+
+func open(key: String, main) -> void:
+	if main.scene_mode != "cafe":
+		return
+	_ui = main
+	_page = key
+	_watch = null
+	match key:
+		"shift": _shift(main)
+		"menu": _menu(main)
+		"promo": _promo(main)
+		"report": _report(main)
+		"cafe": _manage(main)
+
+func tick(main = _ui) -> void:
+	# An anchor inside the panel becomes invalid as soon as the page changes.
+	if not is_instance_valid(_watch) or not _watch.is_visible_in_tree():
+		return
+	match _page:
+		"promo":
+			if _last_promo != _promo_state(main.cafe_service):
+				_promo(main)
+			else:
+				main.feature_body.text = _promo_summary(main.cafe_service)
+		"report":
+			main.feature_body.text = _report_summary(main.cafe_service)
+			_watch.text = "收取收益  ·  %d 金币" % GameState.cafe_pending
+			_watch.disabled = GameState.cafe_pending <= 0
+		"shift":
+			if _shift_snapshot != _roster():
+				_shift(main, _slot)
+		"cafe":
+			main.feature_body.text = _management_summary(main.cafe_service)
+
+func _roster() -> Array:
+	var data := [GameState.cafe_slots.duplicate()]
+	for cat in GameState.cats:
+		data.append([cat.id, cat.name, GameState.cat_unavailable_reason(cat)])
+	return data
+
+func _shift(main, slot := -1) -> void:
+	_shift_snapshot = _roster()
+	_slot = slot
+	var slots := GameState.cafe_slots
+	if slot >= 0 and slot < slots.size() and slots[slot] == -1:
+		main.panel_start("shift", "安排上岗", "选择一只猫咪，安排到第 %d 个营业位。" % (slot + 1))
+		_watch = main.add_feature_button("返回营业阵容", _shift.bind(main))
+		for cat in GameState.cats:
+			var reason := "已上岗" if cat.at_cafe else GameState.cat_unavailable_reason(cat)
+			var label := "%s  ·  %s  ·  %s" % [cat.name, cat.quality, "上岗" if reason.is_empty() else reason]
+			main.add_feature_button(label, _assign.bind(main, slot, int(cat.id)), not reason.is_empty())
+		return
+	main.panel_start("shift", "营业阵容", "已上岗 %d / %d 只    ·    点击空位选择猫咪" % [
+		main.cafe_service.active_cats().size(), slots.size()])
+	for index in slots.size():
+		var cat := GameState.cafe_cat_at(index)
+		if cat.is_empty():
+			_watch = main.add_feature_button("%d 号位    ＋  安排猫咪" % (index+1), _shift.bind(main, index))
+		else:
+			var caption := "%d 号位    %s  ·  %s    撤下" % [index+1, cat.name, cat.quality]
+			_watch = main.add_feature_button(caption, _remove.bind(main, index, int(cat.id)))
+	main.panel_line("猫咪下班后可以回猫舍休息。撤下全部猫咪，猫咖会停止接待。")
+
+func _assign(main, slot: int, id: int) -> void:
+	if GameState.put_at_cafe(id, slot):
+		main.show_notice("%s 已上岗" % GameState.get_cat(id).name)
+	else:
+		main.show_notice("营业位或猫咪状态已变化，请重新选择")
+	main.cafe_service.refresh_configuration()
+	main.refresh_ui()
+	_shift(main)
+
+func _remove(main, slot: int, id: int) -> void:
+	if GameState.cafe_slots[slot] == id:
+		main.show_notice("%s 已下班" % GameState.get_cat(id).name)
+		GameState.remove_from_cafe(slot)
+		main.cafe_service.refresh_configuration()
+		main.refresh_ui()
+	_shift(main)
+
+func _menu(main) -> void:
+	var current := str(GameState.cafe_operation.menu)
+	main.panel_start("menu", "菜单管理", "供应中  ·  %s\n更换后，新进店的客人会使用新菜单。" % Service.MENUS[current].label)
+	for key in Service.MENUS:
+		var item: Dictionary = Service.MENUS[key]
+		var caption := "%s    %s" % [item.label, item.description]
+		main.add_feature_button(caption, _select_menu.bind(main, key), current == key)
+
+func _select_menu(main, key: String) -> void:
+	if main.cafe_service.set_menu(key):
+		main.show_notice("已换成%s" % Service.MENUS[key].label)
+		main.refresh_ui()
+		_menu(main)
+
+func _promo_summary(service) -> String:
+	if not service.promotion_definition().is_empty():
+		return "活动进行中    %s" % service.promotion_label()
+	if not GameState.cafe_operation.is_open or service.active_cats().is_empty():
+		return "请先安排猫咪上岗并开始营业。"
+	return "可用 %d 金币    ·    每次可举办一场活动" % GameState.coins
+
+func _promo_state(service) -> Array:
+	return [service.promotion_definition().get("label", ""), GameState.cafe_operation.is_open,
+		service.active_cats().is_empty(), GameState.coins]
+
+func _promo(main) -> void:
+	var service = main.cafe_service
+	_last_promo = _promo_state(service)
+	var ready: bool = service.promotion_definition().is_empty() and GameState.cafe_operation.is_open and not service.active_cats().is_empty()
+	main.panel_start("promo", "宣传活动", _promo_summary(service))
+	for key in Service.PROMOTIONS:
+		var item: Dictionary = Service.PROMOTIONS[key]
+		main.panel_line("客流 +%d%%    ·    评价 +%d    ·    持续 %d 分钟" % [
+			roundi((float(item.demand)-1.0)*100), item.satisfaction, int(item.duration)/60])
+		_watch = main.add_feature_button("%s    ·    %d 金币" % [item.label, item.cost],
+			_start_promotion.bind(main, key), not ready or GameState.coins < int(item.cost))
+
+func _start_promotion(main, key: String) -> void:
+	var service = main.cafe_service
+	if GameState.cafe_operation.is_open and not service.active_cats().is_empty() and service.start_promotion(key):
+		main.show_notice("%s已开始" % Service.PROMOTIONS[key].label)
+		main.refresh_ui()
+	_promo(main)
+
+func _report_summary(service) -> String:
+	var stats: Dictionary = service.daily
+	return "今日收入 %d 金币   ·   满意度 %d%%\n到店 %d 人    接待 %d 人    流失 %d 人\n菜单 %d 金币    小费 %d 金币" % [
+		stats.income, GameState.cafe_operation.satisfaction, stats.visitors, stats.served, stats.lost, stats.sales, stats.tips]
+
+func _report(main) -> void:
+	main.panel_start("report", "营业报告", _report_summary(main.cafe_service))
+	_watch = main.add_feature_button("收取收益  ·  %d 金币" % GameState.cafe_pending,
+		_collect.bind(main), GameState.cafe_pending <= 0)
+	var report: Dictionary = GameState.cafe_operation.get("last_report", {})
+	if report.is_empty():
+		main.panel_line("暂无离线报告。离开一分钟后再回来，即可查看离线收益。")
+	else:
+		main.panel_line("上次离线 %d 分钟    ·    接待 %d 人\n新增收入 %d 金币，含小费 %d 金币" % [
+			int(report.get("seconds", 0))/60, report.get("served", 0), report.get("income", 0), report.get("tips", 0)])
+		if report.get("capped", false):
+			main.panel_line("本次已结算 12 小时，达到离线收益上限。")
+
+func _collect(main) -> void:
+	var amount := GameState.collect_income()
+	main.show_notice("已收取 %d 金币" % amount if amount > 0 else "暂无待收收益")
+	main.refresh_ui()
+	tick(main)
+
+func _management_summary(service) -> String:
+	var status := "暂停迎客"
+	if GameState.cafe_operation.is_open:
+		status = "营业中" if not service.active_cats().is_empty() else "等待猫咪上岗"
+	return "%d 级猫咖    ·    %s\n猫咪上岗 %d / %d 只    ·    客座 %d 个" % [
+		GameState.cafe_level, status, service.active_cats().size(), GameState.cafe_slots.size(), service.seat_capacity()]
+
+func _manage(main) -> void:
+	var service = main.cafe_service
+	main.panel_start("cafe", "猫咖管理", _management_summary(service))
+	_watch = main.add_feature_button("暂停迎客" if GameState.cafe_operation.is_open else "开始营业", _toggle.bind(main))
+	main.add_feature_button("查看店内客人", main._feature_cafe)
+	var cost: int = service.expansion_cost()
+	if cost <= 0:
+		main.panel_line("猫咖已满级，营业位 %d 个。" % GameState.cafe_slots.size())
+		return
+	var extra := "营业位 +1  ·  客流 +5%"
+	if service.seat_capacity() < 6:
+		extra += "  ·  客座 +1"
+	main.panel_line("升级后    %s\n持有 %d 金币" % [extra, GameState.coins])
+	main.add_feature_button("扩张猫咖    ·    %d 金币" % cost, _expand.bind(main), GameState.coins < cost)
+
+func _toggle(main) -> void:
+	var opened: bool = main.cafe_service.toggle_open()
+	main.show_notice("已开启营业" if opened else "暂停迎客，现有客人会继续消费")
+	main.refresh_ui()
+	_manage(main)
+
+func _expand(main) -> void:
+	if main.cafe_service.expand():
+		main.show_notice("猫咖升至 %d 级，新增一个营业位" % GameState.cafe_level)
+		main.refresh_ui()
+	_manage(main)

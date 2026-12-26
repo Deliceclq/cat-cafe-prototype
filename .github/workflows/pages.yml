@@ -1,0 +1,81 @@
+name: Publish Godot Web
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'godot-game/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Cache the editor and single-thread Web template
+        id: godot
+        uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.local/bin/godot
+            ~/.local/share/godot/export_templates/4.8.stable/web_nothreads_release.zip
+          key: godot-4.8-stable-linux-x86_64-web-nothreads-v1
+      - name: Install verified Godot 4.8 binaries
+        if: steps.godot.outputs.cache-hit != 'true'
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          base=https://github.com/godotengine/godot-builds/releases/download/4.8-stable/Godot_v4.8-stable
+          templates="$HOME/.local/share/godot/export_templates/4.8.stable"
+          mkdir -p "$templates" "$HOME/.local/bin"
+          curl -fsSL --retry 3 "${base}_linux.x86_64.zip" -o editor.zip
+          echo "df6cc1aa1dab73ae61bfe9607a4cbcd8e9d8312f1c2792bc7234c2c3bb3b8893  editor.zip" | sha256sum -c -
+          unzip -p editor.zip Godot_v4.8-stable_linux.x86_64 > "$HOME/.local/bin/godot"
+          chmod +x "$HOME/.local/bin/godot"
+          curl -fsSL --retry 3 "${base}_export_templates.tpz" -o templates.tpz
+          echo "b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78  templates.tpz" | sha256sum -c -
+          unzip -p templates.tpz templates/web_nothreads_release.zip > "$templates/web_nothreads_release.zip"
+      - name: Export from the shared Godot project
+        run: |
+          set -euo pipefail
+          godot="$HOME/.local/bin/godot"
+          mkdir -p public
+          "$godot" --headless --path godot-game --import --quit
+          # Distinct file names prevent Pages from mixing cached files across releases.
+          game="cats-${GITHUB_SHA:0:12}"
+          "$godot" --headless --path godot-game --export-release Web "$PWD/public/$game.html"
+          mv "public/$game.html" public/index.html
+          cp godot-game/assets/ui/scene_badges/coin.png public/paw.png
+          cp godot-game/assets/fonts/OFL.txt public/OFL.txt
+          cp godot-game/web/NOTICE.txt public/NOTICE.txt
+          test -s "public/$game.wasm"
+          test -s "public/$game.pck"
+          grep -q "$game.js" public/index.html
+          grep -q '"canvasResizePolicy":0' public/index.html
+      - uses: actions/upload-pages-artifact@v5.0.1
+        with:
+          path: public
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v5.0.1
+        id: deployment

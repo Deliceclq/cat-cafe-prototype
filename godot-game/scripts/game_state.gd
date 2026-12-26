@@ -22,6 +22,9 @@ var events: Array[Dictionary] = []
 var dispatches: Array[Dictionary] = []
 var furniture: Dictionary = {"litter_box": 1, "cat_tree": 0, "bed": 0, "coffee_table": 1, "window": 1, "plant": 0}
 var treatment_slots: Array[Dictionary] = []
+var clinic_beds := 3
+var room_layouts := {"cafe": {"coffee_table": [8, 6], "window": [11, 5]}, "house": {"litter_box": [11, 3]}}
+var settings := {"left": true, "right": true, "badges": true}
 var tasks: Dictionary = {"daily_feed": 0, "daily_play": 0, "weekly_collect": 0}
 var last_daily_reset: int = 0
 var last_weekly_reset: int = 0
@@ -317,7 +320,7 @@ func start_treatment(cat_id: int) -> bool:
 	return true
 
 func treatment_capacity() -> int:
-	return mini(5, 3 + maxi(0, house_level - 4))
+	return clampi(maxi(clinic_beds, house_level - 1), 3, 5)
 
 func process_treatments() -> int:
 	var completed: int = 0
@@ -340,7 +343,7 @@ func upgrade_treatment_room() -> bool:
 	var cost: int = 300 + house_level * 250
 	if coins < cost or treatment_capacity() >= 5: return false
 	coins -= cost
-	house_level = maxi(house_level, 4 + (treatment_capacity() - 3))
+	clinic_beds = treatment_capacity() + 1
 	_save_now()
 	return true
 
@@ -373,8 +376,8 @@ func upgrade_furniture(key: String) -> bool:
 	coins -= cost
 	furniture[key] = level + 1
 	_save_now()
-	return true
 
+	return true
 func buy_food(amount: int = 5, premium: bool = false) -> bool:
 	var cost: int = amount * (30 if not premium else 80)
 	if coins < cost: return false
@@ -400,6 +403,9 @@ func _save_now() -> void:
 		"market_refreshes": market_refreshes, "market_cats": market_cats, "events": events,
 		"dispatches": dispatches, "furniture": furniture, "tasks": tasks}
 	payload["treatment_slots"] = treatment_slots
+	payload["clinic_beds"] = clinic_beds
+	payload["room_layouts"] = room_layouts
+	payload["settings"] = settings
 	payload["room_cleanliness"] = room_cleanliness
 	payload["last_daily_reset"] = last_daily_reset
 	payload["last_weekly_reset"] = last_weekly_reset
@@ -422,6 +428,14 @@ func load_game() -> void:
 	reputation = int(data.get("reputation", reputation))
 	house_level = int(data.get("house_level", house_level))
 	cafe_level = int(data.get("cafe_level", cafe_level))
+	clinic_beds = clampi(int(data.get("clinic_beds", 3)), 3, 5)
+	if data.get("settings") is Dictionary:
+		for key in settings:
+			settings[key] = bool(data.settings.get(key, settings[key]))
+	if data.get("room_layouts") is Dictionary:
+		for key in room_layouts:
+			if data.room_layouts.get(key) is Dictionary:
+				room_layouts[key] = data.room_layouts[key]
 	food_stock = int(data.get("food_stock", food_stock))
 	toy_uses = int(data.get("toy_uses", toy_uses))
 	last_saved_at = int(data.get("last_saved_at", last_saved_at))

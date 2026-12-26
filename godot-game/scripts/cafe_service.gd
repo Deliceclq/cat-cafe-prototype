@@ -8,6 +8,7 @@ const Customer = preload("res://scripts/cafe_customer.gd")
 const MAX_OFFLINE_SECONDS := 43200
 const STEP := .25
 const FIRST_ARRIVAL := 1.5
+const MAX_LEVEL := 10
 const MENUS := {
 	"standard": {"label": "标准菜单", "price": 12, "demand": 1.0, "description": "12 金币 / 单 · 稳定客流"},
 	"dessert": {"label": "甜点菜单", "price": 18, "demand": .78, "description": "18 金币 / 单 · 较低客流"},
@@ -155,10 +156,39 @@ func _refresh_room() -> void:
 	var capacity := clampi(1 + int(store.cafe_level), 2, 6)
 	if room == null or room.capacity != capacity:
 		room = Room.new(capacity)
-		for customer in customers:
-			if int(customer["seat"]) >= 0:
-				customer["path"] = room.path(customer["position"], Room.seat_position(int(customer["seat"])))
+		if capacity > 2:
+			# Expanded shifts need room away from tables and customer seats.
+			room.rest_spots.append_array([Vector2(360, 231), Vector2(614, 350),
+				Vector2(614, 449), Vector2(614, 551), Vector2(67, 517),
+				Vector2(420, 309), Vector2(420, 414), Vector2(420, 514),
+				Vector2(225, 407), Vector2(188, 312)])
+		# Keep all in-flight reservations, rerouting around newly added tables.
+		for actor in cat_actors.values():
+			if int(actor.rest_spot) >= 0:
+				actor.path = room.path(actor.position, room.rest_spots[actor.rest_spot])
+				actor.state = "walking"
+			elif not actor.path.is_empty():
+				actor.path = room.path(actor.position, actor.path.back())
+		for guest in customers:
+			if not guest.path.is_empty():
+				guest.path = room.path(guest.position, guest.path.back())
 	effects = furniture_effects()
+
+func expansion_cost() -> int:
+	if store.cafe_level >= MAX_LEVEL:
+		return 0
+	return roundi(650.0 * pow(1.3, store.cafe_level - 1))
+
+func expand() -> bool:
+	var cost := expansion_cost()
+	if cost <= 0 or store.coins < cost:
+		return false
+	store.coins -= cost
+	store.cafe_level += 1
+	store.cafe_slots.append(-1)
+	refresh_configuration()
+	store.save_game()
+	return true
 
 func _sync_cats() -> void:
 	var was_empty := cat_actors.is_empty()

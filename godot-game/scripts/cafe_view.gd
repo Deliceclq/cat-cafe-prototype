@@ -6,6 +6,7 @@ signal economy_changed
 const SceneView = preload("res://scripts/cafe_scene.gd")
 const Customer = preload("res://scripts/cafe_customer.gd")
 var service
+var auto_show_report := true
 var status_label: Label
 var promotion_button: Button
 var toggle_button: Button
@@ -122,7 +123,7 @@ func _ready() -> void:
 	collect_button.name = "CafeCollect"
 	_build_modal()
 	refresh()
-	if bool(service.store.cafe_operation.get("report_unread", false)) and not service.active_cats().is_empty():
+	if auto_show_report and bool(service.store.cafe_operation.get("report_unread", false)) and not service.active_cats().is_empty():
 		show_report()
 		service.store.cafe_operation["report_unread"] = false
 		service.store.save_game()

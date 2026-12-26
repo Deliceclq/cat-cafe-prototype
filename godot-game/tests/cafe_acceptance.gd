@@ -74,7 +74,13 @@ func _roster_rules() -> void:
 	var first_day = main.cafe_service
 	first_day.tick(2)
 	check(first_day.cat_actors.has(2) and first_day.customers.size() == 1, "new games show a working cat and the first guest within two seconds")
-	main._feature_breed()
+	main.logged_in = true
+	main.refresh_ui()
+	main.open_action("breed")
+	check(initial.breeding.is_empty() and main._page == "breed", "the breeding shortcut does not automatically pair cats")
+	main.feature_actions.get_child(1).pressed.emit()
+	main.feature_actions.get_child(3).pressed.emit()
+	main.feature_actions.get_child(0).pressed.emit()
 	check(initial.get_cat(1).breeding and initial.get_cat(3).breeding and initial.get_cat(2).at_cafe, "the two unassigned starter cats can still breed")
 	main.free()
 
@@ -289,7 +295,16 @@ func _restart_and_ui() -> void:
 	main.set_process(false)
 	var view: Control = main.cafe_view
 	var service = main.cafe_service
-	check(view.visible and view.modal.visible, "a real restart opens the offline report in the visible cafe UI")
+	await _tap(main.login_panel.find_children("*", "Button", true, false)[0])
+	check(main.top_hud.buttons.report.get_node("Hint").is_visible_in_tree(), "an unread offline report lights up the cafe shortcut after login")
+	await _tap(main.top_hud.buttons.report)
+	check(main._page == "report" and main.feature_panel.visible, "the report shortcut opens the offline report")
+	await _tap(main.feature_panel.find_child("CloseFeature", true, false))
+	await _tap(main.top_hud.buttons.cafe)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await _tap(main.feature_actions.get_child(1))
+	check(view.visible, "cafe management opens the live customer view")
 	check(state.cafe_pending > 17 and int(state.cafe_operation["last_report"]["served"]) > 0, "restart settles elapsed time into pending revenue")
 	view.modal.hide()
 	await get_tree().process_frame
@@ -370,6 +385,11 @@ func _recovery_and_ui() -> void:
 	var view: Control = main.cafe_view
 	var service = main.cafe_service
 	await get_tree().process_frame
+	await _tap(main.login_panel.find_children("*", "Button", true, false)[0])
+	await _tap(main.top_hud.buttons.cafe)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await _tap(main.feature_actions.get_child(1))
 	check(state.cafe_slots == [-1, -1, -1] and state.cats.all(func(cat: Dictionary) -> bool: return cat.sick and not cat.at_cafe), "stale sick slots are cleared without silently curing or assigning any cat")
 	check(service.cat_actors.is_empty() and service.customers.is_empty() and state.cafe_pending == pending, "an unstaffed save does not generate offline visitors or money")
 	check(view.shift_button.is_visible_in_tree() and not view.modal.visible and view.shift_button.text.contains("治疗团子"), "a visible treatment action replaces the empty shop and is not obscured by an empty report")
@@ -424,6 +444,7 @@ func _recovery_and_ui() -> void:
 	main.switch_scene("house")
 	await get_tree().process_frame
 	main.switch_scene("cafe")
+	main._feature_cafe()
 	await get_tree().process_frame
 	check(view.scene_view.drawn_positions.has("cat-2") and not view.shift_button.visible, "returning from the house shows the recovered cat and the active shift")
 	main.queue_free()

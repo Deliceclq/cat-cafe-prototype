@@ -2,405 +2,493 @@ extends Node2D
 
 const CafeServiceScript = preload("res://scripts/cafe_service.gd")
 const CafeViewScript = preload("res://scripts/cafe_view.gd")
+const CatRosterScript = preload("res://scripts/cat_roster.gd")
+const SceneHUD = preload("res://scripts/scene_hud.gd")
+const HouseActions = preload("res://scripts/house_actions.gd")
+const CafeActions = preload("res://scripts/cafe_actions.gd")
+const CommonActions = preload("res://scripts/common_actions.gd")
+const RoomEditor = preload("res://scripts/room_editor.gd")
+const PORTRAIT_VIEWPORT := Vector2(720, 1280)
+const PANORAMA_VIEW_SIZE := Vector2(2275.556, 1280)
+const art_assets := {"main": "res://assets/ui/main_menu.png", "cafe": "res://assets/ui/cafe.png", "cattery": "res://assets/ui/cattery.png"}
 
-var scene_mode: String = "cafe"
-var dragging := false
-var drag_start := Vector2.ZERO
-var world_start := Vector2.ZERO
-var world: Node2D
-var hud: CanvasLayer
-var title_label: Label
-var coins_label: Label
-var resource_label: Label
-var cat_list: VBoxContainer
-var detail_panel: PanelContainer
-var detail_title: Label
-var detail_body: Label
-var detail_actions: HBoxContainer
-var notice_label: Label
-var feature_panel: PanelContainer
+var scene_mode := "cafe"
+var hud := CanvasLayer.new()
+var top_hud := SceneHUD.new()
+var bottom_nav: Control
+var login_panel: PanelContainer
+var logged_in := false
+var cafe_service := CafeServiceScript.new()
+var cafe_view := CafeViewScript.new()
+var cafe_back_button: Button
+var cafe_panel_open := false
+var cat_roster: CatRosterScript
+var house_actions := HouseActions.new()
+var cafe_actions := CafeActions.new()
+var common_actions := CommonActions.new()
+var feature_panel := Control.new()
 var feature_title: Label
 var feature_body: Label
-var feature_actions: VBoxContainer
-var notice_time := 0.0
-var last_tick := 0.0
-var scene_zoom: float = 1.0
-var cafe_service
-var cafe_view: Control
-var zoom_controls: Array[Button] = []
-var care_button: Button
-var needs_tick: float = 0.0
-var scene_key: String = ""
+var feature_actions := VBoxContainer.new()
+var _sheet := Control.new()
+var _frame := NinePatchRect.new()
+var _scroll := ScrollContainer.new()
+var _feature_icon := Control.new()
+var _page := ""
+var _notices := {"breed": false, "dispatch": false}
+var notice_label: Label
+var _notice_timer := Timer.new()
+var _seconds := 0.0
+var _needs_tick := 0.0
+
 var art_root: Control
 var art_background: TextureRect
 var art_scene: TextureRect
-var art_dragging := false
-var art_drag_start := Vector2.ZERO
-var art_scene_start := Vector2.ZERO
-var art_zoom: float = 1.0
-var art_assets := {"main": "res://assets/ui/main_menu.png", "cafe": "res://assets/ui/cafe.png", "cattery": "res://assets/ui/cattery.png"}
-var art_icon_buttons: Array[Button] = []
-var login_panel: PanelContainer
-var logged_in := false
-var cafe_panel_open := false
-var top_hud: Control
-var bottom_nav: Control
-var scene_badge: Button
-var collect_income_button: Button
-var event_badge: BaseButton
-var task_badge: BaseButton
-var cafe_back_button: Button
-const PORTRAIT_VIEWPORT := Vector2(720, 1280)
-const PANORAMA_VIEW_SIZE := Vector2(2275.556, 1280)
+var art_zoom := 1.0
+var _pointers := {}
+var _panning := false
+var editor := RoomEditor.new()
+var room_cats := preload("res://scripts/room_cats.gd").new()
+var _tools := Control.new()
+var _editing := false
 
 func _ready() -> void:
 	RenderingServer.set_default_clear_color(Color("#faf4e9"))
-	cafe_service = CafeServiceScript.new()
-	var offline_report: Dictionary = cafe_service.start()
-	build_ui()
+	cafe_service.start()
+	cafe_service.payment_received.connect(_on_payment)
+	common_actions.tick_day()
+	add_child(hud)
+	hud.add_child(top_hud)
+	bottom_nav = top_hud.bottom_nav
+	top_hud.chosen.connect(open_action)
 	build_art_scene()
-	if int(offline_report.get("visitors", 0)) > 0:
-		show_notice("离线营业：接待 %d 位客人，待收取 %d 金币" % [int(offline_report.get("served", 0)), int(offline_report.get("income", 0))])
+	art_scene.add_child(editor)
+	art_scene.add_child(room_cats)
+	editor.hint.connect(show_notice)
+	editor.focus_requested.connect(_center_item)
+	editor.setup(scene_mode, GameState.room_layouts[scene_mode])
+	_build_live_view()
+	_build_panel()
+	_build_toolbar()
+	notice_label = top_hud.text(hud, "", Rect2(58, 143, 604, 62), 23, "fff8de")
+	notice_label.add_theme_stylebox_override("normal", top_hud.box("572b1bf5", 30, "ffdc9e", 2))
+	notice_label.z_index = 120
+	notice_label.hide()
+	_notice_timer.one_shot = true
+	_notice_timer.timeout.connect(notice_label.hide)
+	add_child(_notice_timer)
 	refresh_ui()
+
+func _on_payment(_amount: int, _tip: int, _position: Vector2) -> void:
+	if not logged_in:
+		return
+	if scene_mode == "cafe":
+		top_hud.update_income()
+	# One visitor note per local day. Existing unhandled invitations stay in the inbox.
+	var date := Time.get_date_string_from_system()
+	if GameState.tasks.get("visitor_note", "") == date or GameState.events.any(func(e): return e.status == "待处理"):
+		return
+	GameState.tasks.visitor_note = date
+	var notes := [
+		["来自常客的明信片", "一位常客想把猫咪的照片做成明信片，愿意支付 45 金币。", 45],
+		["街角花店的邀请", "花店想在店里放几张猫咖传单，愿意支付 50 金币。", 50],
+		["周末探店", "本地杂志邀请你分享猫咖的故事，稿费 60 金币。", 60],
+	]
+	var note: Array = notes.pick_random()
+	GameState.add_event(note[0], note[1], note[2])
+	if _page == "event":
+		common_actions.open("event", self)
 
 func _process(delta: float) -> void:
 	cafe_service.tick(delta)
-	needs_tick += delta
-	if needs_tick >= 60.0:
+	_needs_tick += delta
+	if _needs_tick >= 60.0:
 		GameState.tick_cat_needs(60)
 		cafe_service.refresh_configuration()
-		needs_tick -= 60.0
-	last_tick += delta
-	if last_tick >= 1.0:
-		last_tick -= 1.0
-		if GameState.process_breeding():
-			show_notice("繁育完成，欢迎新的小猫")
-		var treatments_done: int = GameState.process_treatments()
-		if treatments_done > 0:
-			show_notice("治疗完成 %d 只猫咪" % treatments_done)
-		var dispatch_reward: int = GameState.process_dispatches()
-		if dispatch_reward > 0:
-			show_notice("派遣完成，获得 %d 金币" % dispatch_reward)
-		refresh_ui()
-	if notice_time > 0.0:
-		notice_time -= delta
-		if notice_time <= 0.0:
-			notice_label.text = ""
+		_needs_tick -= 60.0
+	_seconds += delta
+	if _seconds < 1.0:
+		return
+	_seconds -= 1.0
+	var day := GameState.last_daily_reset
+	common_actions.tick_day()
+	var born := GameState.process_breeding()
+	var cured := GameState.process_treatments()
+	var reward := GameState.process_dispatches()
+	if born:
+		_notices.breed = _page != "breed"
+		show_notice("繁育完成，欢迎新的小猫")
+	if cured > 0:
+		show_notice("%d 只猫咪已恢复健康" % cured)
+	if reward > 0:
+		_notices.dispatch = _page != "dispatch"
+		show_notice("派遣完成，获得 %d 金币" % reward)
+	if feature_panel.visible:
+		if (_page == "breed" and born) or (_page == "dispatch" and reward > 0) or (cured > 0 and _page in ["clinic", "care"]):
+			house_actions.open(_page, self)
+		elif day != GameState.last_daily_reset and _page in ["market", "task"]:
+			open_action(_page)
+		house_actions.tick()
+		cafe_actions.tick(self)
+	refresh_ui()
 
-func build_ui() -> void:
-	world = Node2D.new()
-	world.name = "SceneWorld"
-	add_child(world)
-	hud = CanvasLayer.new()
-	add_child(hud)
-	var top := ColorRect.new()
-	# The reference UI keeps the illustrated room visible under the fixed HUD.
-	# Individual panels provide the cream backgrounds, so this legacy strip must
-	# remain transparent instead of covering the top of the room.
-	top.color = Color(1, 1, 1, 0)
-	top.position = Vector2(0, 0)
-	top.size = Vector2(720, 150)
-	top.visible = false
-	hud.add_child(top)
-	title_label = make_label("", Vector2(28, 18), 30)
-	title_label.visible = false
-	title_label.visible = false
-	coins_label = make_label("", Vector2(30, 78), 24)
-	coins_label.visible = false
-	resource_label = make_label("", Vector2(330, 82), 18)
-	resource_label.visible = false
-	resource_label.add_theme_color_override("font_color", Color("#805b4c"))
-	var house := make_button("猫舍", Vector2(20, 1140), Vector2(155, 90))
-	var cafe := make_button("猫咖", Vector2(185, 1140), Vector2(155, 90))
-	var care := make_button("今日照护", Vector2(350, 1140), Vector2(165, 90))
-	care_button = care
-	var more := make_button("功能菜单", Vector2(525, 1140), Vector2(175, 90))
-	house.pressed.connect(func(): switch_scene("house"))
-	cafe.pressed.connect(func(): switch_scene("cafe"))
-	care.pressed.connect(_care_pressed)
-	more.pressed.connect(_more_pressed)
-	# The art-driven layout uses image buttons instead of the old text nav bar.
-	house.visible = false
-	cafe.visible = false
-	care.visible = false
-	more.visible = false
-	build_art_buttons()
-	build_reference_hud()
-	var minus := make_button("−", Vector2(310, 180), Vector2(54, 54))
-	var plus := make_button("＋", Vector2(374, 180), Vector2(54, 54))
-	minus.pressed.connect(func(): _art_zoom(-0.1))
-	plus.pressed.connect(func(): _art_zoom(0.1))
-	zoom_controls.assign([minus, plus])
-	cat_list = VBoxContainer.new()
-	cat_list.position = Vector2(24, 270)
-	cat_list.size = Vector2(270, 750)
-	hud.add_child(cat_list)
-	detail_panel = PanelContainer.new()
-	detail_panel.position = Vector2(350, 260)
-	detail_panel.size = Vector2(340, 390)
-	detail_panel.visible = false
-	hud.add_child(detail_panel)
-	var detail_box := VBoxContainer.new()
-	detail_box.add_theme_constant_override("separation", 10)
-	detail_panel.add_child(detail_box)
-	detail_title = Label.new()
-	detail_title.add_theme_font_size_override("font_size", 24)
-	detail_title.add_theme_color_override("font_color", Color("#6b493b"))
-	detail_box.add_child(detail_title)
-	detail_body = Label.new()
-	detail_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	detail_body.add_theme_font_size_override("font_size", 17)
-	detail_box.add_child(detail_body)
-	detail_actions = HBoxContainer.new()
-	detail_actions.add_theme_constant_override("separation", 8)
-	detail_box.add_child(detail_actions)
-	var close := Button.new()
-	close.text = "关闭"
-	close.custom_minimum_size = Vector2(120, 48)
-	close.pressed.connect(func(): detail_panel.visible = false)
-	detail_box.add_child(close)
-	notice_label = make_label("", Vector2(24, 112), 20)
-	notice_label.size = Vector2(672, 35)
-	notice_label.z_index = 100
-	notice_label.add_theme_color_override("font_color", Color("#8b553e"))
-	cafe_view = CafeViewScript.new()
+func show_notice(value: String) -> void:
+	if not logged_in:
+		return
+	notice_label.position.y = 24 if feature_panel.visible or _editing else 140
+	notice_label.position.x = 124 if not feature_panel.visible and not _editing else 58
+	notice_label.size.x = PORTRAIT_VIEWPORT.x - 2 * notice_label.position.x
+	notice_label.text = value
+	notice_label.show()
+	_notice_timer.start(2.0)
+
+func switch_scene(mode: String) -> void:
+	if mode not in SceneHUD.RIGHT:
+		return
+	if is_instance_valid(cat_roster):
+		cat_roster.hide()
+	if _editing:
+		_end_decor(false)
+	scene_mode = mode
+	_reset_input()
+	_page = ""
+	feature_panel.hide()
+	cafe_panel_open = false
+	cafe_view.modal.hide()
+	notice_label.hide()
+	art_scene.texture = load(art_assets.cafe if mode == "cafe" else art_assets.cattery)
+	art_scene.position = (PORTRAIT_VIEWPORT - PANORAMA_VIEW_SIZE) * .5
+	art_scene.scale = Vector2.ONE
+	art_zoom = 1.0
+	editor.setup(mode, GameState.room_layouts[mode])
+	refresh_ui()
+
+func refresh_ui() -> void:
+	if not is_instance_valid(login_panel):
+		return
+	login_panel.visible = not logged_in
+	art_background.visible = not logged_in
+	art_scene.visible = logged_in
+	cafe_view.visible = logged_in and cafe_panel_open and scene_mode == "cafe"
+	cafe_back_button.visible = cafe_view.visible
+	top_hud.visible = logged_in and not cafe_panel_open and not _editing
+	if not logged_in:
+		return
+	room_cats.visible = not _editing
+	if not _editing:
+		room_cats.refresh(scene_mode, editor.occupied_areas())
+	top_hud.refresh(scene_mode, house_actions.care_count(), house_actions.market_free(), common_actions.task_ready(), _notices)
+	if is_instance_valid(cat_roster) and cat_roster.visible:
+		cat_roster.refresh()
+	if cafe_view.visible:
+		cafe_view.refresh()
+
+func logout() -> void:
+	GameState.save_game()
+	logged_in = false
+	for field in login_panel.find_children("*", "LineEdit", true, false):
+		field.clear()
+	switch_scene("cafe")
+
+func open_action(key: String) -> void:
+	if not logged_in or _editing or cafe_panel_open or (is_instance_valid(cat_roster) and cat_roster.visible):
+		return
+	_reset_input()
+	notice_label.hide()
+	if key in SceneHUD.RIGHT.cafe and scene_mode != "cafe":
+		return
+	if key in SceneHUD.RIGHT.house and scene_mode != "house":
+		return
+	if key in _notices:
+		_notices[key] = false
+	if key == "report" and GameState.cafe_operation.get("report_unread", false):
+		GameState.cafe_operation.report_unread = false
+		GameState.save_game()
+	match key:
+		"switch":
+			switch_scene("house" if scene_mode == "cafe" else "cafe")
+		"cats":
+			_open_cat_menu()
+		"income":
+			if scene_mode == "cafe":
+				var amount := GameState.collect_income()
+				show_notice("已收取 %d 金币" % amount if amount else "等客人结账后再来收取吧")
+		"care", "breed", "clinic", "market", "clean", "dispatch", "house":
+			if scene_mode == "house" or key == "breed":
+				house_actions.open(key, self)
+		"shift", "menu", "promo", "report", "cafe":
+			cafe_actions.open(key, self)
+		"task", "shop", "manager", "event", "album", "bag", "decor":
+			common_actions.open(key, self)
+	refresh_ui()
+
+func _open_cat_menu() -> void:
+	if not is_instance_valid(cat_roster):
+		cat_roster = CatRosterScript.new()
+		hud.add_child(cat_roster)
+		cat_roster.care_changed.connect(refresh_ui)
+		cat_roster.care_changed.connect(func():
+			if _page == "care":
+				house_actions.open("care", self))
+	_reset_input()
+	cat_roster.show_list()
+
+func open_cat_profile(id: int) -> void:
+	_open_cat_menu()
+	cat_roster.show_profile(id)
+
+func _build_live_view() -> void:
 	cafe_view.name = "CafeView"
+	cafe_view.auto_show_report = false
 	cafe_view.service = cafe_service
 	cafe_view.position = Vector2(0, 150)
 	cafe_view.notice.connect(show_notice)
 	cafe_view.economy_changed.connect(refresh_ui)
 	hud.add_child(cafe_view)
-	cafe_back_button = Button.new()
-	cafe_back_button.name = "CafeBackToRoom"
-	cafe_back_button.position = Vector2(18, 18)
-	cafe_back_button.size = Vector2(150, 58)
-	cafe_back_button.text = "← 返回场景"
-	cafe_back_button.add_theme_font_size_override("font_size", 20)
-	cafe_back_button.add_theme_color_override("font_color", Color("#6b493b"))
-	cafe_back_button.add_theme_stylebox_override("normal", hud_panel_style("#fff4df", "#c88d5d", 18))
-	cafe_back_button.add_theme_stylebox_override("pressed", hud_panel_style("#f4d0a0", "#bc774a", 18))
-	cafe_back_button.visible = false
-	cafe_back_button.pressed.connect(func():
-		cafe_panel_open = false
-		cafe_view.modal.hide()
-		cafe_view.visible = false
-		cafe_back_button.visible = false
-		top_hud.visible = logged_in
-		refresh_ui())
-	hud.add_child(cafe_back_button)
-	feature_panel = PanelContainer.new()
-	feature_panel.position = Vector2(24, 190)
-	feature_panel.size = Vector2(672, 900)
-	feature_panel.visible = false
+	cafe_back_button = top_hud.button(hud, "CafeBackToRoom", Rect2(15, 24, 191, 86), _leave_cafe)
+	_skin_button(cafe_back_button)
+	cafe_back_button.text = "返回场景"
+
+func _feature_cafe() -> void:
+	_close_page()
+	cafe_panel_open = true
+	cafe_view.modal.hide()
+	refresh_ui()
+
+func _leave_cafe() -> void:
+	cafe_panel_open = false
+	cafe_view.modal.hide()
+	refresh_ui()
+
+func _build_panel() -> void:
+	feature_panel.name = "FeaturePanel"
+	feature_panel.size = PORTRAIT_VIEWPORT
+	feature_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	hud.add_child(feature_panel)
-	var feature_box := VBoxContainer.new()
-	feature_box.add_theme_constant_override("separation", 12)
-	feature_panel.add_child(feature_box)
-	feature_title = Label.new()
-	feature_title.add_theme_font_size_override("font_size", 25)
-	feature_title.add_theme_color_override("font_color", Color("#6b493b"))
-	feature_box.add_child(feature_title)
-	feature_body = Label.new()
+	var shade := ColorRect.new()
+	shade.color = Color("#30160bae")
+	top_hud.place(feature_panel, shade, Rect2(Vector2.ZERO, PORTRAIT_VIEWPORT))
+	top_hud.place(feature_panel, _sheet, Rect2(0, 0, 720, 1100))
+	_frame.texture = top_hud.piece("frame")
+	for side in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
+		_frame.set_patch_margin(side, 136)
+	_frame.scale = Vector2(.5, .5)
+	top_hud.place(_sheet, _frame, Rect2(33, 81, 1308, 1800))
+	top_hud.image(_sheet, top_hud.piece("header"), Rect2(88, 0, 544, 157))
+	feature_title = top_hud.text(_sheet, "", Rect2(231, 41, 258, 72), 40)
+	feature_title.add_theme_color_override("font_outline_color", Color("fff8e1"))
+	feature_title.add_theme_constant_override("outline_size", 7)
+	var close := top_hud.button(_sheet, "CloseFeature", Rect2(586, 60, 96, 96), _close_page)
+	top_hud.image(close, top_hud.piece("close"), Rect2(4, 4, 85, 85))
+	top_hud.place(_sheet, _feature_icon, Rect2(65, 140, 119, 119))
+	feature_body = top_hud.text(_sheet, "", Rect2(194, 135, 446, 137), 23, "82431d")
 	feature_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	feature_body.add_theme_font_size_override("font_size", 17)
-	feature_box.add_child(feature_body)
-	var feature_scroll := ScrollContainer.new()
-	feature_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	feature_box.add_child(feature_scroll)
-	feature_actions = VBoxContainer.new()
+	feature_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_scroll.name = "Options"
+	_scroll.position = Vector2(78, 280)
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_scroll.scroll_deadzone = 10
+	_sheet.add_child(_scroll)
 	feature_actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	feature_scroll.add_child(feature_actions)
-	var feature_close := Button.new()
-	feature_close.text = "关闭功能菜单"
-	feature_close.custom_minimum_size = Vector2(180, 48)
-	feature_close.pressed.connect(func():
-		feature_panel.visible = false
-		top_hud.visible = logged_in
-	)
+	feature_actions.add_theme_constant_override("separation", 13)
+	_scroll.add_child(feature_actions)
+	feature_actions.minimum_size_changed.connect(_fit_sheet)
+	feature_panel.hide()
 
-func build_reference_hud() -> void:
-	# The room is the main play space. This HUD stays in the screen canvas and
-	# follows the familiar portrait management-game layout from the reference.
-	top_hud = Control.new()
-	top_hud.name = "PortraitTopHud"
-	top_hud.position = Vector2.ZERO
-	top_hud.size = PORTRAIT_VIEWPORT
-	top_hud.visible = false
-	# Only the individual HUD buttons should receive input. The transparent
-	# root lets touch/mouse drags continue to reach the panorama below.
-	top_hud.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud.add_child(top_hud)
-	var manager := Button.new()
-	manager.position = Vector2(18, 18)
-	manager.size = Vector2(246, 104)
-	manager.add_theme_stylebox_override("normal", hud_panel_style("#fff4df", "#c88d5d", 18))
-	manager.add_theme_stylebox_override("pressed", hud_panel_style("#f4d0a0", "#bc774a", 18))
-	manager.text = ""
-	manager.clip_contents = true
-	manager.pressed.connect(_more_pressed)
-	top_hud.add_child(manager)
-	var manager_box := HBoxContainer.new()
-	manager_box.position = Vector2(10, 7)
-	manager_box.size = Vector2(226, 90)
-	manager_box.add_theme_constant_override("separation", 8)
-	manager.add_child(manager_box)
-	var manager_icon := TextureRect.new()
-	manager_icon.texture = load("res://assets/ui/badge_01_manager.png")
-	manager_icon.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
-	manager_icon.position = Vector2.ZERO
-	manager_icon.size = Vector2(82, 90)
-	manager_icon.custom_minimum_size = Vector2.ZERO
-	manager_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	manager_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	manager_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	manager_box.add_child(manager_icon)
-	var manager_text := VBoxContainer.new()
-	manager_text.add_theme_constant_override("separation", 2)
-	manager_box.add_child(manager_text)
-	manager_text.add_child(hud_label("店长设置", 17, "#6b493b"))
-	manager_text.add_child(hud_label("Lv.%d" % GameState.house_level, 24, "#a7653e"))
-	var xp := ProgressBar.new()
-	xp.custom_minimum_size = Vector2(125, 14)
-	xp.value = minf(100.0, float(GameState.reputation) * 4.0)
-	xp.show_percentage = false
-	xp.add_theme_stylebox_override("background", hud_panel_style("#e8c8a0", "#d1a071", 7))
-	xp.add_theme_stylebox_override("fill", hud_panel_style("#efb44e", "#c78438", 7))
-	manager_text.add_child(xp)
-	var coin_panel := PanelContainer.new()
-	coin_panel.position = Vector2(456, 18)
-	coin_panel.size = Vector2(246, 64)
-	coin_panel.add_theme_stylebox_override("panel", hud_panel_style("#fff4df", "#c88d5d", 18))
-	top_hud.add_child(coin_panel)
-	var coin_box := HBoxContainer.new()
-	coin_box.add_theme_constant_override("separation", 8)
-	coin_panel.add_child(coin_box)
-	var coin_icon := Label.new()
-	coin_icon.text = "🪙"
-	coin_icon.add_theme_font_size_override("font_size", 31)
-	coin_box.add_child(coin_icon)
-	var coin_text := VBoxContainer.new()
-	coin_box.add_child(coin_text)
-	coin_text.add_child(hud_label("我的金币", 15, "#80624e"))
-	var coin_value := hud_label("", 25, "#8d542d")
-	coin_value.name = "CoinValue"
-	coin_text.add_child(coin_value)
-	coins_label = coin_value
-	var income_panel := PanelContainer.new()
-	income_panel.position = Vector2(456, 88)
-	income_panel.size = Vector2(246, 58)
-	income_panel.add_theme_stylebox_override("panel", hud_panel_style("#f29b54", "#c56a36", 16))
-	top_hud.add_child(income_panel)
-	var income_box := HBoxContainer.new()
-	income_box.add_theme_constant_override("separation", 6)
-	income_panel.add_child(income_box)
-	income_box.add_child(hud_label("☕", 26, "#fff8e9"))
-	var income_value := hud_label("", 20, "#fff8e9")
-	income_value.name = "IncomeValue"
-	income_box.add_child(income_value)
-	resource_label = income_value
-	var scene_title := Button.new()
-	scene_title.position = Vector2(250, 184)
-	scene_title.size = Vector2(220, 68)
-	scene_title.text = "阳光猫咖\n点击前往经营"
-	scene_title.add_theme_font_size_override("font_size", 20)
-	scene_title.add_theme_color_override("font_color", Color("#6b493b"))
-	scene_title.add_theme_stylebox_override("normal", hud_panel_style("#ffe6b8", "#b77748", 18))
-	scene_title.add_theme_stylebox_override("pressed", hud_panel_style("#f3c987", "#a96740", 18))
-	scene_title.pressed.connect(func(): switch_scene("house" if scene_mode == "cafe" else "cafe"))
-	top_hud.add_child(scene_title)
-	scene_badge = scene_title
-	var task_panel := hud_action_badge("res://assets/ui/badge_02_task.png", Vector2(16, 265), Vector2(102, 105), "任务", func():
-		open_feature_menu()
-		_feature_events())
-	task_badge = task_panel
-	var event_panel := hud_action_badge("res://assets/ui/badge_03_event.png", Vector2(16, 390), Vector2(102, 105), "事件", func():
-		open_feature_menu()
-		_feature_events())
-	event_badge = event_panel
-	hud_action_badge("res://assets/ui/badge_07_market.png", Vector2(602, 276), Vector2(102, 105), "宠物市场", func():
-		open_feature_menu()
-		_feature_market())
-	var collect := Button.new()
-	collect.position = Vector2(535, 1010)
-	collect.size = Vector2(165, 78)
-	collect.text = "🪙 +1\n一键迎客"
-	collect.add_theme_font_size_override("font_size", 22)
-	collect.add_theme_color_override("font_color", Color("#fff8e9"))
-	collect.add_theme_stylebox_override("normal", hud_panel_style("#e89142", "#b86431", 24))
-	collect.add_theme_stylebox_override("pressed", hud_panel_style("#c87332", "#9a4e28", 24))
-	collect.pressed.connect(_care_pressed)
-	top_hud.add_child(collect)
-	collect_income_button = collect
-	build_bottom_nav()
+func panel_start(key: String, title: String, description: String) -> void:
+	for child in feature_actions.get_children():
+		feature_actions.remove_child(child)
+		child.queue_free()
+	_page = key
+	feature_title.text = title
+	feature_title.add_theme_font_size_override("font_size", 40 if title.length() <= 5 else 33)
+	feature_body.text = description
+	for child in _feature_icon.get_children():
+		_feature_icon.remove_child(child)
+		child.queue_free()
+	top_hud.panel_icon(_feature_icon, key, Rect2(0, 0, 119, 119))
+	_scroll.scroll_vertical = 0
+	feature_panel.show()
+	# The caller fills the panel after panel_start. A list rebuilt with the
+	# same height (e.g. selecting a parent) does not emit minimum_size_changed.
+	_fit_sheet.call_deferred()
 
-func build_bottom_nav() -> void:
-	bottom_nav = PanelContainer.new()
-	bottom_nav.name = "PortraitBottomNav"
-	bottom_nav.position = Vector2(0, 1140)
-	bottom_nav.size = Vector2(720, 140)
-	bottom_nav.add_theme_stylebox_override("panel", hud_panel_style("#fff8ed", "#e4c9a8", 24))
-	top_hud.add_child(bottom_nav)
-	var nav := HBoxContainer.new()
-	nav.add_theme_constant_override("separation", 6)
-	nav.alignment = BoxContainer.ALIGNMENT_CENTER
-	bottom_nav.add_child(nav)
-	make_nav_button(nav, "res://assets/ui/badge_06_my_cats.png", "猫咪", _open_cat_menu)
-	make_nav_button(nav, "res://assets/ui/badge_05_breeding.png", "繁育", _open_breeding_menu)
-	make_nav_button(nav, "res://assets/ui/badge_02_task.png", "任务", _open_task_menu)
-	make_nav_button(nav, "res://assets/ui/badge_07_market.png", "商店", _open_store_menu)
+func _fit_sheet() -> void:
+	var height := clampf(feature_actions.get_combined_minimum_size().y + 4, 112, 710)
+	_scroll.size = Vector2(564, height)
+	_frame.size.y = (height + 268) * 2.0
+	_sheet.position.y = floorf((PORTRAIT_VIEWPORT.y - height - 349) * .5)
 
-func hud_panel_style(fill: String, border: String, radius: int) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(fill)
-	style.border_color = Color(border)
-	style.set_border_width_all(2)
-	style.set_corner_radius_all(radius)
-	style.content_margin_left = 12
-	style.content_margin_right = 12
-	style.content_margin_top = 8
-	style.content_margin_bottom = 8
-	return style
+func panel_line(value: String) -> Label:
+	var line := top_hud.text(feature_actions, value, Rect2(), 23, "794323")
+	line.custom_minimum_size = Vector2(0, 48)
+	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	line.clip_text = false
+	return line
 
-func hud_label(value: String, size: int, color: String) -> Label:
-	var node := Label.new()
-	node.text = value
-	node.add_theme_font_size_override("font_size", size)
-	node.add_theme_color_override("font_color", Color(color))
-	return node
+func _skin_button(button: Button, green := false) -> void:
+	button.focus_mode = Control.FOCUS_NONE
+	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	button.add_theme_font_size_override("font_size", 24)
+	button.add_theme_font_override("font", top_hud.font)
+	for mode in ["normal", "pressed", "hover", "hover_pressed", "disabled"]:
+		var down: bool = mode.contains("pressed")
+		var bg := ("8abd47" if green else "ffd38b") if not down else ("69983c" if green else "f2ab62")
+		var ink := "fffdf1" if green else "623014"
+		var border := "4b7628" if green else "ae5e27"
+		if mode == "disabled":
+			bg = "f7e9d1"
+			ink = "927457"
+			border = "d4b792"
+		var style := top_hud.box(bg, 32, border, 3, 0 if down or mode == "disabled" else 4)
+		style.content_margin_left = 14
+		style.content_margin_right = 14
+		style.content_margin_top = 10
+		style.content_margin_bottom = 10
+		button.add_theme_stylebox_override(mode, style)
+		button.add_theme_color_override("font_color" if mode == "normal" else "font_" + mode + "_color", Color(ink))
 
-func hud_action_badge(path: String, pos: Vector2, dimensions: Vector2, text_value: String, action: Callable) -> BaseButton:
-	# These PNGs are complete UI badges, including their label and wood frame.
-	# Use them directly as a fixed-size TextureButton so their source size never
-	# changes the layout or covers the room.
-	var button := TextureButton.new()
-	button.position = pos
-	button.size = dimensions
-	button.ignore_texture_size = true
-	button.stretch_mode = TextureButton.STRETCH_SCALE
-	button.texture_normal = load(path)
-	button.texture_hover = button.texture_normal
-	button.texture_pressed = button.texture_normal
-	button.tooltip_text = text_value
-	button.pressed.connect(action)
-	top_hud.add_child(button)
-	return button
+func add_feature_button(value: String, callback: Callable, disabled := false) -> Button:
+	var item := Button.new()
+	item.text = value
+	item.disabled = disabled
+	item.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	item.custom_minimum_size = Vector2(0, 80)
+	item.pressed.connect(callback)
+	_skin_button(item, value.begins_with("确认") or value.begins_with("领取") or value in ["开始装饰", "一键全员喂食"])
+	feature_actions.add_child(item)
+	return item
 
-func make_nav_button(parent: Container, path: String, text_value: String, action: Callable) -> void:
-	var button := TextureButton.new()
-	button.custom_minimum_size = Vector2(166, 116)
-	button.ignore_texture_size = true
-	button.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
-	button.texture_normal = load(path)
-	button.texture_hover = button.texture_normal
-	button.texture_pressed = button.texture_normal
-	button.tooltip_text = text_value
-	button.pressed.connect(action)
-	parent.add_child(button)
+func _close_page() -> void:
+	_page = ""
+	feature_panel.hide()
+	notice_label.hide()
+	refresh_ui()
+
+func _build_toolbar() -> void:
+	_tools.name = "DecorationTools"
+	top_hud.place(hud, _tools, Rect2(0, 0, 720, 1280))
+	_tools.hide()
+	for i in 3:
+		var names := ["取消", "收起家具", "保存布局"]
+		var callbacks := [_end_decor.bind(false), editor.remove_selected, _end_decor.bind(true)]
+		var action := top_hud.button(_tools, ["Cancel", "Remove", "Save"][i], Rect2(21+i*229, 107, 216, 82), callbacks[i])
+		_skin_button(action, i == 2)
+		action.text = names[i]
+	var tray := Panel.new()
+	tray.name = "Tray"
+	tray.add_theme_stylebox_override("panel", top_hud.box("fff2d5f7", 40, "b76b34", 4))
+	top_hud.place(_tools, tray, Rect2(10, 1078, 700, 197))
+	tray.mouse_filter = Control.MOUSE_FILTER_STOP
+
+func begin_decor() -> void:
+	_close_page()
+	_reset_input()
+	_editing = true
+	room_cats.hide()
+	_tools.show()
+	top_hud.hide()
+	var tray := _tools.get_node("Tray")
+	for child in tray.get_children():
+		tray.remove_child(child)
+		child.queue_free()
+	editor.begin_edit()
+	var index := 0
+	for key in RoomEditor.ROOMS[scene_mode]:
+		var owned := int(GameState.furniture.get(key, 0)) > 0
+		var action := top_hud.button(tray, key, Rect2(13 + index*226, 5, 218, 184), editor.select_item.bind(key))
+		action.disabled = not owned
+		var sprite := top_hud.image(action, load("res://assets/ui/room_furniture/%s.png" % key), Rect2(39, 0, 140, 140))
+		sprite.self_modulate = Color.WHITE if owned else Color("81664d77")
+		var label := str(CommonActions.NAMES[key]) + ("" if owned else " · 未拥有")
+		top_hud.text(action, label, Rect2(0, 136, 218, 38), 22)
+		index += 1
+	show_notice("点选家具后拖动，绿色格子可以摆放")
+
+func _end_decor(save: bool) -> void:
+	if editor.active_drag():
+		return
+	var layout := editor.finish_edit(save)
+	if save:
+		GameState.room_layouts[scene_mode] = layout
+		GameState.save_game()
+	_editing = false
+	_tools.hide()
+	_reset_input()
+	refresh_ui()
+	show_notice("已保存布局" if save else "已取消本次调整")
+
+func _center_item(center: Vector2) -> void:
+	art_scene.position.x = PORTRAIT_VIEWPORT.x * .5 - center.x * art_zoom
+	_clamp_scene()
+
+func _reset_input() -> void:
+	_pointers.clear()
+	_panning = false
+
+func _art_scene_input(event: InputEvent) -> void:
+	if not logged_in or cafe_panel_open or feature_panel.visible or editor.active_drag() or (is_instance_valid(cat_roster) and cat_roster.visible):
+		_reset_input()
+		return
+	# The panorama moves beneath the pointer. Convert its local coordinates back
+	# to viewport space before comparing two successive touch events.
+	if event is InputEventScreenTouch:
+		if event.pressed:
+			_pointers[event.index] = art_scene.get_global_transform() * event.position
+		else:
+			_pointers.erase(event.index)
+	elif event is InputEventScreenDrag and _pointers.has(event.index):
+		var point: Vector2 = art_scene.get_global_transform() * event.position
+		var previous: Vector2 = _pointers[event.index]
+		_pointers[event.index] = point
+		if _pointers.size() == 2:
+			var fixed: Vector2 = _pointers.values()[0 if _pointers.keys()[1] == event.index else 1]
+			var ratio := point.distance_to(fixed) / maxf(1.0, previous.distance_to(fixed))
+			_zoom_at(art_zoom * ratio, fixed)
+		elif _pointers.size() == 1:
+			_pan(point - previous)
+	elif event is InputEventMouse and event.device != InputEvent.DEVICE_ID_EMULATION and _pointers.is_empty():
+		if event is InputEventMouseButton:
+			if event.button_index == MOUSE_BUTTON_LEFT:
+				_panning = event.pressed
+			elif event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+				_zoom_at(art_zoom + (.08 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -.08), event.global_position)
+		elif event is InputEventMouseMotion and _panning:
+			_pan(event.relative * art_zoom)
+
+func _pan(amount: Vector2) -> void:
+	art_scene.position += amount
+	_clamp_scene()
+
+func _zoom_at(target: float, anchor: Vector2) -> void:
+	var next := clampf(target, 1.0, 1.35)
+	art_scene.position = anchor - (anchor - art_scene.position) * (next / art_zoom)
+	art_zoom = next
+	art_scene.scale = Vector2.ONE * next
+	_clamp_scene()
+
+func _clamp_scene() -> void:
+	art_scene.position = art_scene.position.clamp(PORTRAIT_VIEWPORT - art_scene.size * art_zoom, Vector2.ZERO)
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not logged_in or not event.is_action_pressed("ui_cancel"):
+		return
+	if _editing:
+		_end_decor(false)
+	elif feature_panel.visible:
+		_close_page()
+	elif cafe_panel_open:
+		_leave_cafe()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_reset_input()
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_node_ready():
+		GameState.save_game()
 
 func build_art_scene() -> void:
 	art_root = Control.new()
 	art_root.name = "ArtScene"
-	art_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	# The game root is Node2D, so anchors have no Control parent to resolve
 	# against. Keep an explicit portrait canvas size for the artwork layer.
 	art_root.position = Vector2.ZERO
@@ -428,8 +516,9 @@ func build_art_scene() -> void:
 	art_root.add_child(art_scene)
 	art_scene.gui_input.connect(_art_scene_input)
 	login_panel = PanelContainer.new()
-	login_panel.position = Vector2(40, 190)
-	login_panel.size = Vector2(640, 570)
+	var web := OS.has_feature("web")
+	login_panel.position = Vector2(83, 783) if web else Vector2(40, 190)
+	login_panel.size = Vector2(554, 341) if web else Vector2(640, 570)
 	login_panel.z_index = 60
 	login_panel.add_theme_stylebox_override("panel", _art_panel_style())
 	hud.add_child(login_panel)
@@ -449,39 +538,38 @@ func build_art_scene() -> void:
 	subtitle.add_theme_font_size_override("font_size", 20)
 	subtitle.add_theme_color_override("font_color", Color("#9b806b"))
 	login_box.add_child(subtitle)
-	var account := LineEdit.new()
-	account.placeholder_text = "账号 / 手机号"
-	account.custom_minimum_size = Vector2(520, 62)
-	login_box.add_child(account)
-	var password := LineEdit.new()
-	password.placeholder_text = "密码"
-	password.secret = true
-	password.custom_minimum_size = Vector2(520, 62)
-	login_box.add_child(password)
+	# The public Web edition saves in this browser and has no account service.
+	if not web:
+		var account := LineEdit.new()
+		account.placeholder_text = "账号 / 手机号"
+		account.custom_minimum_size = Vector2(520, 62)
+		login_box.add_child(account)
+		var password := LineEdit.new()
+		password.placeholder_text = "密码"
+		password.secret = true
+		password.custom_minimum_size = Vector2(520, 62)
+		login_box.add_child(password)
 	var enter := Button.new()
 	enter.text = "进入猫咖"
-	enter.custom_minimum_size = Vector2(520, 72)
+	enter.custom_minimum_size = Vector2(450, 84) if web else Vector2(520, 72)
 	enter.add_theme_font_size_override("font_size", 24)
 	enter.add_theme_stylebox_override("normal", _art_button_style("#d49b72"))
 	enter.add_theme_stylebox_override("pressed", _art_button_style("#b97f5b"))
+	if web:
+		_skin_button(enter, true)
+		enter.add_theme_font_size_override("font_size", 30)
 	enter.pressed.connect(func():
 		logged_in = true
-		top_hud.visible = true
-		login_panel.visible = false
-		art_background.visible = false
-		art_scene.visible = true
-		_set_art_buttons_visible(true)
-		show_notice("欢迎回来，猫咖已经开门")
-		refresh_ui())
+		switch_scene("cafe"))
 	login_box.add_child(enter)
 	var links := Label.new()
-	links.text = "注册账号    ·    游客体验"
+	links.text = "本机存档    ·    自动保存" if web else "注册账号    ·    游客体验"
 	links.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	links.add_theme_font_size_override("font_size", 17)
 	links.add_theme_color_override("font_color", Color("#9b806b"))
 	login_box.add_child(links)
 	art_scene.visible = false
-	_set_art_buttons_visible(false)
+
 
 func _art_panel_style() -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
@@ -500,561 +588,3 @@ func _art_button_style(color: String) -> StyleBoxFlat:
 	style.bg_color = Color(color)
 	style.set_corner_radius_all(18)
 	return style
-
-func _art_scene_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		art_dragging = event.pressed
-		if art_dragging:
-			art_drag_start = event.position
-			art_scene_start = art_scene.position
-	elif event is InputEventMouseMotion and art_dragging:
-		move_art_scene(event.position - art_drag_start)
-	elif event is InputEventScreenTouch:
-		art_dragging = event.pressed
-		if art_dragging:
-			art_drag_start = event.position
-			art_scene_start = art_scene.position
-	elif event is InputEventScreenDrag and art_dragging:
-		move_art_scene(event.position - art_drag_start)
-
-func move_art_scene(delta: Vector2) -> void:
-	var next := art_scene_start + Vector2(delta.x, 0)
-	var min_x := PORTRAIT_VIEWPORT.x - art_scene.size.x * art_zoom
-
-	art_scene.position.x = clampf(next.x, min_x, 0.0)
-
-func set_art_scene(mode: String) -> void:
-	art_scene.texture = load(art_assets.cafe if mode == "cafe" else art_assets.cattery)
-	art_scene.position = Vector2((PORTRAIT_VIEWPORT.x - art_scene.size.x) * .5, 0)
-	art_scene.scale = Vector2.ONE
-	art_zoom = 1.0
-
-func _art_zoom(delta: float) -> void:
-	art_zoom = clampf(art_zoom + delta, 1.0, 1.35)
-	art_scene.scale = Vector2.ONE * art_zoom
-	var min_x := PORTRAIT_VIEWPORT.x - art_scene.size.x * art_zoom
-	art_scene.position.x = clampf(art_scene.position.x, min_x, 0.0)
-
-func build_art_buttons() -> void:
-	# Feature buttons live in the CanvasLayer and therefore stay pinned to the
-	# lower-right corner while the artwork underneath is dragged or zoomed.
-	var entries := [
-		["badge_01_manager.png", "经营", _more_pressed],
-		["badge_02_task.png", "任务", _feature_events],
-		["badge_03_event.png", "事件", _feature_events],
-		["badge_04_dispatch.png", "派遣", _feature_dispatch],
-		["badge_05_breeding.png", "繁育", _feature_breed],
-		["badge_06_my_cats.png", "猫咪", func() -> void: switch_scene("house")],
-		["badge_07_market.png", "市场", _feature_market],
-		["badge_08_clinic.png", "治疗", _feature_treatment],
-		["badge_09_decor.png", "装饰", _feature_furniture],
-		["badge_10_dressup.png", "换装", func() -> void: show_notice("换装功能即将开放")]
-	]
-	for index in entries.size():
-		var item: Array = entries[index]
-		var button := make_button("", Vector2(400 + (index % 5) * 64, 1050 + int(index / 5) * 76), Vector2(58, 62))
-		set_button_icon(button, "res://assets/ui/%s" % item[0], Vector2(54, 58))
-
-		button.tooltip_text = String(item[1])
-		button.pressed.connect(item[2])
-		art_icon_buttons.append(button)
-	var cafe_switch := make_button("", Vector2(24, 1138), Vector2(68, 68))
-	set_button_icon(cafe_switch, "res://assets/ui/switch_02_cafe_512.png", Vector2(64, 64))
-
-	cafe_switch.tooltip_text = "猫咖"
-	cafe_switch.pressed.connect(func() -> void: switch_scene("cafe"))
-	var house_switch := make_button("", Vector2(100, 1138), Vector2(68, 68))
-	set_button_icon(house_switch, "res://assets/ui/switch_01_cattery_512.png", Vector2(64, 64))
-
-	house_switch.tooltip_text = "猫舍"
-	house_switch.pressed.connect(func() -> void: switch_scene("house"))
-
-func _set_art_buttons_visible(value: bool) -> void:
-	# The old two-row badge bar belongs to the previous layout. The reference HUD
-	# uses fixed side badges and the bottom navigation created by
-	# `build_reference_hud`, so these legacy controls stay hidden.
-	for button in art_icon_buttons:
-		button.visible = false
-	# The two scene switch buttons are created by the art button builder and
-	# remain in the HUD layer. Keep the icon bar visible only after login.
-	for node in hud.get_children():
-		if node is Button and (node.tooltip_text == "猫咖" or node.tooltip_text == "猫舍"):
-			node.visible = false
-
-func set_button_icon(button: Button, path: String, dimensions: Vector2) -> void:
-	# Keep the Button as the hit target and draw the PNG as a transparent child.
-	# The style is cleared first so the child is never hidden behind a tile
-	# background.  (Button has no icon_max_width property in Godot 4.8.)
-	var transparent := _art_icon_button_style()
-	button.add_theme_stylebox_override("normal", transparent)
-	button.add_theme_stylebox_override("hover", transparent)
-	button.add_theme_stylebox_override("pressed", transparent)
-	button.add_theme_stylebox_override("hover_pressed", transparent)
-	button.add_theme_stylebox_override("focus", transparent)
-	button.add_theme_stylebox_override("disabled", transparent)
-	button.add_theme_color_override("font_color", Color.TRANSPARENT)
-	button.add_theme_color_override("font_hover_color", Color.TRANSPARENT)
-	button.add_theme_color_override("font_pressed_color", Color.TRANSPARENT)
-	button.add_theme_color_override("font_focus_color", Color.TRANSPARENT)
-	button.text = ""
-	button.clip_contents = false
-	var icon := TextureRect.new()
-	icon.texture = load(path)
-	icon.set_anchors_and_offsets_preset(Control.PRESET_TOP_LEFT)
-	icon.position = (button.size - dimensions) * 0.5
-	icon.size = dimensions
-	icon.custom_minimum_size = Vector2.ZERO
-	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	icon.z_index = 2
-	button.add_child(icon)
-
-func _art_icon_button_style() -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0, 0, 0, 0)
-	style.border_width_left = 0
-	style.border_width_top = 0
-	style.border_width_right = 0
-	style.border_width_bottom = 0
-	style.content_margin_left = 0
-	style.content_margin_right = 0
-	style.content_margin_top = 0
-	style.content_margin_bottom = 0
-	return style
-
-func make_label(value: String, pos: Vector2, font_size: int) -> Label:
-	var label := Label.new()
-	label.text = value
-	label.position = pos
-	label.add_theme_font_size_override("font_size", font_size)
-	label.add_theme_color_override("font_color", Color("#6b493b"))
-	hud.add_child(label)
-	return label
-
-func make_button(value: String, pos: Vector2, size: Vector2) -> Button:
-	var button := Button.new()
-	button.text = value
-	button.position = pos
-	button.size = size
-	button.add_theme_font_size_override("font_size", 20)
-	button.add_theme_color_override("font_color", Color("#6b493b"))
-	var normal := StyleBoxFlat.new()
-	normal.bg_color = Color("#f3e5d0")
-	normal.set_corner_radius_all(12)
-	normal.content_margin_left = 14
-	normal.content_margin_right = 14
-	button.add_theme_stylebox_override("normal", normal)
-	var pressed := normal.duplicate() as StyleBoxFlat
-	pressed.bg_color = Color("#dce5cf")
-	button.add_theme_stylebox_override("pressed", pressed)
-	hud.add_child(button)
-	return button
-
-func switch_scene(mode: String) -> void:
-	scene_mode = mode
-	# The illustrated room is the default view. The legacy cafe controls are
-	# opened explicitly from the cafe-management action so they do not cover the
-	# room while the player is panning it.
-	cafe_panel_open = false
-	set_art_scene("cafe" if mode == "cafe" else "cattery")
-	detail_panel.visible = false
-	feature_panel.visible = false
-	cafe_view.modal.hide()
-	refresh_ui()
-	show_notice("已进入%s" % ("猫舍" if mode == "house" else "猫咖"))
-
-func refresh_ui() -> void:
-	if not is_instance_valid(title_label):
-		return
-	title_label.text = "🐾 %s" % ("温暖猫舍" if scene_mode == "house" else "阳光猫咖")
-	coins_label.text = "💰 %d 金币" % GameState.coins
-	# The portrait HUD uses this slot for the live cafe rate. Stock counts stay
-	# available inside the care and shop panels.
-	resource_label.text = "%d 金币 / 分钟" % GameState.cafe_income_per_minute()
-	if is_instance_valid(scene_badge):
-		scene_badge.text = ("阳光猫咖\n点击前往经营" if scene_mode == "cafe" else "温暖猫舍\n点击查看猫咪")
-	if is_instance_valid(collect_income_button):
-		collect_income_button.text = "🪙 %d\n一键迎客" % GameState.cafe_pending
-	# The image scene is the single source of truth for the room presentation.
-	# Existing simulation controls remain available through the fixed badge menu.
-	cat_list.visible = false
-	world.visible = false
-	# Keep the legacy cafe controls hidden while the art scene is idle.  When a
-	# cafe action opens its modal, `_feature_cafe` turns this layer back on so
-	# the previously available assignment/report features remain reachable.
-	cafe_view.visible = cafe_panel_open and scene_mode == "cafe"
-	art_root.visible = true
-	if is_instance_valid(login_panel) and not logged_in:
-		login_panel.visible = true
-		art_background.visible = true
-		art_scene.visible = false
-		_set_art_buttons_visible(false)
-		return
-	if is_instance_valid(login_panel):
-		login_panel.visible = false
-	art_background.visible = false
-	art_scene.visible = true
-	_set_art_buttons_visible(true)
-	for node in zoom_controls:
-		node.visible = false
-	top_hud.visible = logged_in and not feature_panel.visible and not cafe_panel_open
-	care_button.text = "收取收益" if scene_mode == "cafe" else "今日照护"
-	if scene_mode == "cafe":
-		cafe_view.refresh()
-		return
-	for child in cat_list.get_children():
-		child.queue_free()
-	var heading := Label.new()
-	heading.text = "我的猫咪（%d/%d）" % [GameState.cats.size(), 4 + GameState.house_level]
-	heading.add_theme_font_size_override("font_size", 22)
-	cat_list.add_child(heading)
-	for cat in GameState.cats:
-		if bool(cat.at_cafe):
-			continue
-		var card := Button.new()
-		card.text = "%s · %s\n%s  饱腹%d  心情%d" % [cat.name, cat.breed, cat.trait, cat.satiety, cat.mood]
-		card.custom_minimum_size = Vector2(270, 78)
-		card.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		card.add_theme_font_size_override("font_size", 16)
-		var cat_id: int = int(cat.id)
-		card.pressed.connect(func(): open_cat_detail(cat_id))
-		cat_list.add_child(card)
-	redraw_world()
-
-func redraw_world() -> void:
-	if scene_mode != "house":
-		return
-	var next_key := str(GameState.cats) + str(GameState.furniture)
-	if scene_key == next_key:
-		return
-	scene_key = next_key
-	for child in world.get_children():
-		world.remove_child(child)
-		child.queue_free()
-	var background := ColorRect.new()
-	background.position = Vector2(300, 170)
-	background.size = Vector2(400, 850)
-	background.color = Color("#d9f0df")
-	world.add_child(background)
-	var sign := Label.new()
-	sign.position = Vector2(335, 210)
-	sign.text = "🐾 自由活动区域\n\n猫窝  ·  猫爬架  ·  猫砂盆"
-	sign.add_theme_font_size_override("font_size", 21)
-	sign.add_theme_color_override("font_color", Color("#6b493b"))
-	world.add_child(sign)
-	var y := 430.0
-	for cat in GameState.cats:
-		if bool(cat.at_cafe): continue
-		var cat_label := Label.new()
-		cat_label.position = Vector2(360 + (int(cat.id) % 2) * 140, y)
-		cat_label.text = "🐱\n%s" % cat.name
-		cat_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		cat_label.add_theme_font_size_override("font_size", 23)
-		world.add_child(cat_label)
-		y += 110.0
-
-func open_cat_detail(cat_id: int) -> void:
-	var cat: Dictionary = GameState.get_cat(cat_id)
-	if cat.is_empty(): return
-	detail_panel.visible = true
-	detail_title.text = "🐱 %s" % cat.name
-	detail_body.text = "品种：%s\n品质：%s · %d阶\n个性：%s\n健康：%d\n饱腹：%d\n心情：%d\n亲密度：%d\n状态：%s" % [cat.breed, cat.quality, cat.tier, cat.trait, cat.health, cat.satiety, cat.mood, cat.bond, cat_status(cat)]
-	for child in detail_actions.get_children(): child.queue_free()
-	var feed := Button.new()
-	feed.text = "喂食"
-	feed.custom_minimum_size = Vector2(100, 44)
-	feed.pressed.connect(func():
-		if GameState.feed(cat_id):
-			show_notice("已喂食 %s" % cat.name)
-			open_cat_detail(cat_id)
-			refresh_ui()
-		else: show_notice("猫粮不足或猫咪已饱腹"))
-	detail_actions.add_child(feed)
-	var play := Button.new()
-	play.text = "陪玩"
-	play.custom_minimum_size = Vector2(100, 44)
-	play.pressed.connect(func():
-		if GameState.play(cat_id):
-			show_notice("陪玩成功，亲密度提升")
-			open_cat_detail(cat_id)
-			refresh_ui()
-		else: show_notice("玩具次数不足"))
-	detail_actions.add_child(play)
-
-func cat_status(cat: Dictionary) -> String:
-	var status: Array[String] = []
-	if bool(cat.at_cafe): status.append("猫咖工作中")
-	if bool(cat.breeding): status.append("繁育中")
-	if bool(cat.dispatching): status.append("派遣中")
-	if bool(cat.get("treatment", false)): status.append("治疗中")
-	elif bool(cat.sick): status.append("生病")
-	return "、".join(status) if not status.is_empty() else "空闲"
-
-func _care_pressed() -> void:
-	if scene_mode == "cafe":
-		var amount: int = GameState.collect_income(1)
-		show_notice("收取猫咖收益 +%d 金币" % amount)
-		refresh_ui()
-		return
-	var fed := 0
-	var ordered: Array = GameState.cats.duplicate()
-	ordered.sort_custom(func(a, b): return int(a.satiety) < int(b.satiety))
-	for cat in ordered:
-		if GameState.food_stock <= 0: break
-		if int(cat.satiety) < 100 and GameState.feed(int(cat.id)): fed += 1
-	show_notice("已喂养 %d 只猫%s" % [fed, "，猫粮不足" if GameState.food_stock == 0 else ""])
-	refresh_ui()
-
-func _more_pressed() -> void:
-	open_feature_menu()
-
-func _open_cat_menu() -> void:
-	open_feature_menu()
-	feature_title.text = "🐱 我的猫咪"
-	feature_body.text = "查看猫咪档案、状态、喂食和陪玩。"
-	for child in feature_actions.get_children(): child.queue_free()
-	for cat in GameState.cats:
-		var cat_id := int(cat.id)
-		add_feature_button("%s · %s · %s\n健康 %d  饱腹 %d  心情 %d  亲密 %d" % [cat.name, cat.breed, cat.quality, cat.health, cat.satiety, cat.mood, cat.bond], func(): open_cat_detail(cat_id))
-
-func _open_breeding_menu() -> void:
-	open_feature_menu()
-	feature_title.text = "🐣 猫咪繁育"
-	_feature_breed()
-
-func _open_task_menu() -> void:
-	open_feature_menu()
-	feature_title.text = "📋 任务与事件"
-	_feature_events()
-
-func _open_store_menu() -> void:
-	open_feature_menu()
-	feature_title.text = "🛍️ 商店"
-	_feature_shop()
-	add_feature_button("🐾 宠物市场", _feature_market)
-
-func open_feature_menu() -> void:
-	detail_panel.visible = false
-	cafe_view.modal.hide()
-	cafe_view.visible = false
-	top_hud.visible = false
-	feature_panel.visible = true
-	if is_instance_valid(top_hud): top_hud.visible = false
-	feature_title.text = "⚙ 功能菜单"
-	feature_body.text = "猫舍等级 %d    猫咖等级 %d\n当前猫咪 %d 只" % [GameState.house_level, GameState.cafe_level, GameState.cats.size()]
-	for child in feature_actions.get_children():
-		child.queue_free()
-	add_feature_button("🐣 开始繁育", _feature_breed)
-	add_feature_button("🛒 宠物市场", _feature_market)
-	add_feature_button("🏥 治疗室", _feature_treatment)
-	add_feature_button("☕ 猫咖上岗", _feature_cafe)
-	add_feature_button("🧭 派遣任务", _feature_dispatch)
-	add_feature_button("📋 事件与任务", _feature_events)
-	add_feature_button("🪑 家具与布局", _feature_furniture)
-	add_feature_button("🛍️ 购买猫粮和玩具", _feature_shop)
-
-func add_feature_button(text_value: String, callback: Callable) -> void:
-	var button := Button.new()
-	button.text = text_value
-	button.custom_minimum_size = Vector2(330, 58)
-	button.add_theme_font_size_override("font_size", 19)
-	button.pressed.connect(callback)
-	feature_actions.add_child(button)
-
-func _feature_breed() -> void:
-	var available := GameState.cats.filter(func(cat: Dictionary) -> bool:
-		return not bool(cat.at_cafe) and GameState.cat_unavailable_reason(cat).is_empty())
-	if available.size() < 2:
-		show_notice("至少需要两只健康、空闲的猫咪")
-		return
-	if GameState.breeding.is_empty() and GameState.start_breeding(int(available[0].id), int(available[1].id)):
-		show_notice("已开始繁育，约 1 分钟后完成")
-	else:
-		show_notice("当前已有繁育或猫咪状态不符合")
-	refresh_ui()
-
-func _feature_market() -> void:
-	if GameState.market_cats.is_empty():
-		GameState.refresh_market(GameState.market_refreshes == 0)
-	feature_body.text = "今日市场已刷新，精选猫 %d 只。\n再次点击可消耗金币刷新。" % GameState.market_cats.size()
-	for child in feature_actions.get_children(): child.queue_free()
-	for index in GameState.market_cats.size():
-		var offer: Dictionary = GameState.market_cats[index]
-		var button := Button.new()
-		button.text = "%s · %s · %s · %d金币" % [offer.name, offer.breed, GameState.quality_name(int(offer.quality)), offer.price]
-		button.custom_minimum_size = Vector2(330, 54)
-		var offer_index := index
-		button.pressed.connect(func():
-			if GameState.buy_market_cat(offer_index):
-				show_notice("已购买 %s" % offer.name)
-				open_feature_menu()
-			else: show_notice("金币不足或猫舍容量已满"))
-		feature_actions.add_child(button)
-	add_feature_button("🔄 刷新市场", func():
-		if GameState.refresh_market(false):
-			show_notice("市场已刷新")
-			_feature_market()
-		else: show_notice("刷新次数或金币不足"))
-
-func _feature_treatment() -> void:
-	feature_body.text = "治疗室：%d / %d 个治疗位\n治疗需要 2 分钟，可免费加速。" % [GameState.treatment_slots.size(), GameState.treatment_capacity()]
-	for child in feature_actions.get_children(): child.queue_free()
-	for cat in GameState.cats:
-		if bool(cat.sick) and not bool(cat.get("treatment", false)):
-			var button := Button.new()
-			button.text = "送治 %s（健康 %d）" % [cat.name, cat.health]
-			button.custom_minimum_size = Vector2(330, 54)
-			var cat_id := int(cat.id)
-			button.pressed.connect(func():
-				if GameState.has_method("start_treatment") and GameState.start_treatment(cat_id):
-					show_notice("已将猫咪送入治疗室")
-					_feature_treatment()
-				else: show_notice("治疗室暂时无法接收"))
-			feature_actions.add_child(button)
-	if feature_actions.get_child_count() == 0:
-		var empty := Label.new()
-		empty.text = "目前没有生病的猫咪"
-		feature_actions.add_child(empty)
-	add_feature_button("⬆ 升级治疗室", func():
-		if GameState.upgrade_treatment_room(): show_notice("治疗室升级成功")
-		else: show_notice("金币不足或治疗室已满级")
-		_feature_treatment())
-	for slot in GameState.treatment_slots:
-		var boost := Button.new()
-		boost.text = "加速治疗 · 猫咪 %s" % str(slot.get("cat_id", ""))
-		boost.custom_minimum_size = Vector2(330, 54)
-		var treatment_cat_id := int(slot.get("cat_id", -1))
-		boost.pressed.connect(func():
-			if GameState.use_treatment_boost(treatment_cat_id): show_notice("治疗时间减少 30 分钟")
-			else: show_notice("没有可加速的治疗")
-			_feature_treatment())
-		feature_actions.add_child(boost)
-
-func _feature_cafe() -> void:
-	switch_scene("cafe")
-	# CafeView owns the existing assignment, report, promotion, service,
-	# collection, and customer interaction flows. Keep it as a full operational
-	# overlay so none of the previous cafe functions are lost behind the art.
-	cafe_panel_open = true
-	cafe_view.visible = true
-	top_hud.visible = false
-	cafe_back_button.visible = true
-	if GameState.cafe_slots.has(-1):
-		cafe_view.show_assignment(GameState.cafe_slots.find(-1))
-	else:
-		cafe_view.show_report()
-
-func _feature_dispatch() -> void:
-	feature_body.text = "选择一只空闲猫咪执行派遣任务，完成后获得金币和道具。"
-	for child in feature_actions.get_children(): child.queue_free()
-	for cat in GameState.cats:
-		if not bool(cat.at_cafe) and not bool(cat.breeding) and not bool(cat.dispatching) and not bool(cat.sick):
-			var button := Button.new()
-			button.text = "派遣 %s · %s" % [cat.name, cat.trait]
-			button.custom_minimum_size = Vector2(330, 54)
-			var cat_id := int(cat.id)
-			button.pressed.connect(func():
-				if GameState.start_dispatch(cat_id, 0):
-					show_notice("已派遣 %s，完成后可领取奖励" % cat.name)
-					_feature_dispatch()
-				else: show_notice("当前猫咪不能派遣"))
-			feature_actions.add_child(button)
-
-func _feature_events() -> void:
-	feature_body.text = "事件列表和任务列表独立保存。\n待处理事件：%d\n每日任务：照护、陪玩、收取收益。" % GameState.events.size()
-	for child in feature_actions.get_children(): child.queue_free()
-	add_feature_button("🎁 领取当前任务奖励", func():
-		GameState.coins += 50
-		GameState.reputation += 1
-		GameState._save_now()
-		show_notice("任务完成，获得 50 金币")
-		refresh_ui())
-	for event in GameState.events:
-		if String(event.get("status", "")) != "待处理": continue
-		var event_button := Button.new()
-		event_button.text = "事件：%s（奖励 %d）" % [event.get("title", "经营事件"), int(event.get("reward", 0))]
-		event_button.custom_minimum_size = Vector2(330, 54)
-		var event_id := int(event.get("id", -1))
-		event_button.pressed.connect(func():
-			GameState.resolve_event(event_id, true)
-			show_notice("事件完成，获得奖励")
-			_feature_events())
-		feature_actions.add_child(event_button)
-
-func _feature_furniture() -> void:
-	feature_body.text = "家具只会在猫舍/猫咖装饰状态中摆放。\n当前拥有家具：%s" % str(GameState.furniture)
-	for child in feature_actions.get_children(): child.queue_free()
-	add_feature_button("🧹 清洁房间（消耗金币）", func():
-		if GameState.clean_room(): show_notice("房间清洁完成，卫生恢复 100")
-		else: show_notice("金币不足，无法清洁")
-		refresh_ui(); _feature_furniture())
-	for key in GameState.furniture.keys():
-		add_feature_button("⬆ 升级 %s（当前 Lv.%d）" % [key, int(GameState.furniture[key])], func():
-			if GameState.upgrade_furniture(key): show_notice("家具升级成功")
-			else: show_notice("金币不足或已满级")
-			_feature_furniture())
-
-func _feature_shop() -> void:
-	feature_body.text = "商店只提供购买。当前猫粮 %d，玩具次数 %d。" % [GameState.food_stock, GameState.toy_uses]
-	for child in feature_actions.get_children(): child.queue_free()
-	add_feature_button("购买普通猫粮 ×5（150金币）", func():
-		if GameState.buy_food(5): show_notice("已购买猫粮")
-		else: show_notice("金币不足")
-		_feature_shop())
-	add_feature_button("购买高级猫粮 ×5（400金币）", func():
-		if GameState.buy_food(5, true): show_notice("已购买高级猫粮")
-		else: show_notice("金币不足")
-		_feature_shop())
-	add_feature_button("购买玩具次数 ×3（180金币）", func():
-		if GameState.buy_toys(3): show_notice("已购买玩具次数")
-		else: show_notice("金币不足")
-		_feature_shop())
-
-func set_scene_zoom(value: float) -> void:
-	scene_zoom = clampf(value, 0.8, 1.3)
-	world.scale = Vector2.ONE * scene_zoom
-	show_notice("场景缩放 %d%%" % int(scene_zoom * 100.0))
-
-func _unhandled_key_input(event: InputEvent) -> void:
-	if not event is InputEventKey or not event.pressed:
-		return
-	if event.keycode == KEY_M:
-		if GameState.refresh_market(GameState.market_cats.is_empty() and GameState.market_refreshes == 0):
-			show_notice("宠物市场已刷新")
-		else:
-			show_notice("市场刷新失败，金币或次数不足")
-	elif event.keycode == KEY_D:
-		for cat in GameState.cats:
-			if GameState.start_dispatch(int(cat.id), 0):
-				show_notice("已派遣 %s 执行任务" % cat.name)
-				break
-
-func show_notice(value: String) -> void:
-	notice_label.text = value
-	notice_time = 3.0
-
-func _input(event: InputEvent) -> void:
-	if scene_mode != "house" or detail_panel.visible or feature_panel.visible:
-		dragging = false
-		return
-	if event is InputEventMouseButton and event.pressed and event.position.x < 300:
-		return
-	if event is InputEventScreenTouch:
-		dragging = event.pressed
-		if dragging:
-			drag_start = event.position
-			world_start = world.position
-	elif event is InputEventScreenDrag and dragging:
-		world.position = (world_start + event.position - drag_start).clamp(Vector2(-100, -120), Vector2(100, 120))
-	elif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
-		dragging = event.pressed
-		if dragging:
-			drag_start = event.position
-			world_start = world.position
-	elif event is InputEventMouseMotion and dragging:
-		world.position = (world_start + event.position - drag_start).clamp(Vector2(-100, -120), Vector2(100, 120))
-
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_WM_CLOSE_REQUEST and cafe_service != null:
-		GameState.save_game()
