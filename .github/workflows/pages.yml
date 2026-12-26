@@ -6,6 +6,7 @@ on:
     paths:
       - 'godot-game/**'
       - 'scripts/build-godot-web.py'
+      - 'scripts/art/web-login.gd'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -53,7 +54,7 @@ jobs:
           godot="$HOME/.local/bin/godot"
           mkdir -p public
           game="cats-${GITHUB_SHA:0:12}"
-          python3 scripts/build-godot-web.py --godot "$godot" --output public --name "$game"
+          python3 scripts/build-godot-web.py --godot "$godot" --output public --name "$game" --mobile-login
           test -s public/engine-*.wasm
           test -s "public/$game.pck"
           grep -q "$game.pck" public/index.html

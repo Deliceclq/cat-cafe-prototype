@@ -12,16 +12,38 @@
 
 移动端加载器使用 XMLHttpRequest 并行获取 WASM 和 PCK，按导出的解压后字节数校验。每个请求独立计算停滞时间，连续 25 秒没有进度或下载不完整时最多再试两次。连续 20 秒没有进度时也可手动重载。进度条显示两个文件的平均完成比例。重载不清除 IndexedDB。升级引擎时请检查 Godot 4.8 的 `getModuleConfig`、`initFS` 和 `start` 接口，验证禁用流式编译、断流、弱网和刷新读档。
 
-GitHub Pages 使用 GitHub Actions 发布。推送 `godot-game/`、[Web 构建脚本](../scripts/build-godot-web.py)或工作流的改动到 `main` 会自动部署，也可以手动运行 `Publish Godot Web`。启动资源包使用提交编号，Godot 引擎和场景图以内容摘要命名，浏览器可以复用未变更的资源。
+GitHub Pages 使用 GitHub Actions 发布。推送 `godot-game/`、[Web 构建脚本](../scripts/build-godot-web.py)、[登录图导出脚本](../scripts/art/web-login.gd)或工作流的改动到 `main` 会自动部署，也可以手动运行 `Publish Godot Web`。启动资源包使用提交编号，Godot 引擎和场景图以内容摘要命名，浏览器可以复用未变更的资源。
 
 [Web 预设](export_presets.cfg)排除了旧版徽章、切换图和历史清单。直接从编辑器导出时两张全景图仍在包内。发布脚本会在临时工程中把两张全景图单独导出，直接复用 Godot 4.8 的无损 WebP 数据，不缩放或重新编码。登录页出现后加载猫咖，进入猫咖后加载猫舍。慢网下会保留当前画面，若下载中断，可再次点击进入。更新 Godot 版本时需复核 CTEX 格式和场景分辨率。
 
 本地复现发布包需安装 Python 3.10+ 和 Godot 4.8 stable 对应版本的导出模板。从仓库根目录执行下列命令后，打开 [本地试玩](http://127.0.0.1:8060/)。
 
 ```powershell
-python scripts/build-godot-web.py --godot 'G:\Godot_v4.8-stable_win64_console.exe' --output build/web/site
+python scripts/build-godot-web.py --godot 'G:\Godot_v4.8-stable_win64_console.exe' --output build/web/site --mobile-login
 python -m http.server 8060 --bind 127.0.0.1 --directory build/web/site
 ```
+
+GitHub Pages 构建和上述命令使用 `--mobile-login`。脚本用 Godot 在临时副本里提取登录背景的 792 × 1408 缩略层，继续使用无损 WebP 和更小的缩略层。原始 PNG、编辑器导出和两张可缩放全景图保持原样。当前 720 × 1280 画布下，启动资源包从 14.97 MB 减至 10.10 MB，超过 11 MB 时构建会提示检查。若更改画布尺寸、登录背景尺寸或增加登录画面缩放，应重新评估取用的图层。不传这个参数时仍打包原始分辨率。
+
+### 在现有静态站点下部署猫咖
+
+需要保留原站首页时，可单独生成 `cat-cafe/` 子目录的压缩包。每次发布请更换 `--name` 的版本号，避免浏览器复用旧资源包。
+
+```powershell
+python scripts/build-godot-web.py --godot 'G:\Godot_v4.8-stable_win64_console.exe' --output build/web/standalone --name cats-v1 --mobile-login --static-archive build/web/cat-cafe.tar.gz
+```
+
+将生成的 `.tar.gz` 上传至站点外，按构建输出的 SHA-256 校验文件。先确认该站点允许直接访问静态子目录，且没有占用 `/cat-cafe/` 的文件、链接或路由。首次安装时在已确认的站点根目录运行以下命令，将 `/path/to/cat-cafe.tar.gz` 换成上传路径。若目录已存在，命令将停止。
+
+```sh
+mkdir -m 755 cat-cafe && tar -xzf /path/to/cat-cafe.tar.gz --no-same-owner --strip-components=1 -C cat-cafe
+```
+
+用带结尾斜杠的 `/cat-cafe/` 访问。验收时检查原站首页内容未变，并确认子目录首页返回预期版本的 PCK 文件名。单页应用可能会对缺失的路径返回原站首页，仅检查 HTTP 200 无法确认发布成功。浏览器存档受协议、域名和端口影响，更换站点后不会自动同步。相同来源的不同子目录共用浏览器存储空间。
+
+静态包同时包含预压缩和原始 WASM。支持 gzip 解压的浏览器通过 XHR 获取压缩文件，在本地解压后启动。旧版浏览器或压缩文件校验失败时会使用原始 WASM。无需给整站开启压缩，也不用开启跨源隔离。默认的 GitHub Pages 构建仍由托管服务负责压缩。
+
+已有站点更新时，先在站点外备份旧的猫咖入口。对比新旧资源的文件名和 SHA-256，上传新增的版本化文件，最后在猫咖目录内原子替换 `index.html`。保留旧资源，方便已打开的页面继续运行和恢复旧入口。不要把猫咖的入口文件解压到其他游戏的根目录。
 
 Web 载入页位于 [web/shell.html](web/shell.html)。[字体](assets/fonts/OFL.txt) 由 Noto Sans SC 按游戏用字精简，加入了原创猫爪字形。新增文案时可用 [web-font.py](../scripts/art/web-font.py) 和原版 NotoSansSC-VF.ttf 重新生成。引擎和第三方许可见 [NOTICE.txt](web/NOTICE.txt)。
 
