@@ -125,14 +125,16 @@ func finish_edit(save: bool) -> Dictionary:
 func active_drag() -> bool:
 	return _pointer != NO_POINTER
 
-func occupied_areas() -> Array[Rect2]:
-	var areas: Array[Rect2] = []
+func furnishings() -> Array[Dictionary]:
+	# Use only the saved floor tiles for navigation. Characters can pass
+	# behind a tall piece, so its full image must not block the floor.
+	var items: Array[Dictionary] = []
 	for key in _saved:
-		if _bounds.has(key):
-			var area: Rect2 = _bounds[key]
-			area.position += _sprite_rect(key, _cell(key)).position
-			areas.append(area.grow(-10))
-	return areas
+		if _textures.has(key):
+			var cell := Vector2i(_saved[key][0], _saved[key][1])
+			items.append({"texture": _textures[key], "rect": _sprite_rect(key, cell),
+				"footprint": _base_rect(key, cell)})
+	return items
 
 func _owned(key: String) -> bool:
 	return key in ROOMS.get(_room, []) and int(GameState.furniture.get(key, 0)) > 0
@@ -193,16 +195,18 @@ func _draw_order() -> Array:
 	return keys
 
 func _draw() -> void:
-	if _editing:
-		for y in ROWS:
-			for x in COLS:
-				if _floor_cell(Vector2i(x, y)):
-					var tile := Rect2(ORIGIN + Vector2(x, y) * CELL, CELL).grow(-2)
-					draw_rect(tile, Color("fff3d52d"))
-					draw_rect(tile, Color("fffbe2ab"), false, 2)
+	# Outside the editor the room sorts furniture, guests and cats together.
+	if not _editing:
+		return
+	for y in ROWS:
+		for x in COLS:
+			if _floor_cell(Vector2i(x, y)):
+				var tile := Rect2(ORIGIN + Vector2(x, y) * CELL, CELL).grow(-2)
+				draw_rect(tile, Color("fff3d52d"))
+				draw_rect(tile, Color("fffbe2ab"), false, 2)
 	var invalid := not _selected.is_empty() and not _fits(_selected, _cell(_selected))
 	var tint := Color("df4c41") if invalid else Color("409e53")
-	if _editing and not _selected.is_empty():
+	if not _selected.is_empty():
 		var extent: Vector2i = FOOTPRINT[_selected]
 		for y in extent.y:
 			for x in extent.x:
@@ -214,7 +218,7 @@ func _draw() -> void:
 		if _textures.has(key):
 			var color := Color("ffb0a5ce") if key == _selected and invalid else Color.WHITE
 			draw_texture_rect(_textures[key], _sprite_rect(key, _cell(key)), false, color)
-	if _editing and not _selected.is_empty():
+	if not _selected.is_empty():
 		# The lower rim remains visible even when the object covers the cells.
 		var base := _base_rect(_selected, _cell(_selected))
 		var corner := Vector2(base.position.x, base.end.y)

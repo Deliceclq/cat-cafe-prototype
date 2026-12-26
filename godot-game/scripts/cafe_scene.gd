@@ -5,22 +5,28 @@ signal guest_selected(customer_id: int)
 
 const Room = preload("res://scripts/cafe_room.gd")
 const Customer = preload("res://scripts/cafe_customer.gd")
+const Cat = preload("res://scripts/cat_sprite.gd")
+const Flat = preload("res://scripts/flat_ui.gd")
+const WINDOW = preload("res://assets/ui/flat_hud/window.png")
 var service
 var elapsed: float = 0.0
 var scene_scale: float = 1.0
 var origin := Vector2.ZERO
 var drawn_positions: Dictionary = {}
+var cat_motion: Dictionary = {}
 var receipts: Array[Dictionary] = []
 var box_styles: Dictionary = {}
 var font: Font
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	clip_contents = true
-	font = preload("res://assets/fonts/CatCafeSC.ttf") if OS.has_feature("web") else ThemeDB.fallback_font
+	font = Flat.font()
 	service.payment_received.connect(_payment)
 	visibility_changed.connect(func() -> void:
 		drawn_positions.clear()
+		cat_motion.clear()
 		receipts.clear())
 
 func _process(delta: float) -> void:
@@ -36,18 +42,39 @@ func _process(delta: float) -> void:
 	for id in service.cat_actors:
 		var key := "cat-%d" % int(id)
 		active[key] = true
-		var actor: Dictionary = service.cat_actors[id]
-		var position: Vector2 = drawn_positions.get(key, actor["position"])
-		var speed := 64.0 if actor.state == "walking" else 135.0
-		drawn_positions[key] = position.move_toward(actor["position"], delta * speed)
+		_animate_cat(key, service.cat_actors[id], delta)
 	for key in drawn_positions.keys():
 		if not active.has(key):
 			drawn_positions.erase(key)
+			cat_motion.erase(key)
 	for receipt in receipts.duplicate():
 		receipt["age"] = float(receipt["age"]) + delta
 		if float(receipt["age"]) > 2.5:
 			receipts.erase(receipt)
 	queue_redraw()
+
+func _cat_scale() -> float:
+	return .78 if service.seat_capacity() == 2 else .66
+
+func _animate_cat(key: String, actor: Dictionary, dt: float) -> void:
+	var target: Vector2 = actor.position
+	var pos: Vector2 = drawn_positions.get(key, target)
+	if not cat_motion.has(key):
+		cat_motion[key] = {"action": "sit", "phase": 0.0, "facing": actor.facing}
+	var motion: Dictionary = cat_motion[key]
+	# The simulation updates its target every quarter second. Hold the pose
+	# between ticks and catch up to the last target before sitting down.
+	if pos != target or actor.state in ["walking", "approaching"]:
+		var next: Vector2 = actor.path[0] if pos == target and not actor.path.is_empty() else target
+		var available := Cat.prepare_walk(motion, dt, next.x - pos.x)
+		if available > 0:
+			var speed := 64.0 if actor.state == "walking" else 135.0
+			var moved := pos.move_toward(target, available * speed)
+			Cat.step(motion, pos.distance_to(moved), _cat_scale())
+			pos = moved
+	else:
+		Cat.rest(motion, "pet" if actor.state == "interacting" else "sit", dt, actor.facing)
+	drawn_positions[key] = pos
 
 func _payment(amount: int, tip: int, position: Vector2) -> void:
 	if not is_visible_in_tree():
@@ -57,34 +84,67 @@ func _payment(amount: int, tip: int, position: Vector2) -> void:
 func _box(rect: Rect2, color: String, radius: int = 12, border: String = "") -> void:
 	var key := color + ":" + str(radius) + border
 	if not box_styles.has(key):
-		var style := StyleBoxFlat.new()
-		style.bg_color = Color(color)
-		style.set_corner_radius_all(radius)
-		if not border.is_empty():
-			style.border_color = Color(border)
-			style.set_border_width_all(2)
-		box_styles[key] = style
+		box_styles[key] = Flat.box(color, radius, border, 0 if border.is_empty() else 2)
 	draw_style_box(box_styles[key], rect)
 
-func _text(text: String, position: Vector2, font_size: int = 19, color: String = "#6c6251") -> void:
+func _text(text: String, position: Vector2, font_size: int = 19, color: String = Flat.INK) -> void:
 	draw_string(font, position, text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color(color))
 
 func _world_transform() -> void:
 	draw_set_transform(origin, 0, Vector2.ONE * scene_scale)
 
-func _sprite_transform(position: Vector2, scale_factor: float, facing: float = 1.0) -> void:
-	draw_set_transform(origin + position * scene_scale, 0, Vector2(facing, 1) * scene_scale * scale_factor)
+func _caption(text: String, position: Vector2, color: String = Flat.INK) -> void:
+	var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 18).x
+	var x := clampf(position.x - width * .5, 14, Room.SIZE.x - width - 14)
+	var y := minf(position.y + 8, Room.SIZE.y - 34)
+	_box(Rect2(x - 9, y, width + 18, 30), Flat.PAPER, 15)
+	_text(text, Vector2(x, y + 21), 18, color)
 
-func _caption(text: String, position: Vector2, color: String = "#5c4839") -> void:
-	var width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 19).x
-	_box(Rect2(position.x - width * .5 - 10, position.y + 9, width + 20, 31), "#fffbef", 13)
-	_text(text, position + Vector2(-width * .5, 31), 19, color)
+func _icon(key: String, area: Rect2) -> void:
+	draw_texture_rect_region(Flat.SHEET, area, Flat.IconMap.region(key))
 
-func _heart(center: Vector2, radius: float, tint: Color) -> void:
-	draw_circle(center + Vector2(-.45, -.25) * radius, radius * .55, tint)
-	draw_circle(center + Vector2(.45, -.25) * radius, radius * .55, tint)
-	draw_colored_polygon(PackedVector2Array([center + Vector2(-.97, -.1) * radius,
-		center + Vector2(.97, -.1) * radius, center + Vector2(0, .95) * radius]), tint)
+func _draw_room() -> void:
+	# The floor and seating all use the same Room coordinates as pathfinding.
+	_box(Rect2(Vector2.ZERO, Room.SIZE), "fbe4bf", 30)
+	_box(Rect2(0, 0, 680, 214), "f8eecf", 30)
+	draw_rect(Rect2(0, 176, 680, 34), Color("f8eecf"))
+	draw_rect(Rect2(0, 197, 680, 16), Color("d5a477"))
+	for row in 7:
+		var y := 213 + row * 55
+		draw_line(Vector2(0, y), Vector2(680, y), Color("e9caa0"), 1.5)
+		for col in 4:
+			var x := col * 175 + (50 if row % 2 else 125)
+			draw_line(Vector2(x, y), Vector2(x, y + 55), Color("e9caa0"), 1.5)
+	for x in [36, 137]:
+		draw_colored_polygon(PackedVector2Array([
+			Vector2(x, 214), Vector2(x+88, 214), Vector2(x+203, 456), Vector2(x+115, 456)
+		]), Color("fffbdc60"))
+	_box(Rect2(18, 12, 295, 183), Flat.PAPER, 12)
+	draw_texture_rect_region(WINDOW, Rect2(25, 18, 281, 168), Rect2(0, 0, 1440, 895))
+	_box(Rect2(14, 186, 305, 12), "cc9869", 6)
+	# Striped awning, counter and till.
+	for i in 9:
+		var color := Flat.CORAL if i % 2 == 0 else Flat.PAPER
+		_box(Rect2(341 + 31 * i, 12, 31, 47), color, 14)
+		draw_rect(Rect2(341 + 31 * i, 12, 31, 25), Color(color))
+	_icon("to_cafe", Rect2(442, 63, 79, 79))
+	_text("来坐坐，今天也有猫陪你。", Vector2(351, 156), 18, Flat.MUTED)
+	_box(Rect2(157, 156, 169, 55), "c38a5b", 10)
+	_box(Rect2(150, 148, 183, 18), "f5c692", 8, "976446")
+	_icon("cafe", Rect2(188, 80, 78, 78))
+	_text("收银", Vector2(206, 197), 19, Flat.PAPER)
+	_draw_tower()
+	_draw_bed()
+	if service.seat_capacity() == 2:
+		_box(Rect2(194, 253, 452, 166), "89baab", 68)
+		_box(Rect2(202, 261, 436, 150), "c9e4d5", 60, Flat.PAPER)
+	for index in service.seat_capacity():
+		_draw_table(index)
+	_box(Rect2(29, 536, 116, 57), "448272", 23)
+	_text("入口", Vector2(65, 572), 21, Flat.PAPER)
+	var waiting: int = int(service.summary().get("waiting", 0))
+	if waiting > 0:
+		_text("等位 %d 人" % waiting, Vector2(160, 587), 19, "914630")
 
 func _draw() -> void:
 	if service == null or font == null:
@@ -92,40 +152,7 @@ func _draw() -> void:
 	scene_scale = minf(size.x / Room.SIZE.x, size.y / Room.SIZE.y)
 	origin = (size - Room.SIZE * scene_scale) * .5
 	_world_transform()
-	_box(Rect2(Vector2.ZERO, Room.SIZE), "#f4ebdc", 22)
-	draw_rect(Rect2(0, 200, 680, 400), Color("#ead7ba"))
-	for row in 8:
-		draw_line(Vector2(0, 202 + row * 54), Vector2(680, 202 + row * 54), Color("#dcc5a5"), 1.5)
-		for col in 5:
-			var x: float = col * 145 + (70 if row % 2 else 0)
-			draw_line(Vector2(x, 202 + row * 54), Vector2(x, 256 + row * 54), Color("#e0c9a9"), 1.5)
-	_box(Rect2(37, 34, 159, 166), "#b9b99c", 35)
-	_box(Rect2(46, 43, 141, 148), "#c7dfd8", 30)
-	draw_circle(Vector2(148, 75), 18, Color("#fff4c8"))
-	draw_line(Vector2(116, 46), Vector2(116, 187), Color("#fff5e3"), 8)
-	draw_line(Vector2(48, 122), Vector2(186, 122), Color("#fff5e3"), 7)
-	_box(Rect2(31, 190, 172, 15), "#be9e79", 5)
-	_box(Rect2(254, 44, 296, 92), "#fff9ec", 10, "#d9c4a1")
-	_text("THE LITTLE CAT CAFÉ", Vector2(274, 82), 23, "#7c8468")
-	_text("来坐坐，今天也有猫陪你。", Vector2(279, 113), 18)
-	_box(Rect2(180, 160, 150, 46), "#c8a080", 10)
-	_box(Rect2(174, 153, 161, 20), "#f0d4ac", 7)
-	_box(Rect2(224, 136, 47, 24), "#91a48d", 5)
-	_text("收银", Vector2(214, 198), 17, "#fff9ef")
-	_draw_tower()
-	_draw_bed()
-	if service.seat_capacity() == 2:
-		_box(Rect2(194, 262, 452, 149), "#d6b996", 56)
-		_box(Rect2(194, 258, 452, 149), "#f7ecd4", 56, "#e1b894")
-		_box(Rect2(203, 267, 434, 131), "#f6e4cc", 48, "#fffbeb")
-	for index in service.seat_capacity():
-		_draw_table(index)
-	_box(Rect2(29, 536, 116, 70), "#a9b499", 16)
-	_box(Rect2(35, 542, 104, 62), "#91a485", 12, "#dae0c3")
-	_text("入口", Vector2(66, 580), 21, "#fffbeb")
-	var waiting: int = int(service.summary().get("waiting", 0))
-	if waiting > 0:
-		_text("等位 %d 人" % waiting, Vector2(160, 592), 19, "#a77368")
+	_draw_room()
 	var actors: Array[Dictionary] = []
 	for guest in service.customers:
 		var position: Vector2 = drawn_positions.get("guest-%d" % int(guest["id"]), guest["position"])
@@ -142,22 +169,26 @@ func _draw() -> void:
 			_draw_cat(actor["position"], actor["data"])
 	for receipt in receipts:
 		var position: Vector2 = receipt["position"] + Vector2(-70, -116 - float(receipt["age"]) * 15)
-		_box(Rect2(position + Vector2(-12, -26), Vector2(191, 40)), "#fff6d5", 12, "#e4c487")
-		_text("+%d 金币 · 含小费 %d" % [int(receipt["amount"]), int(receipt["tips"])], position, 20, "#966326")
+		var message := "+%d 金币 · 含小费 %d" % [int(receipt["amount"]), int(receipt["tips"])]
+		var width := font.get_string_size(message, HORIZONTAL_ALIGNMENT_LEFT, -1, 20).x
+		_box(Rect2(position + Vector2(-12, -26), Vector2(width + 24, 40)), Flat.YELLOW, 20)
+		_text(message, position, 20)
 	draw_set_transform(Vector2.ZERO)
 
 func _draw_tower() -> void:
-	_box(Rect2(590, 239, 61, 12), "#b99b7b", 6)
-	draw_line(Vector2(610, 242), Vector2(610, 169), Color("#c4a581"), 12)
-	draw_line(Vector2(633, 242), Vector2(633, 195), Color("#c4a581"), 9)
-	_box(Rect2(574, 157, 74, 18), "#a8b99a", 9)
-	_box(Rect2(612, 189, 48, 13), "#d0bc9c", 5)
-	draw_line(Vector2(586, 175), Vector2(586, 199), Color("#a38773"), 2)
-	draw_circle(Vector2(586, 206), 8, Color("#cf8374"))
+	_box(Rect2(590, 239, 61, 12), "c98654", 6)
+	draw_line(Vector2(610, 242), Vector2(610, 169), Color("d4a16f"), 12)
+	draw_line(Vector2(633, 242), Vector2(633, 195), Color("d4a16f"), 9)
+	_box(Rect2(574, 157, 74, 18), Flat.MINT, 9, "5f8e7e")
+	_box(Rect2(612, 189, 48, 13), Flat.MINT, 6, "5f8e7e")
+	draw_line(Vector2(586, 175), Vector2(586, 197), Color("845e46"), 2)
+	_icon("yarn", Rect2(573, 194, 27, 27))
 
 func _draw_bed() -> void:
-	_ellipse(Rect2(53, 385, 95, 33), Color("#bc947b"))
-	_ellipse(Rect2(62, 384, 77, 23), Color("#efcfb7"))
+	_ellipse(Rect2(49, 384, 103, 40), Color("cb8357"))
+	_ellipse(Rect2(54, 377, 93, 38), Color(Flat.PAPER))
+	_ellipse(Rect2(62, 380, 77, 29), Color("ffab90"))
+	_icon("paw", Rect2(85, 379, 29, 29))
 
 func _ellipse(rect: Rect2, color: Color) -> void:
 	var points := PackedVector2Array()
@@ -176,11 +207,11 @@ func _draw_table(index: int) -> void:
 	var rect: Rect2 = Room.table_rect(index)
 	draw_line(rect.get_center() + Vector2(-35, 12), rect.get_center() + Vector2(-42, 44), Color("#ac8765"), 7)
 	draw_line(rect.get_center() + Vector2(35, 12), rect.get_center() + Vector2(42, 44), Color("#ac8765"), 7)
-	_box(rect, "#d3ad7f", 19)
-	_box(Rect2(rect.position, Vector2(rect.size.x, rect.size.y - 6)), "#f0d9b4", 18)
-	_box(Rect2(position + Vector2(-24, -9), Vector2(48, 22)), "#91a68d" if not guest.is_empty() else "#c8baa0", 8)
+	_box(rect, "b97d50", 22)
+	_box(Rect2(rect.position, Vector2(rect.size.x, rect.size.y - 6)), "ffe1a8", 21, "b97d50")
+	_box(Rect2(position + Vector2(-24, -9), Vector2(48, 22)), "67aa95" if not guest.is_empty() else "fff4d2", 11, "b97d50")
 	if guest.is_empty():
-		_text("空座 %d" % (index + 1), rect.position + Vector2(32, 30), 18, "#8a6846")
+		_text("空座 %d" % (index + 1), rect.position + Vector2(34, 29), 18, "70452b")
 	elif guest["state"] == "consuming" or guest["state"] == "interacting":
 		draw_circle(rect.get_center() + Vector2(-44, -2), 12, Color("#fffaf0"))
 		draw_circle(rect.get_center() + Vector2(-44, -4), 7, Color("#ae7e59"))
@@ -188,81 +219,35 @@ func _draw_table(index: int) -> void:
 		_box(Rect2(rect.get_center() + Vector2(33, -13), Vector2(21, 6)), "#fff6e4", 3)
 		draw_circle(rect.get_center() + Vector2(44, -15), 4, Color("#d95358"))
 
-func _draw_guest(position: Vector2, customer: Dictionary) -> void:
-	var type := String(customer["type"])
-	var state := String(customer["state"])
-	var walking: bool = state in ["entering", "seating", "checkout", "leaving"]
-	var stride := sin(elapsed * 10 + int(customer["id"])) * (5.0 if walking else 0.0)
-	var bob := absf(sin(elapsed * 10)) * (1.5 if walking else 0.0)
-	var interacting := state == "interacting"
-	var large: bool = service.seat_capacity() == 2
-	_sprite_transform(position, 1.38 if large else 1.05)
-	_ellipse(Rect2(-20, -5, 40, 12), Color(0.35, .3, .22, .15))
-	draw_line(Vector2(-9, -16), Vector2(-12 + stride, -2), Color("#6f6b70"), 8)
-	draw_line(Vector2(9, -16), Vector2(12 - stride, -2), Color("#6f6b70"), 8)
-	_ellipse(Rect2(-18 + stride, -5, 12, 7), Color("#564940"))
-	_ellipse(Rect2(6 - stride, -5, 12, 7), Color("#564940"))
-	_box(Rect2(-21, -45 - bob, 42, 32), String(Customer.TYPES[type]["color"]), 12)
-	var hand := Vector2(-39, -40 + sin(elapsed * 6) * 4) if interacting else Vector2(-25, -23)
-	draw_line(Vector2(-16, -35), hand, Color("#e7b190"), 7)
-	draw_circle(hand, 5.0, Color("#f9cdaa"))
-	draw_line(Vector2(18, -35), Vector2(23, -23), Color("#e7b190"), 7)
-	draw_circle(Vector2(23, -23), 4, Color("#f9cdaa"))
-	var hair := Color("#765045") if type == "cat_lover" else Color("#5c4842")
-	draw_circle(Vector2(0, -62 - bob), 23, hair)
-	draw_circle(Vector2(0, -58 - bob), 20, Color("#ffdbb7"))
-	_ellipse(Rect2(-20, -81 - bob, 30, 15), hair)
-	_ellipse(Rect2(6, -79 - bob, 13, 14), hair)
-	for side in [-1, 1]:
-		draw_circle(Vector2(8 * side, -57 - bob), 2.1, Color("#503a36"))
-		_ellipse(Rect2(13 * side - 3, -54 - bob, 6, 3), Color("#eea490"))
-	draw_arc(Vector2(0, -53 - bob), 4, 0.0, PI, 10, Color("#a47568"), 1.5)
-	if type == "photo":
-		_box(Rect2(6, -33, 22, 16), "#6b777e", 4)
-		draw_circle(Vector2(17, -25), 5, Color("#b4d0d4"))
-	elif type == "vip":
-		draw_colored_polygon(PackedVector2Array([Vector2(-14, -80), Vector2(-14, -92), Vector2(-6, -86),
-			Vector2(0, -98), Vector2(6, -86), Vector2(14, -92), Vector2(14, -80)]), Color("#e8c16b"))
-	elif type == "cat_lover":
-		_heart(Vector2(0, -27), 6, Color("#fff6e8"))
-	elif state == "consuming":
-		_box(Rect2(-9, -33, 18, 13), "#fff9e8", 4)
-		_ellipse(Rect2(-8, -36, 16, 6), Color("#945d42"))
+func _draw_guest(pos: Vector2, customer: Dictionary) -> void:
+	var action := "idle"
+	match str(customer.state):
+		"entering", "seating", "checkout", "leaving": action = "walk"
+		"interacting": action = "pet"
+		"consuming": action = "drink"
+		"paying": action = "pay"
+	var facing := -1.0 if action == "pet" else float(customer.facing)
+	var zoom := .78 if service.seat_capacity() == 2 else .66
+	_ellipse(Rect2(pos - Vector2(29, 6), Vector2(58, 13)), Color("53271522"))
+	preload("res://scripts/guest_sprite.gd").paint(self, origin + pos * scene_scale,
+		customer.type, action, facing, elapsed, zoom * scene_scale)
 	_world_transform()
-	_caption(Customer.STATE_LABELS[state], position)
+	_caption(Customer.STATE_LABELS[customer.state], pos)
 
-func _draw_cat(position: Vector2, actor: Dictionary) -> void:
-	var cat: Dictionary = service.store.get_cat(int(actor["id"]))
-	var walking := String(actor["state"]) in ["walking", "approaching"]
-	var stride := sin(elapsed * 12) * (3.0 if walking else 0.0)
-	_sprite_transform(position, 1.48 if service.seat_capacity() == 2 else 1.16, float(actor["facing"]))
-	var coat := Color("#e59a4b") if int(actor["id"]) % 2 else Color("#869caa")
-	var stripe := coat.darkened(.24)
-	_ellipse(Rect2(-25, -4, 52, 12), Color(0.4, .3, .2, .12))
-	draw_arc(Vector2(-20, -20), 13, PI * .5, PI * 1.65 + sin(elapsed * 3) * .22, 16, coat, 6)
-	_ellipse(Rect2(-23, -29, 42, 27), coat)
-	_ellipse(Rect2(-14, -16, 32, 14), Color("#fff5dc"))
-	for x in [-10, -3]:
-		draw_line(Vector2(x, -27), Vector2(x + 2, -20), stripe, 3)
-	draw_line(Vector2(-11, -12), Vector2(-13 + stride, 0), coat, 7)
-	draw_line(Vector2(13, -12), Vector2(13 - stride, 0), coat, 7)
-	_box(Rect2(7, -19, 18, 6), "#c96856", 3)
-	draw_circle(Vector2(19, -13), 3.3, Color("#f7c85e"))
-	draw_circle(Vector2(19, -29), 17, coat)
-	draw_colored_polygon(PackedVector2Array([Vector2(7, -37), Vector2(8, -51), Vector2(19, -42)]), coat)
-	draw_colored_polygon(PackedVector2Array([Vector2(21, -42), Vector2(32, -51), Vector2(33, -34)]), coat)
-	draw_line(Vector2(20, -45), Vector2(21, -39), stripe, 3)
-	_ellipse(Rect2(12, -31, 22, 15), Color("#fff5df"))
-	for x in [15, 29]:
-		draw_circle(Vector2(x, -32), 2.6, Color("#44322b"))
-		draw_circle(Vector2(x + .5, -33), .9, Color.WHITE)
-	draw_circle(Vector2(23, -26), 2.1, Color("#b66d68"))
-	draw_arc(Vector2(21, -24), 2, 0, PI, 8, Color("#614839"), 1.0)
-	draw_arc(Vector2(25, -24), 2, 0, PI, 8, Color("#614839"), 1.0)
+func _draw_cat(pos: Vector2, actor: Dictionary) -> void:
+	var cat: Dictionary = service.store.get_cat(int(actor.id))
+	var motion: Dictionary = cat_motion.get("cat-%d" % int(actor.id),
+		{"action": "sit", "phase": 0.0, "facing": actor.facing})
+	var zoom := _cat_scale()
+	var coat := preload("res://scripts/cat_roster.gd").coat_for(cat)
+	_ellipse(Rect2(pos - Vector2(33, 6), Vector2(66, 13)), Color("53271522"))
+	Cat.paint(self, origin + pos * scene_scale,
+		coat, motion.action, motion.facing, motion.phase, zoom * scene_scale)
 	_world_transform()
-	_caption(String(cat.get("name", "猫咪")), position, "#47644e")
-	if actor["state"] == "interacting":
-		_heart(position + Vector2(20, -93 - sin(elapsed * 3) * 5), 12, Color("#da666a"))
+	_caption(String(cat.get("name", "猫咪")), pos, "34685c")
+	if motion.action == "pet":
+		var center := pos + Vector2(16, -145 * zoom - sin(elapsed * 3) * 5)
+		_icon("love", Rect2(center - Vector2(13, 13), Vector2(26, 26)))
 
 func _gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:

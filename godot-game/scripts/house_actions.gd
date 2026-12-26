@@ -1,6 +1,7 @@
 extends RefCounted
 ## Cattery actions and the breeding panel shared by both rooms.
 
+const Flat = preload("res://scripts/flat_ui.gd")
 const Roster = preload("res://scripts/cat_roster.gd")
 const ROUTES := ["街区宣传", "外出采购", "展会协作"]
 const HOUSE_LIMIT := 10
@@ -55,18 +56,18 @@ func _clinic() -> void:
 	for job in GameState.treatment_slots:
 		var id := int(job.cat_id)
 		_countdown("%s 正在治疗" % _cat_name(id), float(job.finish))
-		_ui.add_feature_button("免费加速  ·  %s" % _cat_name(id), _boost.bind(id))
+		_ui.add_feature_button("免费加速  ·  %s" % _cat_name(id), _boost.bind(id), false, "health", Flat.MINT)
 	var waiting := 0
 	for cat in GameState.cats:
 		if cat.sick and not cat.get("treatment", false):
 			waiting += 1
 			var action := "床位已满" if occupied >= capacity else "送治"
-			_ui.add_feature_button("%s   ·   %s   健康 %d" % [action, cat.name, cat.health], _treat.bind(int(cat.id)), occupied >= capacity)
+			_ui.add_feature_button("%s   ·   %s   健康 %d" % [action, cat.name, cat.health], _treat.bind(int(cat.id)), occupied >= capacity, "", "ffe1d5", Roster.coat_for(cat))
 	if waiting == 0 and occupied == 0:
-		_ui.panel_line("目前没有需要送治的猫咪")
+		_ui.empty_note("目前没有需要送治的猫咪", "health")
 	if capacity < 5:
 		var cost := 300 + GameState.house_level * 250
-		_ui.add_feature_button("增设 1 个床位   ·   %d 金币" % cost, _expand_clinic)
+		_ui.add_feature_button("增设 1 个床位   ·   %d 金币" % cost, _expand_clinic, false, "clinic", Flat.YELLOW)
 	else:
 		_ui.panel_line("治疗室已满级")
 
@@ -90,7 +91,8 @@ func _dispatch() -> void:
 	for line in ROUTES.size():
 		var jobs := _active_route(line)
 		if jobs.is_empty():
-			_ui.add_feature_button("%s  ·  选择猫咪  ·  每只 %d 金币" % [ROUTES[line], 80 + line * 30], _choose.bind(line, []))
+			_ui.add_feature_button("%s  ·  选择猫咪  ·  每只 %d 金币" % [ROUTES[line], 80 + line * 30], _choose.bind(line, []), false,
+				["promo", "bag", "camera"][line], ["ffedc3", "d5eddf", "dcedf3"][line])
 			continue
 		var names := PackedStringArray()
 		var reward := 0
@@ -115,10 +117,10 @@ func _choose(line: int, selected: Array) -> void:
 	var key := "breed" if pairing else "dispatch"
 	_ui.panel_start(key, "猫咪繁育" if pairing else ROUTES[line], prompt)
 	if pairing:
-		_ui.add_feature_button("确认繁育   ·   1 分钟   ·   免费", _pair.bind(selected), selected.size() != 2)
+		_ui.add_feature_button("确认繁育   ·   1 分钟   ·   免费", _pair.bind(selected), selected.size() != 2, "breed", Flat.YELLOW)
 	else:
-		_ui.add_feature_button("确认派遣   ·   预计 %d 金币" % [selected.size() * (80 + 30 * line)], _send.bind(line, selected), selected.is_empty())
-		_ui.add_feature_button("返回路线列表", _dispatch)
+		_ui.add_feature_button("确认派遣   ·   预计 %d 金币" % [selected.size() * (80 + 30 * line)], _send.bind(line, selected), selected.is_empty(), "dispatch", Flat.YELLOW)
+		_ui.add_feature_button("返回路线列表", _dispatch, false, "back")
 	for cat in GameState.cats:
 		var id := int(cat.id)
 		var reason := GameState.cat_unavailable_reason(cat)
@@ -132,7 +134,8 @@ func _choose(line: int, selected: Array) -> void:
 			updated.erase(id)
 		else:
 			updated.append(id)
-		_ui.add_feature_button("%s  ·  %s  ·  %s" % [cat.name, cat.breed, action], _choose.bind(line, updated), disabled)
+		_ui.add_feature_button("%s  ·  %s  ·  %s" % [cat.name, cat.breed, action], _choose.bind(line, updated), disabled,
+			"", Flat.MINT if chosen else "f8ebce", Roster.coat_for(cat))
 
 func _send(line: int, selected: Array) -> void:
 	if not _active_route(line).is_empty() or selected.is_empty() or selected.size() > 3:
@@ -148,7 +151,7 @@ func _breed() -> void:
 	if not job.is_empty():
 		_ui.panel_start("breed", "猫咪繁育", "繁育期间，两只猫都不能上岗。")
 		_countdown("%s 和 %s 繁育中" % [_cat_name(int(job.first)), _cat_name(int(job.second))], float(job.finish))
-		_ui.add_feature_button("取消本次繁育", _cancel_breeding)
+		_ui.add_feature_button("取消本次繁育", _cancel_breeding, false, "close", "ffdbc8")
 	elif _free_spaces() <= 0:
 		_ui.panel_start("breed", "猫咪繁育", "猫舍已满，请先到猫舍管理升级扩容。")
 	else:
@@ -184,18 +187,18 @@ func _market() -> void:
 	var space := "猫舍暂无空位" if full else "剩余空位 %d" % _free_spaces()
 	_ui.panel_start("market", "宠物市场", "%s   ·   金币 %d\n今日付费刷新 %d / 10" % [space, GameState.coins, count])
 	var label := "免费刷新一次" if free else "刷新市场   ·   %d 金币" % [100 * (count + 1)]
-	_ui.add_feature_button("今日刷新次数已用完" if count >= 10 else label, _refresh_offers.bind(free), count >= 10)
+	_ui.add_feature_button("今日刷新次数已用完" if count >= 10 else label, _refresh_offers.bind(free), count >= 10, "arrow", Flat.YELLOW)
 	var today := Time.get_date_string_from_system()
 	if GameState.tasks.get("stray_day", "") != today:
 		var stray: Array = RESCUES[posmod(today.hash(), RESCUES.size())]
 		_ui.panel_line("流浪猫救助  ·  领养后记得喂食和陪玩")
-		_ui.add_feature_button("免费领养   ·   %s   ·   %s" % stray, _rescue.bind(today, stray), full)
+		_ui.add_feature_button("免费领养   ·   %s   ·   %s" % stray, _rescue.bind(today, stray), full, "", "caeadb", Roster.coat_for({"id": 0, "breed": stray[1]}))
 	_ui.panel_line("精选猫咪   ·   %d 只" % GameState.market_cats.size())
 	for index in GameState.market_cats.size():
 		var offer := GameState.market_cats[index]
 		var text := "%s  ·  %s  ·  %s %d阶  ·  %d 金币" % [offer.name, offer.breed,
 			GameState.quality_name(int(offer.quality)), offer.tier, offer.price]
-		_ui.add_feature_button(text, _purchase.bind(offer), full)
+		_ui.add_feature_button(text, _purchase.bind(offer), full, "", "f8ebd1", Roster.coat_for(offer))
 
 func _refresh_offers(free: bool, reopen := true) -> void:
 	if market_free() != free:
@@ -244,10 +247,10 @@ func _rescue(today: String, stray: Array) -> void:
 
 func _clean() -> void:
 	_ui.panel_start("clean", "清洁房间", "当前清洁度   %d / 100" % GameState.room_cleanliness)
-	_ui.panel_line("清洁度低于 20 时，猫咪会持续掉健康。")
+	_ui.meter("清洁度低于 20 时，猫咪会持续掉健康。", GameState.room_cleanliness, 100, "clean")
 	_ui.panel_line("猫舍 %d 级   ·   %d 只猫   ·   持有 %d 金币" % [GameState.house_level, GameState.cats.size(), GameState.coins])
 	var clean := GameState.room_cleanliness >= 100
-	_ui.add_feature_button("房间已经很干净了" if clean else "清洁至 100   ·   %d 金币" % GameState.cleaning_cost(), _clean_room, clean)
+	_ui.add_feature_button("房间已经很干净了" if clean else "清洁至 100   ·   %d 金币" % GameState.cleaning_cost(), _clean_room, clean, "clean", Flat.MINT)
 
 func _clean_room() -> void:
 	if GameState.room_cleanliness < 100:
@@ -263,9 +266,9 @@ func _house() -> void:
 		_ui.panel_line("猫舍已满级")
 	else:
 		_ui.panel_line("升级至 %d 级，可容纳 %d 只猫咪。" % [level + 1, level + 5])
-		_ui.add_feature_button("升级猫舍   ·   %d 金币" % (300 + 200 * level), _upgrade_house.bind(level))
-	_ui.add_feature_button("查看房间清洁", _clean)
-	_ui.add_feature_button("前往治疗室", _clinic)
+		_ui.add_feature_button("升级猫舍   ·   %d 金币" % (300 + 200 * level), _upgrade_house.bind(level), false, "plus", Flat.YELLOW)
+	_ui.add_feature_button("查看房间清洁", _clean, false, "clean", "ddf0e4")
+	_ui.add_feature_button("前往治疗室", _clinic, false, "clinic", "ffe1d6")
 
 func _upgrade_house(level: int) -> void:
 	var price := 300 + 200 * level
@@ -287,14 +290,14 @@ func care_count() -> int:
 
 func _care() -> void:
 	_ui.panel_start("care", "今日照护", "需要照护 %d 只   ·   猫粮 %d 份   ·   玩具 %d 次" % [care_count(), GameState.food_stock, GameState.toy_uses])
-	_ui.add_feature_button("一键全员喂食", func(): _done("care", Roster.feed_all()))
+	_ui.add_feature_button("一键全员喂食", func(): _done("care", Roster.feed_all()), false, "bowl", Flat.YELLOW)
 	_ui.panel_line("生病或饱腹、心情、健康低于 60 的猫咪")
 	var cats := GameState.cats.filter(_needs_care)
 	cats.sort_custom(func(a, b): return int(a.satiety) < int(b.satiety))
 	if cats.is_empty():
-		_ui.panel_line("今天大家的状态都很好")
+		_ui.empty_note("今天大家的状态都很好", "mood")
 	for cat in cats:
 		var text := "%s   ·   饱腹 %d   心情 %d   健康 %d" % [cat.name, cat.satiety, cat.mood, cat.health]
-		_ui.add_feature_button(text, _ui.open_cat_profile.bind(int(cat.id)))
+		_ui.add_feature_button(text, _ui.open_cat_profile.bind(int(cat.id)), false, "", "f6eacb", Roster.coat_for(cat))
 	if cats.any(func(cat): return cat.sick):
-		_ui.add_feature_button("前往治疗室", _clinic)
+		_ui.add_feature_button("前往治疗室", _clinic, false, "clinic", "ffe1d6")

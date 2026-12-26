@@ -110,12 +110,23 @@ func _run() -> void:
 		_check(is_instance_valid(title) and title.text == cat.name, "Read %s from the save" % cat.name)
 
 	_check(_has_coat(roster.find_child("CatRow8", true, false), "orange"), "Show an orange cat on the matching row")
+	if not await _press(roster.find_child("PrevCat", true, false), "Wrap from the first cat to the last"):
+		return
+	_check(_has_coat(roster.find_child("OpenProfile", true, false), "orange"), "Show the selected cat in the window")
+	if not await _press(roster.find_child("NextCat", true, false), "Wrap back to the first cat"):
+		return
+	_check(_has_coat(roster.find_child("OpenProfile", true, false), "brit"), "Restore the initial window portrait")
 	if not await _press(roster.find_child("CatRow8", true, false), "Open the selected cat"):
 		return
 	var profile := roster.find_child("Profile", true, false) as Control
 	if not _check(is_instance_valid(profile) and profile.is_visible_in_tree(), "Display the cat profile"):
 		return
 	_check(_has_coat(profile, "orange"), "Keep the orange cat in its profile")
+	if not await _press(roster.find_child("PrevCat", true, false), "Show the previous profile"):
+		return
+	_check(_has_coat(profile, "rag"), "Profile arrows update the coat before care")
+	if not await _press(roster.find_child("NextCat", true, false), "Return to the orange cat"):
+		return
 	if not await _press(roster.find_child("FeedCat", true, false), "Feed the selected cat"):
 		return
 	_check(GameState.get_cat(8).satiety == 68 and GameState.food_stock == 1, "One meal feeds the selected cat")

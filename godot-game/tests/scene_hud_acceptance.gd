@@ -92,8 +92,16 @@ func _room(room: String) -> void:
 	_check(buttons.switch.get_node("Go").text == ("去猫舍" if cafe else "去猫咖"), "Show destination in " + room)
 	var visible_keys := SHARED + ["switch", "cats"] + (CAFE + ["income"] if cafe else HOUSE + ["care"])
 	var hidden_keys := HOUSE + ["care"] if cafe else CAFE + ["income"]
+	var targets: Array[Rect2] = []
+	for side in ["fold_left", "fold_right"]:
+		targets.append(main.top_hud.get_node(side).get_global_rect())
 	for key in visible_keys:
 		var button: BaseButton = buttons[key]
+		var bounds := button.get_global_rect()
+		_check(get_viewport().get_visible_rect().encloses(bounds) and
+			not targets.any(func(other: Rect2): return bounds.intersects(other)),
+			"Keep the %s touch target on screen and clear of adjacent buttons in %s" % [key, room])
+		targets.append(bounds)
 		var icon := button.get_node("Destination" if key == "switch" else "Icon") as TextureRect
 		_check(icon.is_visible_in_tree() and icon.texture != null and
 			get_viewport().get_visible_rect().encloses(icon.get_global_rect()),
@@ -315,6 +323,178 @@ func _reminders() -> void:
 	await _close()
 
 
+func _room_navigation() -> void:
+	var nav = preload("res://scripts/room_paths.gd").new()
+	var table := Rect2(900, 750, 280, 116)
+	nav.setup("cafe", [table])
+	var from := Vector2(790, 820)
+	var goal := Vector2(1280, 820)
+	var path: PackedVector2Array = nav.route(from, goal)
+	var clear := true
+	for point in path:
+		for sample in 21:
+			if not nav.clear_at(from.lerp(point, sample / 20.0)):
+				clear = false
+		from = point
+	_check(clear and path.size() > 1 and from == goal, "Walk around the saved table and reach the other side")
+	_check(not nav.clear_at(Vector2(1040, 565)) and not nav.clear_at(Vector2(70, 840)),
+		"The counter and side walls are outside the walkable floor")
+	var pair: PackedVector2Array = nav.pair_near(table.get_center(), -1, [])
+	_check(pair.size() == 2 and nav.clear_at(pair[0]) and nav.clear_at(pair[1])
+		and pair[0].distance_to(pair[1]) < 108, "Move both partners to clear floor if the player blocks their spot")
+	nav.setup("house", [])
+	_check(nav.route(Vector2(790, 820), goal) == PackedVector2Array([goal]),
+		"Cafe obstacles do not carry over into an empty cattery")
+
+
+func _cat_stride() -> void:
+	const Cat = preload("res://scripts/cat_sprite.gd")
+	const Roster = preload("res://scripts/cat_roster.gd")
+	const BREEDS := ["英短", "布偶", "橘猫", "三花", "暹罗", "奶牛猫", "缅因", "金渐层"]
+	var coats := []
+	for breed in BREEDS:
+		coats.append(Roster.coat_for({"id": 1, "breed": breed}))
+	_check(Cat.COATS == coats, "Match each roster breed to its own slot in the generated animation sheets")
+	_check(Cat.STAND.get_size() == Cat.CELL * Vector2(5, Cat.COATS.size()), "Each coat has five standing frames")
+	_check(Cat.SHEETS.size() == 2 and Cat.SHEETS[0] != Cat.SHEETS[1]
+		and Cat.SHEETS[0].get_size() == Cat.CELL * Vector2(10, 10)
+		and Cat.SHEETS[1].get_size() == Cat.CELL * Vector2(10, 10),
+		"Load both full-size movement sheets for the eight coats")
+	for index in coats.size():
+		var start := (index % 4) * 23
+		var slots := []
+		for k in 8:
+			var cell := Cat.cell_for(index, "walk", (k + .5) / 8.0)
+			slots.append(cell.y * 10 + cell.x)
+		_check(slots == range(start + 15, start + 23) and Cat.cell_for(index, "stand", .34) == Vector2i(4, index),
+			"Keep the transition and all eight strides on the correct coat for " + coats[index])
+	_check(Cat.frame_for("sit", 3.2) == 4 and Cat.frame_for("doze", 1.0) == 6
+		and Cat.frame_for("groom", .85) == 10 and Cat.frame_for("pet", .9) == 14,
+		"Keep blinking, napping, grooming and petting in their original slots before the walk cycle")
+	var view = main.room_cats
+	var origin := Vector2(1040, 960)
+	var cat: Dictionary = view._new_actor(8, origin, "sit")
+	cat.coat = "tux"
+	cat.route = PackedVector2Array([origin + Vector2.LEFT * 130])
+	var frames := []
+	var directions := []
+	# Sample each transition pose at its midpoint, away from frame boundaries.
+	for dt in [.035, .07, .07, .07, .07]:
+		view._move(cat, dt, 90)
+		frames.append(Cat.frame_for(cat.action, cat.phase))
+		directions.append(cat.facing)
+	_check(cat.pos == origin and directions == [1.0, -1.0, -1.0, -1.0, -1.0] and frames == [0, 1, 2, 3, 4],
+		"Stand up in place facing the first waypoint")
+	view._move(cat, .065, 90)
+	_check(cat.action == "walk" and is_equal_approx(cat.pos.x, origin.x - 2.7),
+		"Only travel for the portion of the frame after standing up")
+	var phase: float = cat.phase
+	frames.clear()
+	for step in 8:
+		frames.append(Cat.frame_for(cat.action, cat.phase))
+		view._move(cat, Cat.STRIDE * view._zoom_at(origin) / (8.0 * 90), 90)
+	_check(frames == range(15, 23) and Cat.frame_for(cat.action, cat.phase) == 15,
+		"Walk through eight distinct poses and loop back to the first contact")
+	_check(absf(cat.phase - phase) < .0001, "One full step cycle covers a scaled stride at the current depth")
+	var stopped: Vector2 = cat.pos
+	view._stop(cat)
+	frames.clear()
+	directions.clear()
+	for dt in [.035, .07, .07, .07, .07]:
+		Cat.rest(cat, "sit", dt, 1.0)
+		frames.append(Cat.frame_for(cat.action, cat.phase))
+		directions.append(cat.facing)
+	Cat.rest(cat, "sit", .06)
+	_check(cat.pos == stopped and frames == [4, 3, 2, 1, 0] and directions == [-1.0, -1.0, -1.0, -1.0, 1.0]
+		and cat.action == "sit", "Settle in place in reverse order and face the guest")
+	Cat.prepare_walk(cat, .16, 20)
+	Cat.rest(cat, "pet", .08)
+	_check(cat.action == "stand" and Cat.frame_for(cat.action, cat.phase) == 1,
+		"Reversing an unfinished rise keeps the cat in the current transition")
+	Cat.rest(cat, "pet", .1)
+	_check(cat.action == "pet" and is_equal_approx(cat.phase, .02) and cat.pos == stopped,
+		"Start petting in place with just the remaining time after the interrupted rise")
+
+
+func _living_rooms() -> void:
+	const DT := 0.1
+	var floor_view = main.room_cats
+	var service = main.cafe_service
+	main.set_process(false)
+	floor_view.set_process(false)
+	main.switch_scene("house")
+	var starts := {}
+	var walked := {}
+	for cat in floor_view._visible_cats:
+		starts[cat.id] = cat.pos
+	var clock: float = service.clock
+	var pending := GameState.cafe_pending
+	# Advancing only the animation must never advance the business simulation.
+	for step in 300:
+		floor_view.advance(DT)
+		for cat in floor_view._visible_cats:
+			if cat.action == "walk" and cat.pos.distance_to(starts[cat.id]) > 30.0:
+				walked[cat.id] = true
+	_check(_room_ids() == [1, 3] and walked.has(1) and walked.has(3), "Both cats roam the cattery")
+	_check(service.clock == clock and GameState.cafe_pending == pending, "Animation has no independent service clock or income")
+
+	main.switch_scene("cafe")
+	if not _check(_room_ids() == [2], "Only the on-duty cat roams the cafe"):
+		return
+	var start: Vector2 = floor_view._visible_cats[0].pos
+	var income := int(service.totals.income)
+	var moved := false
+	var met := -1
+	var paid := false
+	for step in 900:
+		service.tick(DT)
+		floor_view.advance(DT)
+		var cat: Dictionary = floor_view._visible_cats[0]
+		if cat.action == "walk" and cat.pos.distance_to(start) > 30.0:
+			moved = true
+		for customer in service.customers:
+			var guest: Dictionary = floor_view._guests.get(customer.id, {})
+			if customer.id == met and customer.paid:
+				paid = true
+			if met >= 0 or guest.is_empty() or customer.state != "interacting" or customer.cat_id != cat.id:
+				continue
+			if cat.action == "pet" and guest.action == "pet" and cat.pos.distance_to(guest.pos) < 108.0:
+				met = customer.id
+				_check(guest.kind == customer.type, "Show the guest type from the actual visit")
+				main.switch_scene("house")
+				floor_view.advance(DT)
+				_check(floor_view._guests.is_empty() and _room_ids() == [1, 3], "Leave customers and the working cat in the cafe")
+				main.switch_scene("cafe")
+				floor_view.advance(DT)
+				_check(floor_view._guests.has(met) and _room_ids() == [2], "Resume the same visit after switching rooms")
+				main.begin_decor()
+				_check(not floor_view.visible and floor_view._guests.is_empty(), "Hide guests during furniture editing")
+				main._end_decor(false)
+				floor_view.advance(DT)
+				_check(floor_view._guests.get(met, {}).get("action") == "pet"
+					and floor_view._visible_cats[0].action == "pet", "Resume paired actions after cancelling decor")
+		if paid and moved:
+			break
+	_check(moved, "The working cat walks across the cafe")
+	_check(met >= 0, "The assigned cat and its customer animate petting together at close range")
+	var earnings := int(service.totals.income) - income
+	_check(paid and earnings > 0 and GameState.cafe_pending == pending + earnings,
+		"The guest checks out and only service payments increase pending income")
+
+	GameState.remove_from_cafe(GameState.cafe_slots.find(2))
+	service.refresh_configuration()
+	main.refresh_ui()
+	_check(_room_ids().is_empty(), "Clocking out immediately removes the last working cat")
+	pending = GameState.cafe_pending
+	for step in 200:
+		service.tick(DT)
+		floor_view.advance(DT)
+	_check(service.customers.is_empty() and floor_view._guests.is_empty() and GameState.cafe_pending == pending,
+		"Remaining guests leave the unstaffed cafe without extra sales")
+	main.switch_scene("house")
+	_check(_room_ids() == [1, 2, 3], "The off-duty cat rejoins the cattery")
+
+
 func _run() -> void:
 	GameState.settings = {"left": true, "right": true, "badges": true}
 	GameState.room_layouts.house = {"litter_box": [12, 4]}
@@ -345,3 +525,6 @@ func _run() -> void:
 	_check(GameState.coins == coins - 650 and GameState.cafe_level == 2 and GameState.cafe_slots.size() == 4
 		and main.cafe_service.seat_capacity() == 3, "Pay for one new shift slot and one seat")
 	await _close()
+	_room_navigation()
+	_cat_stride()
+	_living_rooms()

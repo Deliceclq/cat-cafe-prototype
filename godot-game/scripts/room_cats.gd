@@ -1,79 +1,354 @@
 extends Control
-## The panorama shows the actual roster. No independent cat data is saved here.
+## The panorama is a view of CafeService. Only that service can select a cat,
+## book a seat, complete a visit, or award coins. This layer owns visual paths.
 const Roster = preload("res://scripts/cat_roster.gd")
-const SIZE := Vector2(140, 142)
-const SPOTS := [
-	Vector2(1168, 977), Vector2(1008, 786), Vector2(1220, 766),
-	Vector2(972, 1000), Vector2(1300, 918), Vector2(803, 837), Vector2(1480, 772),
-	Vector2(681, 1000), Vector2(1614, 960), Vector2(520, 774), Vector2(1760, 800),
-	Vector2(398, 978), Vector2(1900, 988), Vector2(2032, 830)
-]
-var _visible_cats := []
-var _regions := {}
-var _previous := []
+const Cat = preload("res://scripts/cat_sprite.gd")
+const Guest = preload("res://scripts/guest_sprite.gd")
+const Paths = preload("res://scripts/room_paths.gd")
+const ICONS = preload("res://assets/ui/flat_hud/icons.png")
+const IconMap = preload("res://assets/ui/flat_hud/regions.gd")
+const CENTER := 1138.0
+const COUNTER := Vector2(1048, 643)
+const DOOR := Vector2(728, 1010)
+const SEATS := [Vector2(1198, 974), Vector2(1278, 808), Vector2(788, 932),
+	Vector2(1500, 1034), Vector2(622, 738), Vector2(1634, 768)]
+const CAFE_SPOTS := [Vector2(1275, 992), Vector2(990, 965), Vector2(1280, 810),
+	Vector2(783, 858), Vector2(1602, 878), Vector2(677, 1020)]
+const HOME_SPOTS := [Vector2(1024, 712), Vector2(1218, 908), Vector2(972, 970),
+	Vector2(1290, 505), Vector2(852, 566), Vector2(1441, 786)]
+const REST := ["sit", "groom", "sit", "doze"]
+
+var service
+var _room := ""
+var _nav := Paths.new()
+var _items: Array[Dictionary] = []
+var _visible_cats: Array[Dictionary] = []
+var _guests := {}
+var _pairs: Array[PackedVector2Array] = []
+var _coins: Array[Dictionary] = []
+var _time := 0.0
+var _rng := RandomNumberGenerator.new()
+var _join_visit := false
 
 func _ready() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
 	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_rng.seed = 11652
+	service.payment_received.connect(_payment)
+	visibility_changed.connect(func():
+		if not is_visible_in_tree():
+			_coins.clear()
+			_guests.clear()
+			_join_visit = true)
 
-func refresh(room: String, furniture: Array[Rect2]) -> void:
-	var owners := []
-	for cat in GameState.cats:
-		if bool(cat.at_cafe) == (room == "cafe") and not cat.get("treatment", false) and not cat.dispatching:
-			owners.append([int(cat.id), Roster.coat_for(cat)])
-	var stamp := [room, owners, furniture]
-	if stamp == _previous:
-		return
-	_previous = stamp
+func refresh(room: String, furniture: Array[Dictionary]) -> void:
+	if _room != room or _items != furniture:
+		var changed := _room != room
+		_room = room
+		_items = furniture
+		var obstacles: Array[Rect2] = []
+		for item in _items:
+			obstacles.append(item.footprint)
+		_nav.setup(room, obstacles)
+		_pairs.clear()
+		_guests.clear()
+		_coins.clear()
+		_join_visit = true
+		if changed:
+			_visible_cats.clear()
+		else:
+			for cat in _visible_cats:
+				cat.pos = _nav.nearest(cat.pos)
+				_stop(cat)
+				cat.partner = -1
+	if room == "cafe" and _pairs.size() != service.seat_capacity():
+		var booked: Array[Vector2] = []
+		_pairs.clear()
+		for i in service.seat_capacity():
+			var pair := _nav.pair_near(SEATS[i], -1 if i < 2 or i % 2 == 0 else 1, booked)
+			if pair.is_empty():
+				pair = _nav.pair_near(SEATS[i], -1, [])
+			booked.append_array(pair)
+			_pairs.append(pair)
+	var previous := {}
+	for actor in _visible_cats:
+		previous[actor.id] = actor
 	_visible_cats.clear()
-	var spots := SPOTS.duplicate()
-	if room == "house":
-		spots[0] = Vector2(1031, 700)
-		spots[1] = Vector2(1208, 887)
-		spots[2] = Vector2(997, 969)
-		spots[3] = Vector2(1275, 543)
-		spots[4] = Vector2(1066, 499)
-	# Prefer clear patches of floor. Moving a piece of furniture can displace
-	# a cat to another spot but never changes which room the cat belongs to.
-	for i in range(3, 19, 2):
-		spots.append(Vector2(130 + i * 92, 1090))
-	for cat in owners:
-		var best := 0
-		var least := INF
-		for i in spots.size():
-			var pos: Vector2 = spots[i]
-			var area := Rect2(pos - Vector2(SIZE.x*.5, SIZE.y), SIZE).grow(-10)
-			var overlap := 0.0
-			for item in furniture:
-				overlap += area.intersection(item).get_area()
-			for placed in _visible_cats:
-				overlap += area.intersection(placed.rect).get_area()
-			if overlap < least:
-				least = overlap
-				best = i
-			if least == 0.0:
-				break
-		if spots.is_empty():
-			break
-		var feet: Vector2 = spots.pop_at(best)
-		var coat: String = cat[1]
-		if not _regions.has(coat):
-			var part := AtlasTexture.new()
-			part.atlas = Roster.SHEET
-			part.region = Roster.REGIONS[coat]
-			part.filter_clip = true
-			_regions[coat] = part
-		_visible_cats.append({"id": cat[0], "texture": _regions[coat],
-			"rect": Rect2(feet - Vector2(SIZE.x*.5, SIZE.y), SIZE)})
-	_visible_cats.sort_custom(func(a,b): return a.rect.end.y < b.rect.end.y)
+	for data in GameState.cats:
+		if bool(data.at_cafe) != (room == "cafe") or data.get("treatment", false) or data.dispatching:
+			continue
+		var id := int(data.id)
+		var cat: Dictionary = previous.get(id, {})
+		if cat.is_empty():
+			var index := _visible_cats.size()
+			var spots := CAFE_SPOTS if room == "cafe" else HOME_SPOTS
+			var start: Vector2 = spots[index] if index < spots.size() else Vector2(350 + 121 * index, 928)
+			cat = _new_actor(id, _vacant(start), "sit")
+			cat.pause = 1.0 + fmod(index * 1.31, 2.8)
+			cat.turn = id * 2
+			cat.first_walk = index == 0 and room == "cafe"
+			cat.partner = -1
+		cat.coat = Roster.coat_for(data)
+		cat.unwell = bool(data.sick)
+		_visible_cats.append(cat)
 	queue_redraw()
 
-func _draw() -> void:
+func _new_actor(id: int, point: Vector2, action: String) -> Dictionary:
+	return {"id": id, "pos": point, "goal": point, "route": PackedVector2Array(),
+		"action": action, "phase": id * .71, "facing": 1.0, "mode": "", "pause": 0.0}
+
+func _vacant(preferred: Vector2) -> Vector2:
+	var result := _nav.nearest(preferred)
+	for tries in 16:
+		var occupied := false
+		for other in _visible_cats:
+			if _near(other.goal, result) or _near(other.pos, result):
+				occupied = true
+				break
+		if not occupied:
+			for guest in _guests.values():
+				if _near(guest.goal, result) or _near(guest.pos, result):
+					occupied = true
+					break
+		if not occupied:
+			break
+		result = _nav.nearest(preferred + Vector2(_rng.randf_range(-335,335),_rng.randf_range(-196,196)))
+	return result
+
+func _near(a: Vector2, b: Vector2) -> bool:
+	return absf(a.x - b.x) < 145 and absf(a.y - b.y) < 105
+
+func _stop(actor: Dictionary) -> void:
+	actor.route = PackedVector2Array()
+	actor.goal = actor.pos
+	actor.mode = ""
+
+func _target(actor: Dictionary, point: Vector2, mode: String) -> void:
+	if actor.mode == mode:
+		return
+	actor.mode = mode
+	actor.route = _nav.route(actor.pos, point)
+	actor.goal = actor.pos if actor.route.is_empty() else actor.route[-1]
+
+func _pose(actor: Dictionary, action: String, dt: float) -> void:
+	if actor.action != action:
+		actor.action = action
+		actor.phase = 0.0
+	actor.phase += dt
+
+func _zoom_at(pos: Vector2) -> float:
+	return clampf(.86 + (pos.y - 430) * .00026, .85, 1.03)
+
+func _move(actor: Dictionary, dt: float, speed: float) -> bool:
+	var path: PackedVector2Array = actor.route
+	if path.is_empty():
+		return false
+	var feline := actor.has("coat")
+	if feline:
+		dt = Cat.prepare_walk(actor, dt, path[0].x - actor.pos.x)
+		if dt <= 0.0:
+			return true
+	var distance := speed * dt
+	while not path.is_empty() and distance > 0:
+		var pos: Vector2 = actor.pos
+		var target := path[0]
+		if absf(target.x - pos.x) > 1.0:
+			actor.facing = signf(target.x - pos.x)
+		actor.pos = pos.move_toward(target, distance)
+		distance -= pos.distance_to(target)
+		if actor.pos == target:
+			path.remove_at(0)
+		else:
+			break
+	actor.route = path
+	var travelled := speed * dt - maxf(0, distance)
+	if feline:
+		Cat.step(actor, travelled, _zoom_at(actor.pos))
+	else:
+		_pose(actor, "walk", travelled / 149.0)
+	return true
+
+func _wander(cat: Dictionary, dt: float) -> void:
+	if cat.unwell:
+		if not cat.route.is_empty():
+			_stop(cat)
+		Cat.rest(cat, "doze", dt)
+		return
+	if _move(cat, dt, 86.0 + (cat.id % 3) * 6.0):
+		if cat.route.is_empty():
+			cat.turn += 1
+			cat.pause = _rng.randf_range(2.1, 4.0)
+			if _room == "cafe" and REST[cat.turn % 4] == "doze":
+				cat.turn += 1
+		return
+	cat.pause -= dt
+	if cat.pause <= 0:
+		# Small groups gravitate toward the middle of the initial viewport.
+		# A full room spreads out to use the whole floor.
+		var spread := 177.0 + maxi(0, _visible_cats.size() - 2) * 50
+		var target: Vector2 = cat.pos
+		for attempt in 7:
+			var y := _rng.randf_range(916, 1065) if _room == "cafe" else _rng.randf_range(555, 1010)
+			if _room == "cafe" and _rng.randf() < .27:
+				y = 824
+			target = _vacant(Vector2(CENTER + _rng.randf_range(-spread, spread), y))
+			if cat.pos.distance_to(target) > 145:
+				break
+		if cat.first_walk:
+			target = _vacant(Vector2(992, 941))
+			cat.first_walk = false
+		_target(cat, target, "roam%d" % cat.turn)
+		cat.pause = 1.0
+		if cat.route.is_empty():
+			cat.turn += 1
+	Cat.rest(cat, REST[cat.turn % 4], dt)
+
+func _sync_guests(dt: float) -> void:
+	var active := {}
+	var wait := 0
+	for customer in service.customers:
+		var id := int(customer.id)
+		var state: String = customer.state
+		active[id] = true
+		var guest: Dictionary = _guests.get(id, {})
+		var created := guest.is_empty()
+		if created:
+			guest = _new_actor(id, _nav.nearest(DOOR), "idle")
+			guest.kind = customer.type
+			_guests[id] = guest
+		var target := DOOR
+		var action := "idle"
+		var speed := 179.0
+		var mode := state
+		if int(customer.seat) >= 0:
+			var pair := _pairs[int(customer.seat)]
+			target = pair[0]
+			guest.cat_spot = pair[1]
+			mode = "seat%d" % customer.seat
+			if state == "consuming":
+				action = "drink"
+			if state == "watching" or state == "interacting":
+				speed = 260
+		elif state in ["entering", "waiting"]:
+			target = Vector2(910 - 136 * wait, 1030 - 121 * (wait % 2))
+			mode = "queue%d" % wait
+			wait += 1
+		elif state in ["checkout", "paying"]:
+			target = COUNTER
+			mode = "counter"
+			action = "pay" if state == "paying" else "idle"
+			speed = 254 if state == "checkout" else 355
+		elif state == "leaving":
+			speed = 242
+		_target(guest, target, mode)
+		if created and _join_visit and state != "entering":
+			guest.pos = guest.goal
+			guest.route = PackedVector2Array()
+		if not _move(guest, dt, speed):
+			if int(customer.seat) >= 0:
+				guest.facing = signf(guest.cat_spot.x - guest.pos.x)
+			# A petting pose continues across frames until the pair separates.
+			if state != "interacting" or guest.action != "pet":
+				_pose(guest, action, dt)
+		guest.state = state
+		guest.cat_id = int(customer.cat_id)
+	for key in _guests.keys():
+		if not active.has(key):
+			_guests.erase(key)
+
+func _visit(cat: Dictionary, dt: float) -> bool:
+	var actor: Dictionary = service.cat_actors.get(cat.id, {})
+	var guest: Dictionary = _guests.get(actor.get("customer_id", -1), {})
+	if guest.is_empty() or guest.cat_id != cat.id or guest.state not in ["watching", "interacting"]:
+		return false
+	if cat.partner != guest.id or _join_visit:
+		cat.partner = guest.id
+		cat.first_walk = false
+		_target(cat, guest.cat_spot, "visit%d" % guest.id)
+		if _join_visit and guest.state == "interacting":
+			cat.pos = cat.goal
+			cat.route = PackedVector2Array()
+	var speed := 159.0 if guest.state == "watching" else 227.0
+	if not _move(cat, dt, speed):
+		var together: bool = guest.state == "interacting" and guest.route.is_empty() and cat.pos.distance_to(guest.pos) < 108
+		Cat.rest(cat, "pet" if together else "sit", dt, signf(guest.goal.x - cat.pos.x))
+		if cat.action == "pet":
+			guest.facing = -cat.facing
+			_pose(guest, "pet", dt)
+	return true
+
+func _process(delta: float) -> void:
+	if is_visible_in_tree():
+		advance(minf(delta, .15))
+
+func advance(dt: float) -> void:
+	_time += dt
+	if _room == "cafe":
+		_sync_guests(dt)
 	for cat in _visible_cats:
-		var rect: Rect2 = cat.rect
-		draw_set_transform(Vector2(rect.get_center().x, rect.end.y - 13), 0.0, Vector2(1,.21))
-		for i in 5:
-			draw_circle(Vector2.ZERO, 60 - i * 5, Color("54261318"), true, -1, true)
-		draw_set_transform(Vector2.ZERO)
-		draw_texture_rect(cat.texture, rect, false)
+		if _room == "cafe" and _visit(cat, dt):
+			continue
+		if cat.partner >= 0:
+			_stop(cat)
+			cat.partner = -1
+			cat.turn += cat.turn % 2
+			cat.pause = .6
+		_wander(cat, dt)
+	_join_visit = false
+	while not _coins.is_empty() and _time - float(_coins.front().start) > 1.65:
+		_coins.pop_front()
+	queue_redraw()
+
+func _payment(amount: int, _tip: int, _point: Vector2) -> void:
+	if is_visible_in_tree() and _room == "cafe":
+		var origin := _nav.nearest(COUNTER)
+		for guest in _guests.values():
+			if guest.state == "paying":
+				origin = guest.pos
+				break
+		_coins.append({"start": _time, "pos": origin, "amount": amount})
+
+func _draw() -> void:
+	var queue: Array[Dictionary] = []
+	for item in _items:
+		queue.append({"depth": item.footprint.end.y, "object": item})
+	for guest in _guests.values():
+		queue.append({"depth": guest.pos.y + 1.0, "object": guest})
+	for cat in _visible_cats:
+		queue.append({"depth": cat.pos.y, "object": cat})
+	queue.sort_custom(func(a,b): return a.depth < b.depth)
+	for entry in queue:
+		var obj: Dictionary = entry.object
+		if obj.has("texture"):
+			draw_texture_rect(obj.texture, obj.rect, false)
+			continue
+		var pos: Vector2 = obj.pos
+		var zoom := _zoom_at(pos)
+		var feline := obj.has("coat")
+		_shadow(pos, (53 if feline else 42) * zoom)
+		if feline:
+			Cat.paint(self, pos, obj.coat, obj.action, obj.facing, obj.phase, zoom)
+			if obj.action == "pet":
+				var t := fposmod(obj.phase, 1.16) / 1.16
+				var center := pos + Vector2(-obj.facing * 18, -146 * zoom - 32 * t)
+				var r := 15 * sin(PI * t)
+				draw_texture_rect_region(ICONS, Rect2(center - Vector2.ONE * r, Vector2.ONE * r * 2),
+					IconMap.region("love"))
+		else:
+			Guest.paint(self, pos, obj.kind, obj.action, obj.facing, obj.phase, zoom)
+	for reward in _coins:
+		var age: float = _time - reward.start
+		var tint := Color(1, 1, 1, clampf((1.65 - age) * 2, 0, 1))
+		var origin: Vector2 = reward.pos - Vector2(52, 222 + age * 32)
+		draw_texture_rect_region(ICONS, Rect2(origin, Vector2(44,44)), IconMap.region("coin"), tint)
+		var value := "+%d" % reward.amount
+		var baseline := origin + Vector2(44, 33)
+		draw_string_outline(ThemeDB.fallback_font, baseline, value, HORIZONTAL_ALIGNMENT_LEFT, -1, 29, 7, Color("6a341b") * tint)
+		draw_string(ThemeDB.fallback_font, baseline, value, HORIZONTAL_ALIGNMENT_LEFT, -1, 29, Color("ffef9e") * tint)
+
+func _shadow(pos: Vector2, radius: float) -> void:
+	draw_set_transform(pos - Vector2(0, 5), 0.0, Vector2(1,.23))
+	for i in 4:
+		draw_circle(Vector2.ZERO, radius - i * 5, Color("54261315"), true, -1, true)
+	draw_set_transform(Vector2.ZERO)

@@ -5,7 +5,12 @@ signal economy_changed
 
 const SceneView = preload("res://scripts/cafe_scene.gd")
 const Customer = preload("res://scripts/cafe_customer.gd")
+const Flat = preload("res://scripts/flat_ui.gd")
+const Roster = preload("res://scripts/cat_roster.gd")
 var service
+var balance_label: Label
+var modal_icon: TextureRect
+var modal_scroll: ScrollContainer
 var auto_show_report := true
 var status_label: Label
 var promotion_button: Button
@@ -28,23 +33,50 @@ var modal_content: VBoxContainer
 var poll: float = 0.0
 
 func _ready() -> void:
-	size = Vector2(720, 980)
-	var background := ColorRect.new()
-	background.color = Color("#f9f4eb")
-	background.size = size
-	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(background)
-	status_label = label("猫咖准备中", Vector2(24, 10), Vector2(490, 45), 25)
-	toggle_button = control_button("营业中", Vector2(548, 6), Vector2(148, 64), func() -> void:
+	position = Vector2.ZERO
+	size = Vector2(720, 1280)
+	_plate(Rect2(Vector2.ZERO, size), Flat.PAPER)
+	_art(Flat.icon("underline"), Rect2(235, 4, 250, 180))
+	var title := label("猫咖营业", Vector2(222, 22), Vector2(276, 78), 43)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.add_theme_font_override("font", Flat.display_font())
+	_art(Flat.icon("coin"), Rect2(517, 36, 58, 58))
+	balance_label = label("", Vector2(578, 28), Vector2(128, 74), 28)
+	_build_controls()
+	scene_view = SceneView.new()
+	scene_view.name = "CafeScene"
+	scene_view.service = service
+	scene_view.position = Vector2(20, 346)
+	scene_view.size = Vector2(680, 600)
+	scene_view.cat_selected.connect(show_cat)
+	scene_view.guest_selected.connect(show_guest)
+	add_child(scene_view)
+	shift_message = label("", Vector2(62, 744), Vector2(596, 52), 22)
+	shift_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	shift_message.add_theme_stylebox_override("normal", Flat.box(Flat.PAPER, 26))
+	shift_button = control_button("", Vector2(144, 808), Vector2(432, 76), _quick_shift, Flat.YELLOW)
+	shift_button.name = "CafeQuickShift"
+	_build_footer()
+	_build_modal()
+	refresh()
+	if auto_show_report and bool(service.store.cafe_operation.get("report_unread", false)) and not service.active_cats().is_empty():
+		show_report()
+		service.store.cafe_operation["report_unread"] = false
+		service.store.save_game()
+
+func _build_controls() -> void:
+	_art(Flat.icon("to_cafe"), Rect2(24, 112, 64, 64))
+	status_label = label("猫咖准备中", Vector2(98, 111), Vector2(436, 66), 24)
+	toggle_button = control_button("营业中", Vector2(548, 110), Vector2(148, 66), func() -> void:
 		var opened: bool = service.toggle_open()
 		notice.emit("开始接待客人" if opened else "暂停迎客，店内客人会完成消费后离场")
 		economy_changed.emit()
-		refresh())
+		refresh(), Flat.MINT)
 	toggle_button.name = "CafeToggle"
 	menu_select = OptionButton.new()
 	menu_select.name = "CafeMenu"
-	menu_select.position = Vector2(24, 79)
-	menu_select.size = Vector2(272, 60)
+	menu_select.position = Vector2(24, 190)
+	menu_select.size = Vector2(222, 64)
 	for key in service.MENUS:
 		menu_select.add_item(String(service.MENUS[key]["label"]))
 	add_child(menu_select)
@@ -53,80 +85,48 @@ func _ready() -> void:
 		service.set_menu(key)
 		notice.emit(service.MENUS[key]["description"])
 		refresh())
-	_style_button(menu_select)
-	promotion_button = control_button("宣传活动", Vector2(310, 79), Vector2(218, 60), show_promotions)
+	_style_menu()
+	promotion_button = control_button("宣传活动", Vector2(258, 190), Vector2(244, 64), show_promotions)
 	promotion_button.name = "CafePromotion"
-	var report_button := control_button("营业报告", Vector2(542, 79), Vector2(154, 60), show_report)
+	_button_icon(promotion_button, Flat.icon("promo"), 48)
+	var report_button := control_button("营业报告", Vector2(514, 190), Vector2(182, 64), show_report)
 	report_button.name = "CafeReport"
-	var stat_keys := ["visitors", "served", "satisfaction", "tips"]
+	_button_icon(report_button, Flat.icon("report"), 48)
+	var keys := ["visitors", "served", "satisfaction", "tips"]
 	var titles := ["今日到店", "完成接待", "满意度", "今日小费"]
 	for index in 4:
-		var card := PanelContainer.new()
-		card.position = Vector2(24 + index * 172, 150)
-		card.size = Vector2(156, 72)
-		var card_style := panel_style("#fffaf0")
-		card_style.content_margin_left = 0
-		card_style.content_margin_right = 0
-		card_style.content_margin_top = 0
-		card_style.content_margin_bottom = 0
-		card.add_theme_stylebox_override("panel", card_style)
-		add_child(card)
-		var title := Label.new()
-		title.text = titles[index]
-		title.position = Vector2(12, 3)
-		title.add_theme_font_size_override("font_size", 18)
-		title.add_theme_color_override("font_color", Color("#9b8a73"))
-		# A plain Control inside the panel keeps the two labels from overlapping.
-		var holder := Control.new()
-		holder.custom_minimum_size = Vector2(156, 72)
-		card.add_child(holder)
-		holder.add_child(title)
-		var value := Label.new()
-		value.position = Vector2(12, 27)
-		value.add_theme_font_size_override("font_size", 29)
-		value.add_theme_color_override("font_color", Color("#768269"))
-		holder.add_child(value)
-		stat_labels[stat_keys[index]] = value
-	scene_view = SceneView.new()
-	scene_view.name = "CafeScene"
-	scene_view.service = service
-	scene_view.position = Vector2(16, 232)
-	scene_view.size = Vector2(688, 550)
-	scene_view.cat_selected.connect(show_cat)
-	scene_view.guest_selected.connect(show_guest)
-	add_child(scene_view)
-	shift_message = label("", Vector2(66, 605), Vector2(588, 48), 22)
-	shift_message.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	shift_message.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	shift_message.add_theme_color_override("font_color", Color("#69462e"))
-	shift_button = control_button("", Vector2(180, 654), Vector2(360, 76), _quick_shift)
-	shift_button.name = "CafeQuickShift"
-	shift_button.add_theme_font_size_override("font_size", 25)
-	for style in ["normal", "hover", "pressed", "hover_pressed"]:
-		shift_button.add_theme_stylebox_override(style, panel_style("#51745e" if style == "normal" else "#425f4d"))
-	_button_colors(shift_button, "#fffaf0")
-	roster_title = label("", Vector2(24, 786), Vector2(670, 30), 19)
+		var x := 18 + index * 171
+		if index > 0:
+			_plate(Rect2(x, 278, 2, 43), "e5d9c6")
+		var title := label(titles[index], Vector2(x, 261), Vector2(171, 32), 20, Flat.MUTED)
+		title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		var value := label("", Vector2(x, 290), Vector2(171, 45), 31)
+		value.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		stat_labels[keys[index]] = value
+
+func _build_footer() -> void:
+	_art(Flat.icon("income"), Rect2(32, 964, 87, 87))
+	pending_label = label("", Vector2(136, 966), Vector2(308, 80), 28)
+	collect_button = control_button("收取金币", Vector2(460, 965), Vector2(234, 82), func() -> void:
+		var amount: int = service.store.collect_income()
+		notice.emit("收取了 %d 金币" % amount if amount > 0 else "还没有可收取的收益")
+		economy_changed.emit()
+		refresh(), Flat.YELLOW)
+	collect_button.name = "CafeCollect"
+	collect_button.add_theme_font_size_override("font_size", 29)
+	_plate(Rect2(0, 1068, 720, 212), Flat.SOFT, 42)
+	_plate(Rect2(0, 1238, 720, 42), Flat.SOFT)
+	_art(Flat.icon("shift"), Rect2(29, 1073, 58, 58))
+	roster_title = label("", Vector2(94, 1078), Vector2(604, 50), 22)
 	var scroll := ScrollContainer.new()
-	scroll.position = Vector2(24, 824)
-	scroll.size = Vector2(672, 86)
+	scroll.position = Vector2(24, 1138)
+	scroll.size = Vector2(672, 116)
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	add_child(scroll)
 	roster = HBoxContainer.new()
 	roster.add_theme_constant_override("separation", 12)
 	scroll.add_child(roster)
-	pending_label = label("待收取 0 金币", Vector2(24, 923), Vector2(422, 48), 25)
-	collect_button = control_button("收取金币", Vector2(472, 918), Vector2(224, 64), func() -> void:
-		var amount: int = service.store.collect_income()
-		notice.emit("收取了 %d 金币" % amount if amount > 0 else "还没有可收取的收益")
-		economy_changed.emit()
-		refresh())
-	collect_button.name = "CafeCollect"
-	_build_modal()
-	refresh()
-	if auto_show_report and bool(service.store.cafe_operation.get("report_unread", false)) and not service.active_cats().is_empty():
-		show_report()
-		service.store.cafe_operation["report_unread"] = false
-		service.store.save_game()
 
 func _process(delta: float) -> void:
 	poll += delta
@@ -134,48 +134,81 @@ func _process(delta: float) -> void:
 		poll = 0.0
 		refresh()
 
-static func panel_style(color: String) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(color)
-	style.border_color = Color("#e7d9c1")
-	style.set_border_width_all(1)
-	style.set_corner_radius_all(16)
-	style.content_margin_left = 14
-	style.content_margin_right = 14
-	style.content_margin_top = 12
-	style.content_margin_bottom = 12
-	return style
+func _style_menu() -> void:
+	Flat.skin(menu_select, Flat.SOFT, 23)
+	menu_select.add_theme_color_override("font_hover_color", Color(Flat.INK))
+	menu_select.add_theme_color_override("font_focus_color", Color(Flat.INK))
+	menu_select.add_theme_constant_override("modulate_arrow", 1)
+	# OptionButton manages its own item icons, so keep the menu badge separate.
+	menu_select.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_art(Flat.icon("menu"), Rect2(35, 197, 50, 50))
+	var popup := menu_select.get_popup()
+	var panel := Flat.box(Flat.PAPER, 24, "eadfc9", 2)
+	panel.set_content_margin_all(16)
+	popup.add_theme_stylebox_override("panel", panel)
+	popup.add_theme_stylebox_override("hover", Flat.box(Flat.MINT, 18))
+	popup.add_theme_constant_override("v_separation", 32)
+	popup.add_theme_font_override("font", Flat.font())
+	popup.add_theme_font_size_override("font_size", 24)
+	popup.add_theme_color_override("font_color", Color(Flat.INK))
+	popup.add_theme_color_override("font_hover_color", Color(Flat.INK))
 
-func _style_button(node: BaseButton) -> void:
-	node.add_theme_stylebox_override("normal", panel_style("#edeeda"))
-	node.add_theme_stylebox_override("hover", panel_style("#e3e9d5"))
-	node.add_theme_stylebox_override("pressed", panel_style("#d9e4cc"))
-	node.add_theme_stylebox_override("disabled", panel_style("#eee9df"))
-	node.add_theme_font_size_override("font_size", 21)
-	_button_colors(node, "#53654b")
-	node.add_theme_color_override("font_disabled_color", Color("#aaa292"))
+func _plate(area: Rect2, fill: String, radius := 0) -> void:
+	var node := Panel.new()
+	node.position = area.position
+	node.size = area.size
+	node.mouse_filter = MOUSE_FILTER_IGNORE
+	node.add_theme_stylebox_override("panel", Flat.box(fill, radius))
+	add_child(node)
 
-func _button_colors(node: BaseButton, color: String) -> void:
-	for key in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
-		node.add_theme_color_override(key, Color(color))
+func _art(texture: Texture2D, area: Rect2) -> void:
+	var node := TextureRect.new()
+	node.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	node.texture = texture
+	node.position = area.position
+	node.size = area.size
+	node.mouse_filter = MOUSE_FILTER_IGNORE
+	node.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	add_child(node)
 
-func label(text: String, position: Vector2, dimensions: Vector2, font_size: int = 22) -> Label:
+func _portrait(cat: Dictionary) -> Texture2D:
+	var art := AtlasTexture.new()
+	art.atlas = Roster.SHEET
+	art.region = Roster.REGIONS[Roster.coat_for(cat)]
+	art.filter_clip = true
+	return art
+
+func _button_icon(button: Button, texture: Texture2D, width: int) -> void:
+	button.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	button.icon = texture
+	button.expand_icon = true
+	button.add_theme_constant_override("icon_max_width", width)
+	button.add_theme_constant_override("h_separation", 6)
+	button.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+
+func label(text: String, position: Vector2, dimensions: Vector2, font_size := 22, color := Flat.INK) -> Label:
 	var node := Label.new()
 	node.text = text
 	node.position = position
 	node.size = dimensions
+	node.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	node.clip_text = true
+	node.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	node.add_theme_font_override("font", Flat.font())
 	node.add_theme_font_size_override("font_size", font_size)
-	node.add_theme_color_override("font_color", Color("#796c59"))
+	node.add_theme_color_override("font_color", Color(color))
 	node.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(node)
 	return node
 
-func control_button(text: String, position: Vector2, dimensions: Vector2, action: Callable) -> Button:
+func control_button(text: String, position: Vector2, dimensions: Vector2, action: Callable, fill := Flat.SOFT) -> Button:
 	var node := Button.new()
 	node.text = text
 	node.position = position
 	node.size = dimensions
-	_style_button(node)
+	node.clip_text = true
+	node.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	Flat.skin(node, fill, 23, int(dimensions.y * .5))
 	node.pressed.connect(action)
 	add_child(node)
 	return node
@@ -203,6 +236,8 @@ func refresh() -> void:
 	promotion_button.disabled = (not is_open or working.is_empty()) and service.promotion_definition().is_empty()
 	for key in stat_labels:
 		stat_labels[key].text = "%d%%" % int(summary[key]) if key == "satisfaction" else str(int(summary[key]))
+	balance_label.text = str(service.store.coins)
+	balance_label.add_theme_font_size_override("font_size", 22 if balance_label.text.length() > 7 else 28)
 	pending_label.text = "待收取 %d 金币" % int(service.store.cafe_pending)
 	collect_button.disabled = int(service.store.cafe_pending) <= 0
 	var hungry := working.any(func(cat: Dictionary) -> bool: return int(cat.satiety) < 15)
@@ -223,9 +258,13 @@ func refresh() -> void:
 			var cat_id := int(cat.get("id", -1))
 			var node := Button.new()
 			node.name = "CafeSlot%d" % index
-			node.text = "%s · %s" % [cat.get("name", ""), cat.get("quality", "")] if not cat.is_empty() else "＋ 安排猫咪"
-			node.custom_minimum_size = Vector2(206, 78)
-			_style_button(node)
+			node.text = "%s\n%s" % [cat.name, cat.quality] if not cat.is_empty() else "安排猫咪"
+			node.custom_minimum_size = Vector2(216, 102)
+			node.mouse_filter = MOUSE_FILTER_PASS
+			node.clip_text = true
+			node.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+			Flat.skin(node, Flat.PAPER, 22, 42)
+			_button_icon(node, _portrait(cat) if not cat.is_empty() else Flat.icon("plus"), 84 if not cat.is_empty() else 48)
 			if not cat.is_empty():
 				node.pressed.connect(func() -> void: show_cat(cat_id))
 			else:
@@ -272,63 +311,100 @@ func _assign(id: int, slot: int, treat: bool) -> void:
 func _build_modal() -> void:
 	modal = PanelContainer.new()
 	modal.name = "CafeModal"
-	modal.position = Vector2(14, 0)
-	modal.size = Vector2(692, 984)
-	modal.add_theme_stylebox_override("panel", panel_style("#fffaf1"))
+	modal.position = Vector2(0, 106)
+	modal.size = Vector2(720, 1174)
+	var paper := Flat.box(Flat.PAPER, 0)
+	paper.set_content_margin_all(36)
+	paper.content_margin_top = 12
+	modal.add_theme_stylebox_override("panel", paper)
 	modal.visible = false
 	modal.z_index = 30
 	add_child(modal)
 	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 15)
+	column.add_theme_constant_override("separation", 22)
 	modal.add_child(column)
+	var header := TextureRect.new()
+	header.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	header.texture = Flat.banner(3)
+	header.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	header.custom_minimum_size.y = 158
+	column.add_child(header)
+	modal_icon = TextureRect.new()
+	modal_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	modal_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	modal_icon.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	modal_icon.position = Vector2(22, 39)
+	modal_icon.size = Vector2(92, 92)
+	header.add_child(modal_icon)
 	modal_title = Label.new()
-	modal_title.add_theme_font_size_override("font_size", 29)
-	modal_title.add_theme_color_override("font_color", Color("#756249"))
-	column.add_child(modal_title)
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	column.add_child(scroll)
+	modal_title.clip_text = true
+	modal_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	modal_title.position = Vector2(118, 44)
+	modal_title.size = Vector2(364, 72)
+	modal_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	modal_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	modal_title.add_theme_font_override("font", Flat.display_font())
+	modal_title.add_theme_font_size_override("font_size", 36)
+	modal_title.add_theme_color_override("font_color", Color(Flat.INK))
+	header.add_child(modal_title)
+	modal_scroll = ScrollContainer.new()
+	modal_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	modal_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	column.add_child(modal_scroll)
 	modal_content = VBoxContainer.new()
 	modal_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	modal_content.add_theme_constant_override("separation", 14)
-	scroll.add_child(modal_content)
+	modal_content.add_theme_constant_override("separation", 18)
+	modal_scroll.add_child(modal_content)
 	var close := Button.new()
 	close.name = "CafeModalClose"
 	close.text = "返回猫咖"
-	close.custom_minimum_size.y = 76
-	_style_button(close)
-	close.pressed.connect(func() -> void: modal.hide())
+	close.custom_minimum_size.y = 84
+	Flat.skin(close, Flat.INK, 27, 42, Flat.PAPER)
+	close.pressed.connect(modal.hide)
 	column.add_child(close)
 
-func _open(title: String) -> void:
+func _open(title: String, texture: Texture2D) -> void:
 	for child in modal_content.get_children():
 		modal_content.remove_child(child)
 		child.queue_free()
 	modal_title.text = title
+	modal_title.add_theme_font_size_override("font_size", 28 if title.length() > 10 else 36)
+	modal_icon.texture = texture
+	modal_scroll.scroll_vertical = 0
 	modal.show()
 
-func _line(text: String, color: String = "#84745f") -> Label:
+func _line(text: String, color := Flat.MUTED) -> Label:
 	var node := Label.new()
 	node.text = text
 	node.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	node.add_theme_font_override("font", Flat.font())
 	node.add_theme_font_size_override("font_size", 23)
+	node.add_theme_constant_override("line_spacing", 6)
 	node.add_theme_color_override("font_color", Color(color))
 	modal_content.add_child(node)
 	return node
 
-func _action(text: String, action: Callable, node_name: String = "") -> Button:
+func _section(text: String) -> void:
+	var title := _line(text, Flat.INK)
+	title.add_theme_font_size_override("font_size", 26)
+	var style := Flat.box(Flat.SOFT, 26)
+	style.set_content_margin_all(10)
+	style.content_margin_left = 22
+	title.add_theme_stylebox_override("normal", style)
+
+func _action(text: String, action: Callable, node_name: String, fill := Flat.MINT) -> Button:
 	var node := Button.new()
-	if not node_name.is_empty():
-		node.name = node_name
+	node.name = node_name
 	node.text = text
-	node.custom_minimum_size.y = 80
-	_style_button(node)
+	node.custom_minimum_size.y = 86
+	node.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	Flat.skin(node, fill, 24, 40)
 	node.pressed.connect(action)
 	modal_content.add_child(node)
 	return node
 
 func show_assignment(slot: int) -> void:
-	_open("安排营业猫咪")
+	_open("安排营业猫咪", Flat.icon("shift"))
 	_line("猫咪上岗后会主动接近客人。免费治疗会使用治疗室的加速功能，康复后立即上岗。")
 	for cat in service.store.cats:
 		var id := int(cat["id"])
@@ -340,22 +416,25 @@ func show_assignment(slot: int) -> void:
 		elif reason == "生病":
 			action = "生病 · 治疗室已满"
 		var node := _action("%s · %s · %s" % [cat.name, cat.quality, action], _assign.bind(id, slot, treat), "CafeAssign%d" % id)
+		_button_icon(node, _portrait(cat), 76)
 		node.disabled = slot < 0 or (not reason.is_empty() and not treat)
 
 func show_cat(id: int) -> void:
 	var cat: Dictionary = service.store.get_cat(id)
 	if cat.is_empty():
 		return
-	_open("%s · 营业猫咪" % cat["name"])
-	_line("品质：%s\n健康：%d   心情：%d   饱腹：%d\n亲密度：%d   疲劳：%d   房间清洁：%d" % [
-		cat["quality"], int(cat["health"]), int(cat["mood"]), int(cat["satiety"]), int(cat["bond"]),
-		int(cat.get("cafe_fatigue", 0)), service.store.room_cleanliness])
-	_line("猫窝越舒适，恢复疲劳越快。猫爬架提高互动评价；窗台吸引拍照客人，绿植改善满意度。")
+	_open("%s · 营业猫咪" % cat["name"], _portrait(cat))
+	_section("%s   ·   %s" % [cat.breed, cat.quality])
+	_line("健康   %d      心情   %d      饱腹   %d\n亲密度   %d      疲劳   %d      房间清洁   %d" % [
+		int(cat["health"]), int(cat["mood"]), int(cat["satiety"]), int(cat["bond"]),
+		int(cat.get("cafe_fatigue", 0)), service.store.room_cleanliness], Flat.INK)
+	_line("猫窝越舒适，疲劳恢复越快。猫爬架提高互动评价，窗台吸引拍照客人，绿植改善满意度。")
 	if bool(cat.get("at_cafe", false)):
 		var feed := _action("喂食 · 消耗 1 份猫粮", func() -> void:
 			if service.store.feed(id):
 				economy_changed.emit()
-				show_cat(id), "CafeFeed")
+				show_cat(id), "CafeFeed", Flat.YELLOW)
+		_button_icon(feed, Flat.icon("bowl"), 60)
 		feed.disabled = service.store.food_stock < 1 or int(cat.satiety) >= 100
 		if service.store.room_cleanliness < 20:
 			var cost: int = service.store.cleaning_cost()
@@ -363,6 +442,7 @@ func show_cat(id: int) -> void:
 				if service.store.clean_room():
 					economy_changed.emit()
 					show_cat(id), "CafeClean")
+			_button_icon(clean, Flat.icon("clean"), 60)
 			clean.disabled = service.store.coins < cost
 		_action("撤下猫咖", func() -> void:
 			var slot: int = service.store.cafe_slots.find(id)
@@ -371,26 +451,28 @@ func show_cat(id: int) -> void:
 			service.refresh_configuration()
 			modal.hide()
 			economy_changed.emit()
-			refresh(), "CafeRemoveCat")
+			refresh(), "CafeRemoveCat", "ffd8c9")
 
 func show_guest(id: int) -> void:
 	for customer in service.customers:
 		if int(customer["id"]) != id:
 			continue
-		_open(String(customer["name"]))
-		_line("当前活动：%s\n等待时间：%d 秒\n本次菜单：%s" % [
-			Customer.STATE_LABELS[customer["state"]], int(customer["waited"]),
-			service.MENUS[customer["menu"]]["label"]])
+		_open(String(customer["name"]), Flat.icon("to_cafe"))
+		_section(Customer.STATE_LABELS[customer["state"]])
+		_line("等待时间   %d 秒\n本次菜单   %s" % [int(customer["waited"]),
+			service.MENUS[customer["menu"]]["label"]], Flat.INK)
 		_line("客人会自行找座位、和猫咪互动、享用甜点并到收银台结账。")
 		return
 
 func show_promotions() -> void:
-	_open("猫咖宣传")
-	_line("每次活动持续 10 分钟，离线期间也会按实际剩余时长计算。同一时间只能开启一个活动。")
+	_open("猫咖宣传", Flat.icon("promo"))
+	_line("每次活动持续 10 分钟，离线期间按剩余时长计算。同一时间只能开启一个活动。")
 	var active: Dictionary = service.promotion_definition()
-	_line(service.promotion_label())
+	if not active.is_empty():
+		_section(service.promotion_label())
 	for key in service.PROMOTIONS:
 		var promotion: Dictionary = service.PROMOTIONS[key]
+		_line("客流 +%d%%    ·    评价 +%d" % [roundi((float(promotion.demand) - 1.0) * 100), int(promotion.satisfaction)], Flat.INK)
 		var node := _action("%s · %d 金币" % [promotion["label"], int(promotion["cost"])], func() -> void:
 			if service.start_promotion(key):
 				notice.emit("宣传活动已开始")
@@ -400,17 +482,17 @@ func show_promotions() -> void:
 		node.disabled = not active.is_empty() or service.store.coins < int(promotion["cost"])
 
 func show_report() -> void:
-	_open("猫咖营业报告")
+	_open("猫咖营业报告", Flat.icon("report"))
 	var daily: Dictionary = service.daily
-	_line("今日经营", "#73836a")
-	_line("到店 %d 人 · 接待 %d 人 · 离开 %d 人\n菜单收入 %d 金币\n小费 %d 金币\n累计营业收入 %d 金币\n当前满意度 %d%%\n待收取 %d 金币" % [
+	_section("今日经营    ·    收入 %d 金币" % int(daily.income))
+	_line("到店 %d 人    接待 %d 人    离开 %d 人\n菜单收入 %d 金币    小费 %d 金币\n满意度 %d%%    待收取 %d 金币" % [
 		int(daily["visitors"]), int(daily["served"]), int(daily["lost"]), int(daily["sales"]),
-		int(daily["tips"]), int(daily["income"]), int(service.store.cafe_operation["satisfaction"]), int(service.store.cafe_pending)])
+		int(daily["tips"]), int(service.store.cafe_operation["satisfaction"]), int(service.store.cafe_pending)], Flat.INK)
 	var report: Dictionary = service.store.cafe_operation["last_report"]
 	if report.is_empty():
 		_line("暂无离线记录。下次回来时，会按相同的客流和消费规则结算。")
 	else:
-		_line("上次离线经营", "#73836a")
+		_section("上次离线经营")
 		var income := int(report.get("income", 0))
 		var tips := int(report.get("tips", 0))
 		_line("离线 %d 分钟 · 接待 %d 人\n菜单收入 %d 金币 · 小费 %d 金币\n新增收益 %d 金币" % [
@@ -419,5 +501,5 @@ func show_report() -> void:
 			_line("满意度 %d%% → %d%%" % [int(report.satisfaction_before), int(report.satisfaction_after)])
 		if bool(report.get("capped", false)):
 			_line("离线超过 12 小时，收益已按 12 小时封顶。")
-	_line("家具效果", "#73836a")
-	_line("咖啡桌：提高客流与消费\n猫爬架：提高猫咪互动评价\n猫窝：加快疲劳恢复\n窗台：吸引拍照客人\n绿植：提高客流与环境评价")
+	_section("家具效果")
+	_line("咖啡桌   提高客流与消费\n猫爬架   提高猫咪互动评价\n猫窝       加快疲劳恢复\n窗台       吸引拍照客人\n绿植       提高客流与环境评价")

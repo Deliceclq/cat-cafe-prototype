@@ -112,71 +112,9 @@ add('portrait',148,150,
   d('M9 19 L16 24 M20 9 L24 16 M34 6 L35 11','-','fffcdb',7)+
   d('M9 19 L16 24 M20 9 L24 16 M34 6 L35 11','-','ffbb25',4.2));
 
-// Sitters are drawn at 148 x 150 and share a warm ink outline.
-function sitter(id, colors, tilt, look, tailLeft) {
-  const [light, dark, mark, eye] = colors.split(' ');
-  const line='2d1b14', pale='fff5e5', coat='@coat'+id;
-  gradient('coat'+id, light+' '+dark,true);
-  const front = 'M50 58 C44 69 30 90 31 108 C31 129 46 135 74 135 Q116 136 117 110 Q119 89 98 55Z';
-  const face = 'M42 31 Q42 15 46 7 C48 3 58 12 64 17 Q74 14 85 17 C92 11 99 3 102 8 Q106 15 106 32 C119 60 95 69 74 70 C51 69 30 59 42 31Z';
-  const bib = 'M49 56 C47 75 65 78 65 95 L68 91 Q68 104 73 111 Q77 96 82 91 Q84 79 96 74 L100 56Z';
-  const fluffy = id==='coon' || id==='rag';
-  const tailShape = fluffy
-    ? 'M45 110 Q26 118 21 99 C15 87 3 92 4 106 L7 104 Q3 117 16 124 L12 124 Q24 135 53 128Z'
-    : 'M45 115 Q22 122 17 107 C13 97 2 99 4 110 C6 125 23 132 53 128Z';
-  const t = d(tailShape,id==='siam'||id==='rag'?mark:coat,line,1.5);
-  const tail = t+(id==='orange'||id==='brit'?d('M18 109 Q15 115 9 117 L12 121 Q20 120 22 114 M29 116 Q26 123 22 126 L28 127 Q34 123 34 117',mark):'');
-  const headStripe = d('M61 18 Q64 17 67 17 Q72 29 68 29 Q65 28 61 18 M70 17 Q72 16 76 16 Q79 28 75 27 Q72 27 70 17 M79 17 L85 18 Q87 27 84 27 Q81 26 79 17',mark);
-  const black = id==='tux';
-  const white = ['tux','rag','calico'].includes(id);
-  const tabby = ['orange','gold','brit','coon'].includes(id);
-  const fur = tabby ? d('M39 84 Q49 89 48 93 Q45 96 37 89 M35 96 Q48 101 47 105 Q45 107 34 101 M112 91 Q102 99 104 102 Q106 103 114 98',mark) :
-    id==='calico' ? d('M43 74 Q37 87 33 99 Q50 103 55 92 Q61 80 43 74','e48339')+d('M112 87 Q104 88 99 103 Q96 121 111 123 Q121 112 112 87','51443c') : '';
-  const ruff = d('M47 54 Q44 69 35 77 L43 76 Q40 83 35 87 Q46 88 51 85 L53 89 Q62 88 66 96 L68 92 L75 100 L83 91 L84 94 Q88 85 97 86 L96 82 L112 87 L105 76 L113 78 Q106 70 101 54Z',
-    id==='rag'?pale:'c99772',line,1.3);
-  const points = d('M54 115 Q63 119 73 114 L74 131 L57 131Z M75 115 Q81 120 95 113 L92 131 L75 131Z',mark);
-  const body = d(front,coat,line,1.5)+fur+(white?d(bib,pale):'')+(fluffy?ruff:'')+(id==='siam'?points:'')+
-    d('M52 103 L57 130 M72 105 L73 131 M76 105 L75 131 M97 102 L92 129','-',black?'8e7f70':line,1.15)+
-    d('M45 121 Q36 105 42 96 M105 120 Q112 102 108 98','-',mark,1.3,.55);
-  const eyes = mirror(74,e(60,39,8.6,8.4,eye,black?'261711':line,1.1))+
-    [60,88].map(x=>e(x+look,39,4.8,5.7,'211818')+c(x+look+2.4,36,.75,'fffae9',null,0,.77)).join('');
-  const whiskers=mirror(74,d('M54 49 Q42 47 30 48 M54 52 Q42 53 29 56 M55 55 L39 63','-',line,1.02));
-  const socks = mirror(74,d('M41 132 Q41 126 49 126 Q57 126 58 132 Q55 138 46 136 Q41 135 41 132','@chest',line,1.25)+
-    d('M55 133 Q54 126 63 126 Q73 125 74 133 C75 141 56 140 55 133','@chest',line,1.25)+
-    d('M61 133 L62 137 M68 134 L68 137 M48 133 L48 135','-','b38a72',.9));
-  let patch='';
-  if(tabby) patch+=headStripe+mirror(74,d('M41 45 L48 47 L41 48 M43 51 L50 53 L45 54',mark));
-  if(white) patch+=d('M42 52 Q67 53 74 27 Q81 52 106 52 Q99 68 74 68 Q49 68 42 52',pale);
-  if(black) patch+=d('M43 54 Q53 58 74 51 Q95 58 105 54 Q99 72 74 73 Q49 72 43 54',pale);
-  if(id==='calico') patch+=d('M44 31 L47 8 Q53 8 64 19 L71 17 Q73 45 42 49 Q39 43 44 31','534237')+d('M81 18 L85 18 Q94 11 100 8 Q104 14 105 32 Q110 42 106 48 Q83 51 81 18','e57f33');
-  if(id==='siam'||id==='rag') {
-    patch+=mirror(74,d('M43 31 Q43 17 47 7 Q51 7 64 18 Q49 20 43 31',mark));
-    patch+=id==='siam'?d('M49 43 Q50 29 67 30 Q74 34 81 30 Q99 29 100 43 C101 52 81 63 74 63 C64 63 48 53 49 43',mark):mirror(74,d('M43 32 Q52 19 68 19 Q73 34 62 45 Q51 53 42 48 Q40 41 43 32',mark));
-  }
-  if(id==='gold'||id==='coon') patch+=e(74,51,12,8,pale,null,0,.85);
-  const muzzle=d('M71 46 Q74 45 77 46 L74 49Z',id==='siam'?'f2a798':'9e5240',line,.9)+
-    d('M74 49 L74 51 M70.5 53 L74 51 L77.5 53','-',line,1.1);
-  const earTufts = id==='coon'?mirror(74,d('M47 11 L43 3 L47 6 L49 2 L52 12','684535',line,1.1)):'';
-  const head=earTufts+d(face,coat,line,1.5)+patch+eyes+muzzle+whiskers;
-  const tailPose = black ? d('M94 124 C110 112 132 117 126 128 Q124 135 96 133',coat,line,1.5)
-    : tailLeft ? tail : g('translate(148 0) scale(-1 1)',tail);
-  const sitting = tailPose+body+g('rotate('+tilt+' 74 53)',head)+socks;
-  if(id==='orange') return g('translate(8 -1) scale(.92 1.035)',sitting);
-  if(id==='siam') return g('translate(6 -1) scale(.92 1.015)',sitting);
-  if(id==='brit') return g('translate(-3 10) scale(1.03 .93)',sitting);
-  return sitting;
-}
-[
- ['brit','a2afc0 798698 626e83 ffd34e',-5,1.5,false],
- ['rag','fff3dc eac99f 8c6854 85cbe1',5,-1.4,true],
- ['orange','ff952d e67422 cc541e ffdf59',-5,1.3,true],
- ['calico','fff9eb f6e4c3 d7af7f ffd457',-7,-1.7,false],
- ['siam','fff1cc cfa379 7c5144 81ccec',3,1,false],
- ['tux','2b2728 201c1b 251c1d ffc339',4,.7,true],
- ['coon','b98461 95613e 684535 ffc946',-2,-1,true],
- ['gold','ffe38c f1a445 d2802b ade187',6,1.7,false]
-].forEach(args=>add(args[0],148,150,sitter(...args)));
-
+// One drawing per coat for the roster, album and animated scenes.
+const poses = require('./cat-poses.cjs');
+for (const id of poses.coats) add(id,148,150,poses.portrait(id));
 
 gradient('red','ff9397 f54451 c92138');
 gradient('rose','ffa5bd ff607f f34f72');
@@ -212,7 +150,9 @@ for(const [name,top,bot,edge] of [
   add(name,136,50,r(1.5,3,133,46,22,edge)+r(1,1,134,45,22,'@'+name,edge,2)+
     r(4,4,128,39,19,'-','fffbe3',1.3,.65)+d('M19 6 H117','-','ffffff',1.1,.3));
 }
-const scale=2, width=2048, gap=6;
+// The large portrait is shown at 418 x 423 in the logical viewport.
+// Use the original vectors at 4.4x. Three columns fit in a 2048 texture.
+const scale=4.4, width=2010, gap=8;
 async function render() {
   const exporting = process.argv[2] === '--export';
   if (exporting && !process.argv[3]) throw Error('Expected a folder after --export');
@@ -221,7 +161,10 @@ async function render() {
   let x=gap,y=gap,band=0;
   const tiles=[], coords={};
   for(const p of pieces.sort((a,b)=>b.h-a.h || b.w-a.w)) {
-    const w=p.w*scale,h=p.h*scale;
+    // The old UI parts remain available for separate export only.
+    const cat=poses.coats.includes(p.key);
+    if(!exporting&&!cat)continue;
+    const w=Math.round(p.w*(cat?scale:2)),h=Math.round(p.h*(cat?scale:2));
     if(x+w+gap>width){y+=band+gap;x=gap;band=0;}
     const gradients=defs.filter(def=>p.svg.includes('url(#'+def.match(/id="([^"]+)"/)[1]+')'));
     const source=`<svg xmlns="http://www.w3.org/2000/svg" width="${w*2}" height="${h*2}" viewBox="0 0 ${p.w} ${p.h}" stroke-linecap="round" stroke-linejoin="round"><defs>${gradients.join('')}</defs>${p.svg}</svg>`;

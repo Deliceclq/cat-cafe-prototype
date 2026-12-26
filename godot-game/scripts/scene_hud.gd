@@ -13,30 +13,24 @@ const LABELS := {
 	"cats":"我的猫咪", "breed":"繁育", "task":"任务", "shop":"商店",
 	"manager":"店长设置", "care":"照护", "income":"收取",
 }
-const ORIGINAL := {
-	"manager":"01_manager", "task":"02_task", "event":"03_event", "dispatch":"04_dispatch",
-	"breed":"05_breeding", "cats":"06_my_cats", "market":"07_market", "clinic":"08_clinic", "decor":"09_decor"
-}
-# Some original cutouts include a strip of the neighbouring illustration.
-# Crop the display region only, keeping the source artwork intact.
-const CROPS := {
-	"task": Rect2(58, 0, 474, 492),
-	"market": Rect2(76, 0, 494, 550),
-	"decor": Rect2(0, 0, 490, 528),
-}
-const ATLAS := preload("res://assets/ui/cat_roster/roster.png")
-const REGIONS := preload("res://assets/ui/cat_roster/regions.gd").REGIONS
+const Flat = preload("res://scripts/flat_ui.gd")
+const PAPER_STRIP := preload("res://assets/ui/flat_hud/nav.png")
+const INK := Flat.INK
+const PAPER := Flat.PAPER
+const YELLOW := Flat.YELLOW
+const MINT := Flat.MINT
 var bottom_nav: Control
-var font: Font = preload("res://scripts/cat_roster.gd").interface_font()
+var font: Font = Flat.font()
 var buttons := {}
 var _hints := {}
 var _switch: Button
 var _room := ""
 var _level: Label
 var _money: Label
-var _xp: ColorRect
+var _xp: Panel
 var _folds := {}
 var _action_info: Label
+var _care_info: Label
 
 func _ready() -> void:
 	name = "PortraitTopHud"
@@ -44,43 +38,25 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_build_top()
 	for i in LEFT.size():
-		_badge(self, LEFT[i], Rect2(14, 215 + i * 137, 121, 121))
+		_shortcut(LEFT[i], Vector2(9, 207 + i * 129))
 	for side in RIGHT:
 		for i in RIGHT[side].size():
-			_badge(self, RIGHT[side][i], Rect2(585, 215 + i * 137, 121, 121))
+			_shortcut(RIGHT[side][i], Vector2(595, 207 + i * 129))
 	for side in ["left", "right"]:
-		var x := 34 if side == "left" else 606
-		var fold := button(self, "fold_" + side, Rect2(x, 135, 80, 75), _fold.bind(side))
-		image(fold, piece("tier"), Rect2(5, 16, 70, 44))
-		_folds[side] = text(fold, "", Rect2(3, 7, 74, 55), 34)
-	_badge(self, "decor", Rect2(15, 970, 135, 135))
-	for key in ["care", "income"]:
-		var quick := _badge(self, key, Rect2(519, 924, 190, 140))
-		quick.size.y = 198
-		quick.tooltip_text = "今日照护" if key == "care" else "收取收益"
-	_action_info = text(self, "", Rect2(519, 1068, 190, 50), 22, "fff2be")
-	_action_info.add_theme_stylebox_override("normal", box("824322", 24, "ffdda2", 3))
+		var x := 27 if side == "left" else 613
+		var fold := button(self, "fold_" + side, Rect2(x, 128, 80, 77), _fold.bind(side))
+		plate(fold, Rect2(13, 18, 54, 41), PAPER, 21)
+		_folds[side] = image(fold, Flat.icon("fold"), Rect2(16, 14, 48, 48))
+	_shortcut("decor", Vector2(10, 978))
+	_build_quick("income", YELLOW)
+	_build_quick("care", MINT)
 	_build_bottom()
 
-func piece(key: String) -> AtlasTexture:
-	var part := AtlasTexture.new()
-	part.atlas = ATLAS
-	part.region = REGIONS[key]
-	part.filter_clip = true
-	return part
-
-func box(fill: String, radius: int, border := "", line := 0, depth := 0) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(fill)
-	style.set_corner_radius_all(radius)
-	if line:
-		style.border_color = Color(border)
-		style.set_border_width_all(line)
-	if depth:
-		style.shadow_color = Color("652b12b8")
-		style.shadow_size = 2
-		style.shadow_offset = Vector2(0, depth)
-	return style
+func plate(parent: Control, area: Rect2, fill: String, radius: int) -> Panel:
+	var panel := Panel.new()
+	panel.add_theme_stylebox_override("panel", Flat.box(fill, radius))
+	place(parent, panel, area)
+	return panel
 
 func place(parent: Node, node: Control, rect: Rect2) -> void:
 	node.position = rect.position
@@ -97,7 +73,7 @@ func image(parent: Node, texture: Texture2D, rect: Rect2) -> TextureRect:
 	place(parent, node, rect)
 	return node
 
-func text(parent: Node, value: String, rect: Rect2, pts: int, ink := "582610") -> Label:
+func text(parent: Node, value: String, rect: Rect2, pts: int, ink := INK) -> Label:
 	var node := Label.new()
 	node.text = value
 	node.clip_text = true
@@ -124,85 +100,82 @@ func button(parent: Node, key: String, rect: Rect2, callback: Callable) -> Butto
 	node.mouse_filter = MOUSE_FILTER_STOP
 	return node
 
-func _badge(parent: Node, key: String, area: Rect2) -> Button:
+func _shortcut(key: String, pos: Vector2) -> void:
+	var node := _action_button(self, key, Rect2(pos, Vector2(116, 119)))
+	image(node, Flat.icon(key), Rect2(14, -1, 88, 88)).name = "Icon"
+	var caption := text(node, LABELS[key], Rect2(0, 78, 116, 37), 23, INK)
+	caption.add_theme_color_override("font_outline_color", Color(PAPER))
+	caption.add_theme_constant_override("outline_size", 7)
+	if key in ["event", "shift", "clinic", "clean", "market", "dispatch", "report"]:
+		_badge(node, key, Vector2(114, -13) if key == "market" else Vector2(111, -8))
+
+func _action_button(parent: Node, key: String, area: Rect2) -> Button:
 	var node := button(parent, key, area, chosen.emit.bind(key))
 	buttons[key] = node
 	node.tooltip_text = LABELS[key]
-	var side := minf(area.size.x, area.size.y)
-	var x := (area.size.x - side) / 2.0
-	var path := "res://assets/ui/scene_badges/%s.png" % key
-	if ORIGINAL.has(key):
-		path = "res://assets/ui/badge_%s.png" % ORIGINAL[key]
-	var texture: Texture2D = load(path)
-	if key in CROPS:
-		var cropped := AtlasTexture.new()
-		cropped.atlas = texture
-		cropped.region = CROPS[key]
-		cropped.filter_clip = true
-		texture = cropped
-	image(node, texture, Rect2(x, 0, side, side)).name = "Icon"
-	if not ORIGINAL.has(key):
-		var caption := text(node, LABELS[key], Rect2(x, side * .66, side, side * .30), roundi(side * .17))
-		caption.add_theme_color_override("font_outline_color", Color("fff1bf"))
-		caption.add_theme_constant_override("outline_size", 2)
-	var alert := text(node, "", Rect2(0, -4, 38, 38), 21, "fffbee")
-	alert.name = "Hint"
-	alert.add_theme_stylebox_override("normal", box("e64932", 19, "ffebc1", 3, 2))
-	alert.hide()
-	_hints[key] = alert
 	return node
 
+func _badge(node: Button, key: String, corner: Vector2) -> void:
+	var alert := text(node, "", Rect2(corner - Vector2(34, 0), Vector2(34, 31 if key == "market" else 34)), 18 if key == "market" else 19, "fffdf6")
+	alert.name = "Hint"
+	var fill := "387a69" if key in ["market", "shift"] else "e95740"
+	alert.add_theme_stylebox_override("normal", Flat.box(fill, 17, PAPER, 3))
+	alert.hide()
+	_hints[key] = alert
+
 func panel_icon(parent: Node, key: String, area: Rect2) -> void:
-	var original: Button = buttons[key]
-	var picture := image(parent, original.get_node("Icon").texture, area)
-	if key not in ORIGINAL:
-		text(picture, LABELS[key], Rect2(0, area.size.y * .66, area.size.x, area.size.y * .30), roundi(area.size.y * .17))
+	image(parent, buttons[key].get_node("Icon").texture, area)
 
 func _build_top() -> void:
-	var manager := _badge(self, "manager", Rect2(12, 10, 118, 124))
-	manager.size.x = 221
-	var panel := Panel.new()
-	panel.add_theme_stylebox_override("panel", box("ffedc6", 32, "9d562c", 3, 4))
-	place(manager, panel, Rect2(52, 21, 169, 71))
-	manager.move_child(panel, 0)
-	_level = text(manager, "", Rect2(115, 25, 97, 38), 25)
-	var meter := Panel.new()
-	meter.add_theme_stylebox_override("panel", box("9d5c31", 8))
-	place(manager, meter, Rect2(119, 64, 88, 14))
-	_xp = ColorRect.new()
-	_xp.color = Color("ffbd3f")
-	place(meter, _xp, Rect2(3, 3, 1, 8))
-	_switch = button(self, "switch", Rect2(251, 8, 218, 113), chosen.emit.bind("switch"))
+	var manager := _action_button(self, "manager", Rect2(10, 14, 199, 108))
+	plate(manager, Rect2(32, 17, 164, 70), PAPER, 35)
+	image(manager, Flat.icon("manager"), Rect2(-3, -1, 108, 108)).name = "Icon"
+	_level = text(manager, "", Rect2(96, 20, 85, 41), 26, INK)
+	plate(manager, Rect2(99, 61, 80, 10), "e4ddd0", 5)
+	_xp = plate(manager, Rect2(99, 61, 1, 10), "e9ac31", 5)
+
+	_switch = button(self, "switch", Rect2(247, 19, 226, 94), chosen.emit.bind("switch"))
 	buttons["switch"] = _switch
-	image(_switch, piece("small"), Rect2(3, 24, 212, 74))
-	var icon := image(_switch, null, Rect2(-2, 0, 109, 109))
-	icon.name = "Destination"
-	text(_switch, "", Rect2(101, 26, 103, 61), 26).name = "Go"
-	_money = text(self, "", Rect2(507, 32, 199, 65), 30)
+	plate(_switch, Rect2(5, 10, 216, 74), PAPER, 37)
+	image(_switch, null, Rect2(14, 12, 70, 70)).name = "Destination"
+	text(_switch, "", Rect2(81, 15, 90, 62), 27, INK).name = "Go"
+	image(_switch, Flat.icon("arrow"), Rect2(162, 20, 54, 54))
+	plate(self, Rect2(513, 31, 187, 70), PAPER, 35)
+	image(self, Flat.icon("coin"), Rect2(513, 33, 66, 66))
+	_money = text(self, "", Rect2(577, 32, 109, 66), 29, INK)
 	_money.name = "CoinValue"
-	var wallet := box("fff0c9", 33, "95502c", 3, 4)
-	wallet.content_margin_left = 31
-	_money.add_theme_stylebox_override("normal", wallet)
-	_money.add_theme_constant_override("outline_size", 2)
-	_money.add_theme_color_override("font_outline_color", Color("fff6d6"))
-	image(self, preload("res://assets/ui/scene_badges/coin.png"), Rect2(469, 23, 83, 83))
 
 func _build_bottom() -> void:
-	bottom_nav = PanelContainer.new()
+	image(self, PAPER_STRIP, Rect2(0, 1120, 720, 160))
+	bottom_nav = Control.new()
 	bottom_nav.name = "PortraitBottomNav"
-	place(self, bottom_nav, Rect2(-4, 1135, 728, 152))
-	var nav_style := box("ffebbf", 30, "a65b2a", 4)
-	nav_style.content_margin_top = 5
-	bottom_nav.add_theme_stylebox_override("panel", nav_style)
+	place(self, bottom_nav, Rect2(0, 1135, 720, 145))
 	var nav := HBoxContainer.new()
-	nav.alignment = BoxContainer.ALIGNMENT_CENTER
-	nav.mouse_filter = MOUSE_FILTER_IGNORE
-	nav.add_theme_constant_override("separation", 6)
-	bottom_nav.add_child(nav)
+	nav.add_theme_constant_override("separation", 0)
+	place(bottom_nav, nav, Rect2(0, 0, 720, 145))
 	for key in BOTTOM:
-		var rect := Rect2(0, 0, 170, 133)
-		var item := _badge(nav, key, rect)
-		item.custom_minimum_size = rect.size
+		var item := _action_button(nav, key, Rect2(0, 0, 180, 145))
+		item.custom_minimum_size = Vector2(180, 145)
+		image(item, Flat.icon(key), Rect2(41, 1, 98, 98)).name = "Icon"
+		text(item, LABELS[key], Rect2(4, 88, 172, 42), 25, INK)
+		if key in ["breed", "task"]:
+			_badge(item, key, Vector2(174, -10) if key == "breed" else Vector2(155, 5))
+
+func _build_quick(key: String, color: String) -> void:
+	var node := _action_button(self, key, Rect2(481, 993, 217, 108))
+	node.tooltip_text = "今日照护" if key == "care" else "收取收益"
+	plate(node, Rect2(0, 6, 217, 96), color, 48)
+	image(node, Flat.icon(key), Rect2(5, 9, 88, 88)).name = "Icon"
+	if key == "care":
+		text(node, "今日照护", Rect2(75, 12, 130, 42), 25, INK)
+	else:
+		text(node, LABELS[key], Rect2(83, 12, 112, 42), 28, INK)
+	var line := text(node, "", Rect2(75, 51, 130, 38), 22, INK)
+	if key == "income":
+		_action_info = line
+	else:
+		_care_info = line
+		_badge(node, key, Vector2(209, 0))
 
 func _fold(side: String) -> void:
 	GameState.settings[side] = not GameState.settings[side]
@@ -217,46 +190,52 @@ func _update_sides() -> void:
 			buttons[key].visible = side == _room and GameState.settings.right
 	for side in _folds:
 		var opened: bool = GameState.settings[side]
-		var arrow: Label = _folds[side]
-		arrow.text = "‹" if (side == "left") == opened else "›"
+		var arrow: TextureRect = _folds[side]
+		arrow.flip_h = (side == "left") != opened
 		arrow.get_parent().tooltip_text = ("收起" if opened else "展开") + ("左侧" if side == "left" else "右侧")
 
-func _hint(key: String, value: String, golden := false) -> void:
+func _hint(key: String, value: String) -> void:
 	var alert: Label = _hints[key]
 	alert.visible = GameState.settings.badges and not value.is_empty()
 	if not alert.visible or alert.text == value:
 		return
+	var edge := alert.position.x + alert.size.x
 	alert.text = value
-	var width := maxf(37.0, font.get_string_size(value,HORIZONTAL_ALIGNMENT_LEFT,-1,21).x + 20.0)
+	var width := maxf(34, ceilf(font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, alert.get_theme_font_size("font_size")).x) + 16)
 	alert.size.x = width
-	alert.position.x = alert.get_parent().size.x - width - 2.0
-	if golden:
-		alert.add_theme_stylebox_override("normal", box("4f942e", 18, "ffefb3", 3, 2))
+	alert.position.x = edge - width
+
+func _fit_number(label: Label, value: String, maximum: int) -> void:
+	var points := maximum
+	while points > 13 and font.get_string_size(value, HORIZONTAL_ALIGNMENT_LEFT, -1, points).x > label.size.x - 3:
+		points -= 1
+	label.add_theme_font_size_override("font_size", points)
+	label.text = value
 
 func update_income() -> void:
-	_action_info.text = "%d 金币" % GameState.cafe_pending
+	_fit_number(_action_info, "%d 金币" % GameState.cafe_pending, 22)
 
 func refresh(room: String, care: int, free_market: bool, reward: bool, notices: Dictionary) -> void:
 	if _room != room:
 		_room = room
-		_switch.get_node("Destination").texture = load("res://assets/ui/switch_01_cattery_512.png" if room == "cafe" else "res://assets/ui/switch_02_cafe_512.png")
+		_switch.get_node("Destination").texture = Flat.icon("to_house" if room == "cafe" else "to_cafe")
 		_switch.get_node("Go").text = "去猫舍" if room == "cafe" else "去猫咖"
 		_update_sides()
-	_money.text = str(GameState.coins)
-	_money.add_theme_font_size_override("font_size", 30 if _money.text.length() < 8 else 22)
-	_level.text = "Lv.%d" % (1 + floori(GameState.reputation / 25.0))
-	_xp.size.x = 82 * (GameState.reputation % 25) / 25.0
+	_fit_number(_money, str(GameState.coins), 29)
+	_fit_number(_level, "Lv.%d" % (1 + floori(GameState.reputation / 25.0)), 26)
+	_xp.size.x = 80 * (GameState.reputation % 25) / 25.0
+	_xp.visible = _xp.size.x > 0
 	buttons.care.visible = room == "house"
 	buttons.income.visible = room == "cafe"
 	if room == "cafe":
 		update_income()
 	else:
-		_action_info.text = "待照护 %d 只" % care if care else "今日照护"
+		_fit_number(_care_info, "%d 只待照护" % care if care else "状态良好", 22)
 	var jobs := GameState.events.filter(func(e): return e.get("status") == "待处理").size()
 	_hint("event", str(jobs) if jobs else "")
 	_hint("task", "领" if reward else "")
-	_hint("shift", "+" if GameState.cafe_slots.has(-1) else "", true)
-	_hint("market", "免费" if free_market else "", true)
+	_hint("shift", "+" if GameState.cafe_slots.has(-1) else "")
+	_hint("market", "免费" if free_market else "")
 	_hint("clean", "!" if GameState.room_cleanliness < 20 else "")
 	var sick := GameState.cats.filter(func(cat): return cat.sick and not cat.get("treatment",false)).size()
 	_hint("clinic", str(sick) if sick else "")

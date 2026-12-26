@@ -1,6 +1,8 @@
 extends RefCounted
 ## Shortcuts in the illustrated cafe use the same service as the live customer view.
 
+const Flat = preload("res://scripts/flat_ui.gd")
+const Roster = preload("res://scripts/cat_roster.gd")
 const Service = preload("res://scripts/cafe_service.gd")
 
 var _watch: Button
@@ -55,21 +57,21 @@ func _shift(main, slot := -1) -> void:
 	var slots := GameState.cafe_slots
 	if slot >= 0 and slot < slots.size() and slots[slot] == -1:
 		main.panel_start("shift", "安排上岗", "选择一只猫咪，安排到第 %d 个营业位。" % (slot + 1))
-		_watch = main.add_feature_button("返回营业阵容", _shift.bind(main))
+		_watch = main.add_feature_button("返回营业阵容", _shift.bind(main), false, "back", Flat.MINT)
 		for cat in GameState.cats:
 			var reason := "已上岗" if cat.at_cafe else GameState.cat_unavailable_reason(cat)
 			var label := "%s  ·  %s  ·  %s" % [cat.name, cat.quality, "上岗" if reason.is_empty() else reason]
-			main.add_feature_button(label, _assign.bind(main, slot, int(cat.id)), not reason.is_empty())
+			main.add_feature_button(label, _assign.bind(main, slot, int(cat.id)), not reason.is_empty(), "", "ffedb8", Roster.coat_for(cat))
 		return
 	main.panel_start("shift", "营业阵容", "已上岗 %d / %d 只    ·    点击空位选择猫咪" % [
 		main.cafe_service.active_cats().size(), slots.size()])
 	for index in slots.size():
 		var cat := GameState.cafe_cat_at(index)
 		if cat.is_empty():
-			_watch = main.add_feature_button("%d 号位    ＋  安排猫咪" % (index+1), _shift.bind(main, index))
+			_watch = main.add_feature_button("%d 号位    ＋  安排猫咪" % (index+1), _shift.bind(main, index), false, "cat_head", "e0f1e8")
 		else:
 			var caption := "%d 号位    %s  ·  %s    撤下" % [index+1, cat.name, cat.quality]
-			_watch = main.add_feature_button(caption, _remove.bind(main, index, int(cat.id)))
+			_watch = main.add_feature_button(caption, _remove.bind(main, index, int(cat.id)), false, "", "f6e9cc", Roster.coat_for(cat))
 	main.panel_line("猫咪下班后可以回猫舍休息。撤下全部猫咪，猫咖会停止接待。")
 
 func _assign(main, slot: int, id: int) -> void:
@@ -94,8 +96,14 @@ func _menu(main) -> void:
 	main.panel_start("menu", "菜单管理", "供应中  ·  %s\n更换后，新进店的客人会使用新菜单。" % Service.MENUS[current].label)
 	for key in Service.MENUS:
 		var item: Dictionary = Service.MENUS[key]
-		var caption := "%s    %s" % [item.label, item.description]
-		main.add_feature_button(caption, _select_menu.bind(main, key), current == key)
+		var caption := "%s\n%s" % [item.label, item.description]
+		var icon: String = {"standard": "to_cafe", "dessert": "cake", "cat_theme": "cats"}[key]
+		var choice: Button = main.add_feature_button(caption, _select_menu.bind(main, key), current == key, icon)
+		if current == key:
+			choice.add_theme_stylebox_override("disabled", choice.get_theme_stylebox("pressed").duplicate())
+			choice.get_theme_stylebox("disabled").bg_color = Color(Flat.MINT)
+			choice.add_theme_color_override("font_disabled_color", Color(Flat.INK))
+			choice.add_theme_color_override("icon_disabled_color", Color.WHITE)
 
 func _select_menu(main, key: String) -> void:
 	if main.cafe_service.set_menu(key):
@@ -124,7 +132,8 @@ func _promo(main) -> void:
 		main.panel_line("客流 +%d%%    ·    评价 +%d    ·    持续 %d 分钟" % [
 			roundi((float(item.demand)-1.0)*100), item.satisfaction, int(item.duration)/60])
 		_watch = main.add_feature_button("%s    ·    %d 金币" % [item.label, item.cost],
-			_start_promotion.bind(main, key), not ready or GameState.coins < int(item.cost))
+			_start_promotion.bind(main, key), not ready or GameState.coins < int(item.cost),
+			"camera" if key == "photo_day" else "note", Flat.YELLOW)
 
 func _start_promotion(main, key: String) -> void:
 	var service = main.cafe_service
@@ -141,7 +150,7 @@ func _report_summary(service) -> String:
 func _report(main) -> void:
 	main.panel_start("report", "营业报告", _report_summary(main.cafe_service))
 	_watch = main.add_feature_button("收取收益  ·  %d 金币" % GameState.cafe_pending,
-		_collect.bind(main), GameState.cafe_pending <= 0)
+		_collect.bind(main), GameState.cafe_pending <= 0, "income", Flat.YELLOW)
 	var report: Dictionary = GameState.cafe_operation.get("last_report", {})
 	if report.is_empty():
 		main.panel_line("暂无离线报告。离开一分钟后再回来，即可查看离线收益。")
@@ -167,8 +176,8 @@ func _management_summary(service) -> String:
 func _manage(main) -> void:
 	var service = main.cafe_service
 	main.panel_start("cafe", "猫咖管理", _management_summary(service))
-	_watch = main.add_feature_button("暂停迎客" if GameState.cafe_operation.is_open else "开始营业", _toggle.bind(main))
-	main.add_feature_button("查看店内客人", main._feature_cafe)
+	_watch = main.add_feature_button("暂停迎客" if GameState.cafe_operation.is_open else "开始营业", _toggle.bind(main), false, "to_cafe", Flat.MINT)
+	main.add_feature_button("查看店内客人", main._feature_cafe, false, "shift")
 	var cost: int = service.expansion_cost()
 	if cost <= 0:
 		main.panel_line("猫咖已满级，营业位 %d 个。" % GameState.cafe_slots.size())
@@ -177,7 +186,7 @@ func _manage(main) -> void:
 	if service.seat_capacity() < 6:
 		extra += "  ·  客座 +1"
 	main.panel_line("升级后    %s\n持有 %d 金币" % [extra, GameState.coins])
-	main.add_feature_button("扩张猫咖    ·    %d 金币" % cost, _expand.bind(main), GameState.coins < cost)
+	main.add_feature_button("扩张猫咖    ·    %d 金币" % cost, _expand.bind(main), GameState.coins < cost, "plus", Flat.YELLOW)
 
 func _toggle(main) -> void:
 	var opened: bool = main.cafe_service.toggle_open()

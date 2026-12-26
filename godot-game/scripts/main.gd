@@ -1,5 +1,6 @@
 extends Node2D
 
+const Flat = preload("res://scripts/flat_ui.gd")
 const CafeServiceScript = preload("res://scripts/cafe_service.gd")
 const CafeViewScript = preload("res://scripts/cafe_view.gd")
 const CatRosterScript = preload("res://scripts/cat_roster.gd")
@@ -31,7 +32,8 @@ var feature_title: Label
 var feature_body: Label
 var feature_actions := VBoxContainer.new()
 var _sheet := Control.new()
-var _frame := NinePatchRect.new()
+var _frame := Panel.new()
+var _header: TextureRect
 var _scroll := ScrollContainer.new()
 var _feature_icon := Control.new()
 var _page := ""
@@ -63,6 +65,7 @@ func _ready() -> void:
 	top_hud.chosen.connect(open_action)
 	build_art_scene()
 	art_scene.add_child(editor)
+	room_cats.service = cafe_service
 	art_scene.add_child(room_cats)
 	editor.hint.connect(show_notice)
 	editor.focus_requested.connect(_center_item)
@@ -70,8 +73,8 @@ func _ready() -> void:
 	_build_live_view()
 	_build_panel()
 	_build_toolbar()
-	notice_label = top_hud.text(hud, "", Rect2(58, 143, 604, 62), 23, "fff8de")
-	notice_label.add_theme_stylebox_override("normal", top_hud.box("572b1bf5", 30, "ffdc9e", 2))
+	notice_label = top_hud.text(hud, "", Rect2(58, 143, 604, 62), 23, Flat.PAPER)
+	notice_label.add_theme_stylebox_override("normal", Flat.box("272524f2", 30))
 	notice_label.z_index = 120
 	notice_label.hide()
 	_notice_timer.one_shot = true
@@ -174,9 +177,9 @@ func refresh_ui() -> void:
 	top_hud.visible = logged_in and not cafe_panel_open and not _editing
 	if not logged_in:
 		return
-	room_cats.visible = not _editing
+	room_cats.visible = not _editing and not cafe_view.visible
 	if not _editing:
-		room_cats.refresh(scene_mode, editor.occupied_areas())
+		room_cats.refresh(scene_mode, editor.furnishings())
 	top_hud.refresh(scene_mode, house_actions.care_count(), house_actions.market_free(), common_actions.task_ready(), _notices)
 	if is_instance_valid(cat_roster) and cat_roster.visible:
 		cat_roster.refresh()
@@ -241,12 +244,16 @@ func _build_live_view() -> void:
 	cafe_view.name = "CafeView"
 	cafe_view.auto_show_report = false
 	cafe_view.service = cafe_service
-	cafe_view.position = Vector2(0, 150)
+	cafe_view.position = Vector2.ZERO
 	cafe_view.notice.connect(show_notice)
 	cafe_view.economy_changed.connect(refresh_ui)
 	hud.add_child(cafe_view)
 	cafe_back_button = top_hud.button(hud, "CafeBackToRoom", Rect2(15, 24, 191, 86), _leave_cafe)
-	_skin_button(cafe_back_button)
+	Flat.skin(cafe_back_button, Flat.SOFT, 23, 43)
+	cafe_back_button.icon = Flat.icon("back")
+	cafe_back_button.expand_icon = true
+	cafe_back_button.add_theme_constant_override("icon_max_width", 48)
+	cafe_back_button.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	cafe_back_button.text = "返回场景"
 
 func _feature_cafe() -> void:
@@ -266,33 +273,39 @@ func _build_panel() -> void:
 	feature_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	hud.add_child(feature_panel)
 	var shade := ColorRect.new()
-	shade.color = Color("#30160bae")
+	shade.color = Color("28252591")
 	top_hud.place(feature_panel, shade, Rect2(Vector2.ZERO, PORTRAIT_VIEWPORT))
-	top_hud.place(feature_panel, _sheet, Rect2(0, 0, 720, 1100))
-	_frame.texture = top_hud.piece("frame")
-	for side in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
-		_frame.set_patch_margin(side, 136)
-	_frame.scale = Vector2(.5, .5)
-	top_hud.place(_sheet, _frame, Rect2(33, 81, 1308, 1800))
-	top_hud.image(_sheet, top_hud.piece("header"), Rect2(88, 0, 544, 157))
-	feature_title = top_hud.text(_sheet, "", Rect2(231, 41, 258, 72), 40)
-	feature_title.add_theme_color_override("font_outline_color", Color("fff8e1"))
-	feature_title.add_theme_constant_override("outline_size", 7)
-	var close := top_hud.button(_sheet, "CloseFeature", Rect2(586, 60, 96, 96), _close_page)
-	top_hud.image(close, top_hud.piece("close"), Rect2(4, 4, 85, 85))
-	top_hud.place(_sheet, _feature_icon, Rect2(65, 140, 119, 119))
-	feature_body = top_hud.text(_sheet, "", Rect2(194, 135, 446, 137), 23, "82431d")
+	top_hud.place(feature_panel, _sheet, Rect2(30, 0, 660, 1100))
+	_frame.add_theme_stylebox_override("panel", Flat.box(Flat.PAPER, 42))
+	top_hud.place(_sheet, _frame, Rect2(0, 0, 660, 1100))
+	_header = top_hud.image(_sheet, null, Rect2(0, 0, 660, 160))
+	feature_title = top_hud.text(_sheet, "", Rect2(152, 39, 356, 73), 41)
+	feature_title.add_theme_font_override("font", Flat.display_font())
+	top_hud.place(_sheet, _feature_icon, Rect2(36, 30, 106, 106))
+	var close := top_hud.button(_sheet, "CloseFeature", Rect2(574, 1, 85, 88), _close_page)
+	top_hud.plate(close, Rect2(15, 16, 56, 56), Flat.PAPER, 28)
+	top_hud.image(close, Flat.icon("close"), Rect2(20, 21, 46, 46))
+	feature_body = top_hud.text(_sheet, "", Rect2(35, 153, 590, 70), 23, Flat.MUTED)
 	feature_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	feature_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	feature_body.clip_text = false
+	feature_body.add_theme_constant_override("line_spacing", 4)
 	_scroll.name = "Options"
-	_scroll.position = Vector2(78, 280)
+	_scroll.position = Vector2(33, 237)
+	_scroll.size = Vector2(594, 200)
 	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	_scroll.scroll_deadzone = 10
+	var bar := _scroll.get_v_scroll_bar()
+	bar.add_theme_stylebox_override("scroll", Flat.box("00000000", 5))
+	for style in ["grabber", "grabber_highlight", "grabber_pressed"]:
+		var grip := Flat.box("d9ceba", 4)
+		grip.content_margin_left = 7
+		bar.add_theme_stylebox_override(style, grip)
 	_sheet.add_child(_scroll)
 	feature_actions.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	feature_actions.add_theme_constant_override("separation", 13)
+	feature_actions.add_theme_constant_override("separation", 14)
 	_scroll.add_child(feature_actions)
 	feature_actions.minimum_size_changed.connect(_fit_sheet)
+	feature_body.minimum_size_changed.connect(_fit_sheet)
 	feature_panel.hide()
 
 func panel_start(key: String, title: String, description: String) -> void:
@@ -300,62 +313,107 @@ func panel_start(key: String, title: String, description: String) -> void:
 		feature_actions.remove_child(child)
 		child.queue_free()
 	_page = key
+	var kind := 0
+	if key in SceneHUD.RIGHT.cafe:
+		kind = 1
+	elif key in ["breed", "care", "clinic"]:
+		kind = 2
+	elif key in ["shop", "market", "bag", "decor"]:
+		kind = 3
+	_header.texture = Flat.banner(kind)
 	feature_title.text = title
-	feature_title.add_theme_font_size_override("font_size", 40 if title.length() <= 5 else 33)
+	feature_title.add_theme_font_size_override("font_size", 42 if title.length() <= 5 else 35)
 	feature_body.text = description
 	for child in _feature_icon.get_children():
 		_feature_icon.remove_child(child)
 		child.queue_free()
-	top_hud.panel_icon(_feature_icon, key, Rect2(0, 0, 119, 119))
+	top_hud.panel_icon(_feature_icon, key, Rect2(0, 0, 106, 106))
 	_scroll.scroll_vertical = 0
 	feature_panel.show()
-	# The caller fills the panel after panel_start. A list rebuilt with the
-	# same height (e.g. selecting a parent) does not emit minimum_size_changed.
 	_fit_sheet.call_deferred()
 
 func _fit_sheet() -> void:
-	var height := clampf(feature_actions.get_combined_minimum_size().y + 4, 112, 710)
-	_scroll.size = Vector2(564, height)
-	_frame.size.y = (height + 268) * 2.0
-	_sheet.position.y = floorf((PORTRAIT_VIEWPORT.y - height - 349) * .5)
+	if not feature_panel.visible:
+		return
+	var intro := maxf(48, feature_body.get_combined_minimum_size().y)
+	feature_body.size.y = intro
+	var gap := 0 if feature_actions.get_child_count() == 0 else 24
+	var y := 153 + intro + gap
+	var height := clampf(feature_actions.get_combined_minimum_size().y + 3, 0, 1100 - y)
+	_scroll.position.y = y
+	_scroll.size.y = height
+	_frame.size.y = y + height + 37
+	_sheet.position.y = floorf((PORTRAIT_VIEWPORT.y - _frame.size.y) * .5)
 
 func panel_line(value: String) -> Label:
-	var line := top_hud.text(feature_actions, value, Rect2(), 23, "794323")
-	line.custom_minimum_size = Vector2(0, 48)
+	var line := top_hud.text(feature_actions, value, Rect2(), 23, Flat.MUTED)
+	line.custom_minimum_size = Vector2(0, 55)
 	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	line.clip_text = false
+	line.add_theme_constant_override("line_spacing", 5)
 	return line
 
-func _skin_button(button: Button, green := false) -> void:
-	button.focus_mode = Control.FOCUS_NONE
-	button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-	button.add_theme_font_size_override("font_size", 24)
-	button.add_theme_font_override("font", top_hud.font)
-	for mode in ["normal", "pressed", "hover", "hover_pressed", "disabled"]:
-		var down: bool = mode.contains("pressed")
-		var bg := ("8abd47" if green else "ffd38b") if not down else ("69983c" if green else "f2ab62")
-		var ink := "fffdf1" if green else "623014"
-		var border := "4b7628" if green else "ae5e27"
-		if mode == "disabled":
-			bg = "f7e9d1"
-			ink = "927457"
-			border = "d4b792"
-		var style := top_hud.box(bg, 32, border, 3, 0 if down or mode == "disabled" else 4)
-		style.content_margin_left = 14
-		style.content_margin_right = 14
-		style.content_margin_top = 10
-		style.content_margin_bottom = 10
-		button.add_theme_stylebox_override(mode, style)
-		button.add_theme_color_override("font_color" if mode == "normal" else "font_" + mode + "_color", Color(ink))
+func empty_note(value: String, glyph: String) -> void:
+	var art := TextureRect.new()
+	art.texture = Flat.icon(glyph)
+	art.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	art.custom_minimum_size = Vector2(0, 94)
+	feature_actions.add_child(art)
+	panel_line(value)
 
-func add_feature_button(value: String, callback: Callable, disabled := false) -> Button:
+func meter(value: String, current: int, target: int, glyph: String) -> void:
+	var row := Control.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.custom_minimum_size = Vector2(0, 97)
+	feature_actions.add_child(row)
+	top_hud.image(row, Flat.icon(glyph), Rect2(5, 18, 68, 68))
+	var label := top_hud.text(row, value, Rect2(92, 6, 486, 51), 23, Flat.INK)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var progress := ProgressBar.new()
+	progress.show_percentage = false
+	progress.max_value = target
+	progress.value = current
+	progress.add_theme_stylebox_override("background", Flat.box("e9dfcb", 9))
+	progress.add_theme_stylebox_override("fill", Flat.box("69b59e" if current >= target else "f4b736", 9))
+	top_hud.place(row, progress, Rect2(92, 64, 466, 17))
+
+func add_feature_button(value: String, callback: Callable, disabled := false,
+		glyph := "", fill := Flat.SOFT, portrait := "") -> Button:
 	var item := Button.new()
 	item.text = value
 	item.disabled = disabled
 	item.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	item.custom_minimum_size = Vector2(0, 80)
+	item.custom_minimum_size = Vector2(0, 82)
 	item.pressed.connect(callback)
-	_skin_button(item, value.begins_with("确认") or value.begins_with("领取") or value in ["开始装饰", "一键全员喂食"])
+	Flat.skin(item, fill, 24, 32)
+	var texture: Texture2D
+	if not portrait.is_empty():
+		var tex := AtlasTexture.new()
+		tex.atlas = CatRosterScript.SHEET
+		tex.region = CatRosterScript.REGIONS[portrait]
+		tex.filter_clip = true
+		texture = tex
+	elif not glyph.is_empty():
+		texture = Flat.icon(glyph)
+	if texture:
+		item.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+		item.icon = texture
+		item.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		item.expand_icon = true
+		item.add_theme_constant_override("icon_max_width", 74 if portrait else 58)
+		item.add_theme_constant_override("h_separation", 14)
+		item.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		if portrait:
+			item.custom_minimum_size.y = 99
+	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		var style: StyleBox = item.get_theme_stylebox(state)
+		style.content_margin_left = 20
+		style.content_margin_right = 20
+		style.content_margin_top = 10
+		style.content_margin_bottom = 10
 	feature_actions.add_child(item)
 	return item
 
@@ -373,11 +431,11 @@ func _build_toolbar() -> void:
 		var names := ["取消", "收起家具", "保存布局"]
 		var callbacks := [_end_decor.bind(false), editor.remove_selected, _end_decor.bind(true)]
 		var action := top_hud.button(_tools, ["Cancel", "Remove", "Save"][i], Rect2(21+i*229, 107, 216, 82), callbacks[i])
-		_skin_button(action, i == 2)
+		Flat.skin(action, [Flat.PAPER, "ffcfbb", Flat.MINT][i], 25, 41)
 		action.text = names[i]
 	var tray := Panel.new()
 	tray.name = "Tray"
-	tray.add_theme_stylebox_override("panel", top_hud.box("fff2d5f7", 40, "b76b34", 4))
+	tray.add_theme_stylebox_override("panel", Flat.box("fffaf0fa", 40))
 	top_hud.place(_tools, tray, Rect2(10, 1078, 700, 197))
 	tray.mouse_filter = Control.MOUSE_FILTER_STOP
 
@@ -399,7 +457,7 @@ func begin_decor() -> void:
 		var action := top_hud.button(tray, key, Rect2(13 + index*226, 5, 218, 184), editor.select_item.bind(key))
 		action.disabled = not owned
 		var sprite := top_hud.image(action, load("res://assets/ui/room_furniture/%s.png" % key), Rect2(39, 0, 140, 140))
-		sprite.self_modulate = Color.WHITE if owned else Color("81664d77")
+		sprite.self_modulate = Color.WHITE if owned else Color("77716b80")
 		var label := str(CommonActions.NAMES[key]) + ("" if owned else " · 未拥有")
 		top_hud.text(action, label, Rect2(0, 136, 218, 38), 22)
 		index += 1
@@ -501,6 +559,7 @@ func build_art_scene() -> void:
 	art_background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	art_background.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	art_background.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	art_background.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	art_background.texture = load(art_assets.main)
 	art_background.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	art_root.add_child(art_background)
@@ -516,75 +575,44 @@ func build_art_scene() -> void:
 	art_root.add_child(art_scene)
 	art_scene.gui_input.connect(_art_scene_input)
 	login_panel = PanelContainer.new()
-	var web := OS.has_feature("web")
-	login_panel.position = Vector2(83, 783) if web else Vector2(40, 190)
-	login_panel.size = Vector2(554, 341) if web else Vector2(640, 570)
+	login_panel.name = "Welcome"
+	login_panel.size = PORTRAIT_VIEWPORT
 	login_panel.z_index = 60
-	login_panel.add_theme_stylebox_override("panel", _art_panel_style())
+	login_panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	hud.add_child(login_panel)
-	var login_box := VBoxContainer.new()
-	login_box.add_theme_constant_override("separation", 16)
-	login_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	login_panel.add_child(login_box)
-	var login_title := Label.new()
-	login_title.text = "🐾 猫咪小屋"
-	login_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	login_title.add_theme_font_size_override("font_size", 38)
-	login_title.add_theme_color_override("font_color", Color("#6b493b"))
-	login_box.add_child(login_title)
-	var subtitle := Label.new()
-	subtitle.text = "欢迎回到你的温暖猫咖"
-	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	subtitle.add_theme_font_size_override("font_size", 20)
-	subtitle.add_theme_color_override("font_color", Color("#9b806b"))
-	login_box.add_child(subtitle)
-	# The public Web edition saves in this browser and has no account service.
+	var cover := Control.new()
+	login_panel.add_child(cover)
+	top_hud.image(cover, preload("res://assets/ui/flat_hud/logo.png"), Rect2(65, 68, 590, 248))
+	var title := top_hud.text(cover, "猫咪小屋", Rect2(166, 170, 388, 84), 64)
+	title.add_theme_font_override("font", Flat.display_font())
+	var web := OS.has_feature("web")
+	var y := 888 if web else 720
+	top_hud.plate(cover, Rect2(83, y, 554, 1144 - y), "fffaf0f5", 56)
 	if not web:
-		var account := LineEdit.new()
-		account.placeholder_text = "账号 / 手机号"
-		account.custom_minimum_size = Vector2(520, 62)
-		login_box.add_child(account)
-		var password := LineEdit.new()
-		password.placeholder_text = "密码"
-		password.secret = true
-		password.custom_minimum_size = Vector2(520, 62)
-		login_box.add_child(password)
-	var enter := Button.new()
-	enter.text = "进入猫咖"
-	enter.custom_minimum_size = Vector2(450, 84) if web else Vector2(520, 72)
-	enter.add_theme_font_size_override("font_size", 24)
-	enter.add_theme_stylebox_override("normal", _art_button_style("#d49b72"))
-	enter.add_theme_stylebox_override("pressed", _art_button_style("#b97f5b"))
-	if web:
-		_skin_button(enter, true)
-		enter.add_theme_font_size_override("font_size", 30)
-	enter.pressed.connect(func():
+		for i in 2:
+			var entry := LineEdit.new()
+			entry.placeholder_text = "账号 / 手机号" if i == 0 else "密码"
+			entry.secret = i == 1
+			entry.add_theme_font_override("font", Flat.font())
+			entry.add_theme_font_size_override("font_size", 24)
+			entry.add_theme_color_override("font_color", Color(Flat.INK))
+			entry.add_theme_color_override("font_placeholder_color", Color(Flat.MUTED))
+			entry.add_theme_color_override("caret_color", Color(Flat.INK))
+			for state in ["normal", "focus"]:
+				var style := Flat.box(Flat.SOFT, 32, "75aa98", 3 if state == "focus" else 0)
+				style.content_margin_left = 25
+				style.content_margin_right = 25
+				entry.add_theme_stylebox_override(state, style)
+			top_hud.place(cover, entry, Rect2(132, 754 + 88 * i, 456, 73))
+			entry.mouse_filter = Control.MOUSE_FILTER_STOP
+	else:
+		top_hud.text(cover, "欢迎回到你的温暖猫咖", Rect2(120, 901, 480, 55), 23, Flat.MUTED)
+	var enter := top_hud.button(cover, "EnterCafe", Rect2(132, 957, 456, 98), func():
 		logged_in = true
 		switch_scene("cafe"))
-	login_box.add_child(enter)
-	var links := Label.new()
-	links.text = "本机存档    ·    自动保存" if web else "注册账号    ·    游客体验"
-	links.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	links.add_theme_font_size_override("font_size", 17)
-	links.add_theme_color_override("font_color", Color("#9b806b"))
-	login_box.add_child(links)
+	Flat.skin(enter, Flat.YELLOW, 35, 49)
+	enter.text = "进入猫咖"
+	top_hud.image(enter, Flat.icon("to_cafe"), Rect2(61, 16, 70, 70))
+	top_hud.image(enter, Flat.icon("next"), Rect2(355, 26, 46, 46))
+	top_hud.text(cover, "本机存档    ·    自动保存", Rect2(106, 1065, 508, 54), 22, Flat.MUTED)
 	art_scene.visible = false
-
-
-func _art_panel_style() -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.99, 0.97, 0.92, 0.96)
-	style.border_color = Color("#d8b18b")
-	style.set_border_width_all(3)
-	style.set_corner_radius_all(26)
-	style.content_margin_left = 50
-	style.content_margin_right = 50
-	style.content_margin_top = 35
-	style.content_margin_bottom = 35
-	return style
-
-func _art_button_style(color: String) -> StyleBoxFlat:
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color(color)
-	style.set_corner_radius_all(18)
-	return style

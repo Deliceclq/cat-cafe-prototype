@@ -1,6 +1,7 @@
 extends RefCounted
 ## Shared shortcuts. Purchases and layout changes are deliberately separate.
 
+const Flat = preload("res://scripts/flat_ui.gd")
 const Roster = preload("res://scripts/cat_roster.gd")
 const ROOMS = preload("res://scripts/room_editor.gd").ROOMS
 const NAMES := {
@@ -41,8 +42,8 @@ func _manager() -> void:
 		1 + floori(GameState.reputation / 25.0), GameState.reputation, 25 - GameState.reputation % 25,
 		GameState.cafe_level, GameState.house_level])
 	_ui.panel_line("当前使用本机存档。返回登录页会自动保存进度。")
-	_ui.add_feature_button("关闭角标提醒" if GameState.settings.badges else "开启角标提醒", _toggle_badges)
-	_ui.add_feature_button("保存并返回登录页", _ui.logout)
+	_ui.add_feature_button("关闭角标提醒" if GameState.settings.badges else "开启角标提醒", _toggle_badges, false, "event", Flat.MINT)
+	_ui.add_feature_button("保存并返回登录页", _ui.logout, false, "back")
 
 func _toggle_badges() -> void:
 	GameState.settings.badges = not GameState.settings.badges
@@ -53,14 +54,16 @@ func _toggle_badges() -> void:
 func _bag() -> void:
 	_ui.panel_start("bag", "我的物品", "猫粮 %d 份    ·    玩具剩余 %d 次" % [GameState.food_stock, GameState.toy_uses])
 	for room in ROOM_NAMES:
-		var items := PackedStringArray()
-		for key in ROOMS[room]:
-			var level := int(GameState.furniture.get(key, 0))
-			if level > 0:
-				var state := "已摆放" if GameState.room_layouts[room].has(key) else "已收起"
-				items.append("%s    %d 级    %s" % [NAMES[key], level, state])
-		_ui.panel_line("%s家具\n%s" % [ROOM_NAMES[room], "暂无家具" if items.is_empty() else "\n".join(items)])
-	_ui.add_feature_button("装饰当前%s" % ROOM_NAMES[_ui.scene_mode], _decor)
+		var owned: Array = ROOMS[room].filter(func(k): return GameState.furniture.get(k, 0) > 0)
+		var heading: Label = _ui.panel_line(ROOM_NAMES[room] + "家具")
+		heading.add_theme_color_override("font_color", Color(Flat.INK))
+		heading.add_theme_font_size_override("font_size", 28)
+		if owned.is_empty():
+			_ui.panel_line("暂无家具")
+		for key in owned:
+			var state := "已摆放" if GameState.room_layouts[room].has(key) else "已收起"
+			_furniture_line(key, int(GameState.furniture[key]), state)
+	_ui.add_feature_button("装饰当前%s" % ROOM_NAMES[_ui.scene_mode], _decor, false, "decor", Flat.YELLOW)
 
 func _coat(breed: String) -> String:
 	for alias in Roster.COATS:
@@ -90,34 +93,33 @@ func _album() -> void:
 		portrait.custom_minimum_size = Vector2(148, 150)
 		portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		card.add_child(portrait)
-		for region in ["portrait", coat]:
-			var texture := AtlasTexture.new()
-			texture.atlas = Roster.SHEET
-			texture.region = Roster.REGIONS[region]
-			texture.filter_clip = true
-			var image := TextureRect.new()
-			image.texture = texture
-			image.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
-			image.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-			image.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			image.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-			if region == coat and total == 0:
-				image.self_modulate = Color.BLACK
-			portrait.add_child(image)
+		var plate := Panel.new()
+		plate.add_theme_stylebox_override("panel", Flat.box("ffebad" if total else "ece5d8", 75))
+		_ui.top_hud.place(portrait, plate, Rect2(1, 2, 146, 146))
+		var texture := AtlasTexture.new()
+		texture.atlas = Roster.SHEET
+		texture.region = Roster.REGIONS[coat]
+		texture.filter_clip = true
+		var image: TextureRect = _ui.top_hud.image(portrait, texture, Rect2(15, 11, 118, 120))
+		if not total:
+			image.self_modulate = Color.BLACK
 		var label := Label.new()
 		label.text = "%s  ×%d" % [breed, total] if total else "%s  未解锁" % breed
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		label.add_theme_color_override("font_color", Color("#79462c") if total else Color("#886f5b"))
+		label.add_theme_font_override("font", Flat.font())
+		label.add_theme_color_override("font_color", Color(Flat.INK if total else Flat.MUTED))
 		label.add_theme_font_size_override("font_size", 20)
 		card.add_child(label)
 
 func _events() -> void:
 	var pending := GameState.events.filter(func(item): return item.get("status") == "待处理")
-	_ui.panel_start("event", "事件列表", "待处理 %d 件" % pending.size() if pending else "暂时没有待处理的事件")
+	_ui.panel_start("event", "事件列表", "待处理 %d 件" % pending.size() if pending else "")
+	if not pending:
+		_ui.empty_note("暂时没有待处理的事件", "moon")
 	for item in pending:
 		_ui.panel_line("%s\n%s" % [item.title, item.description])
-		_ui.add_feature_button("接受   ·   获得 %d 金币" % item.reward, _resolve.bind(item, true))
-		_ui.add_feature_button("婉拒", _resolve.bind(item, false))
+		_ui.add_feature_button("接受   ·   获得 %d 金币" % item.reward, _resolve.bind(item, true), false, "check", Flat.MINT)
+		_ui.add_feature_button("婉拒", _resolve.bind(item, false), false, "close")
 
 func _resolve(item: Dictionary, accept: bool) -> void:
 	if item.status == "待处理" and GameState.resolve_event(int(item.id), accept):
@@ -158,10 +160,11 @@ func _tasks() -> void:
 	for key in TASKS:
 		var task: Dictionary = TASKS[key]
 		var progress := mini(int(GameState.tasks.get(key, 0)), int(task.target))
-		_ui.panel_line("%s   ·   %d / %d %s" % [task.name, progress, task.target, task.unit])
+		_ui.meter("%s   ·   %d / %d %s" % [task.name, progress, task.target, task.unit],
+			progress, int(task.target), {"daily_feed":"bowl", "daily_play":"wand", "weekly_collect":"income"}[key])
 		var label := "已领取" if GameState.tasks.get(key + "_claimed", false) else "进行中"
 		var ready := _claimable(key)
-		_ui.add_feature_button("领取奖励" if ready else label, _claim.bind(key), not ready)
+		_ui.add_feature_button("领取奖励" if ready else label, _claim.bind(key), not ready, "", Flat.YELLOW)
 
 func _claim(key: String) -> void:
 	tick_day()
@@ -174,7 +177,7 @@ func _claim(key: String) -> void:
 		_ui.refresh_ui()
 	_tasks()
 
-func _furniture_line(key: String, level: int) -> void:
+func _furniture_line(key: String, level: int, placement := "") -> void:
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 14)
@@ -190,7 +193,9 @@ func _furniture_line(key: String, level: int) -> void:
 	var status := "%d 级" % level if level > 0 else "未拥有"
 	if level >= 5:
 		status = "已满级"
-	var line: Label = _ui.panel_line("%s   ·   %s\n%s" % [NAMES[key], status, EFFECTS[key]])
+	var caption := "%s   ·   %s" % [NAMES[key], status]
+	caption += "\n" + EFFECTS[key] if placement.is_empty() else "     " + placement
+	var line: Label = _ui.panel_line(caption)
 	line.reparent(row, false)
 	line.custom_minimum_size.x = 0
 	line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -201,9 +206,9 @@ func _furniture_line(key: String, level: int) -> void:
 func _shop() -> void:
 	_ui.panel_start("shop", "商店", "持有 %d 金币    ·    猫粮 %d 份    ·    玩具 %d 次" % [
 		GameState.coins, GameState.food_stock, GameState.toy_uses])
-	_ui.add_feature_button("普通猫粮 ×5   ·   150 金币", _buy.bind(GameState.buy_food.bind(5), "普通猫粮"), GameState.coins < 150)
-	_ui.add_feature_button("高级猫粮 ×5   ·   400 金币", _buy.bind(GameState.buy_food.bind(5, true), "高级猫粮"), GameState.coins < 400)
-	_ui.add_feature_button("玩具 3 次   ·   180 金币", _buy.bind(GameState.buy_toys.bind(3), "玩具"), GameState.coins < 180)
+	_ui.add_feature_button("普通猫粮 ×5   ·   150 金币", _buy.bind(GameState.buy_food.bind(5), "普通猫粮"), GameState.coins < 150, "food", "fff0c6")
+	_ui.add_feature_button("高级猫粮 ×5   ·   400 金币", _buy.bind(GameState.buy_food.bind(5, true), "高级猫粮"), GameState.coins < 400, "bowl", "ffe0c3")
+	_ui.add_feature_button("玩具 3 次   ·   180 金币", _buy.bind(GameState.buy_toys.bind(3), "玩具"), GameState.coins < 180, "wand", "d9eee6")
 	_ui.panel_line("%s家具    ·    购买后可在装饰中摆放" % ROOM_NAMES[_ui.scene_mode])
 	for key in ROOMS[_ui.scene_mode]:
 		var level := int(GameState.furniture.get(key, 0))
@@ -213,7 +218,7 @@ func _shop() -> void:
 		var price := 120 + level * 160
 		var action := "购买%s" % NAMES[key] if not level else "%s升级至 %d 级" % [NAMES[key], level + 1]
 		_ui.add_feature_button("%s    ·    %d 金币" % [action, price],
-			_buy.bind(GameState.upgrade_furniture.bind(key), NAMES[key], key), GameState.coins < price)
+			_buy.bind(GameState.upgrade_furniture.bind(key), NAMES[key], key), GameState.coins < price, "coin", Flat.YELLOW)
 
 func _buy(purchase: Callable, item: String, furniture_key := "") -> void:
 	if purchase.call():
@@ -231,7 +236,7 @@ func _buy(purchase: Callable, item: String, furniture_key := "") -> void:
 func _decor() -> void:
 	var room: String = _ui.scene_mode
 	_ui.panel_start("decor", "%s装饰" % ROOM_NAMES[room], "选择已拥有的家具，拖动到合适的位置，保存后生效。")
-	_ui.add_feature_button("开始装饰", _ui.begin_decor)
+	_ui.add_feature_button("开始装饰", _ui.begin_decor, false, "decor", Flat.YELLOW)
 	for key in ROOMS[room]:
 		_furniture_line(key, int(GameState.furniture.get(key, 0)))
-	_ui.add_feature_button("去商店购买或升级家具", _shop)
+	_ui.add_feature_button("去商店购买或升级家具", _shop, false, "shop", Flat.MINT)

@@ -27,7 +27,13 @@ Web 载入页位于 [web/shell.html](web/shell.html)。[字体](assets/fonts/OFL
 
 ## 场景入口
 
-[双场景预览](../outputs/godot-hud-compare.png) · [猫咖高清图](../outputs/godot-hud-cafe.png) · [猫舍高清图](../outputs/godot-hud-house.png) · [功能弹窗](../outputs/godot-hud-panels.png) · [提醒与装饰](../outputs/godot-hud-decor.png)
+[两间房的主界面](../outputs/godot-main-pair.png) · [猫咖高清图](../outputs/godot-main-cafe.png) · [猫舍高清图](../outputs/godot-main-house.png) · [图标素材包](../outputs/godot-main-icons.zip)
+
+[新版界面预览](../outputs/godot-ui-preview.png) · [猫舍实录](../outputs/godot-walk8-house.gif) · [步态特写](../outputs/godot-walk8-detail.gif)
+
+主界面及功能预览使用独立演示存档，桌面版的账号输入区在 Web 版中隐藏。登录页、快捷入口、经营详情、猫咪档案与功能弹窗共用一套扁平插画和图标，弹窗样式由 [flat_ui.gd](scripts/flat_ui.gd) 统一管理。
+
+进入猫咖后可以直接看到客人进店、等位、与当班猫互动、喝饮品和结账。普通客人、爱猫客人和 VIP 会蹲下摸猫，拍照客人会举起相机。右下角待收取金额在客人付款后增加。新存档仍以三只猫开局。
 
 | 位置 | 猫咖 | 猫舍 |
 | --- | --- | --- |
@@ -40,22 +46,24 @@ Web 载入页位于 [web/shell.html](web/shell.html)。[字体](assets/fonts/OFL
 
 两侧的小箭头可单独收起或展开一列，设置会写入存档。店长设置里可关闭角标提醒。事件列表用于处理邀请，营业报告记录客流和收入。任务页可领取每日喂食、陪玩以及每周收取收益的奖励。
 
-猫咖管理可扩张营业位、暂停迎客，点击「查看店内客人」打开动态营业画面。猫舍管理可以升级容量。繁育需手选两只猫并确认，每条派遣路线手选一至三只。今日照护可一键喂食，点击需要照护的猫可以进入档案。
+猫咖管理可扩张营业位、暂停迎客，点击「查看店内客人」可查看座位、顾客状态和当班猫咪详情。猫舍管理可以升级容量。繁育需手选两只猫并确认，每条派遣路线手选一至三只。今日照护可一键喂食，点击需要照护的猫可以进入档案。
 
 ## 我的猫咪
 
-进入猫咖或猫舍后，点击底部最左边的「我的猫咪」。列表按存档展示所有猫咪，包括正在营业的猫。单屏最多四只，超过四只可上下滑动。点卡片打开档案，可查看完整名字、个性、状态、喂食和陪玩。点击「返回猫咪列表」或按 Esc 返回原来的位置。
+点底栏最左边的「我的猫咪」，用窗台两侧的箭头切换猫咪。顶部显示已拥有数量和猫舍容量，立绘下方显示名字、品种、品阶、品质和当前状态。四个圆环分别显示饱腹、健康、心情和亲密度，可直接喂食或陪玩。
 
-顶部显示猫舍容量，头像下方显示品阶，星星代表品质。四条进度条分别对应饱腹、健康、心情和亲密。底部显示猫粮库存，「一键全员喂食」按饱腹从低到高给未吃饱的猫各喂一份。
+底部的头像每行最多五只，超过一行可以上下滑动。点头像或窗台上的立绘打开档案，查看个性和同时存在的状态。点左上角箭头或按 Esc 回到列表。底部显示猫粮库存，「一键喂食」按饱腹从低到高给未吃饱的猫各喂一份。
 
-[新存档截图](../outputs/godot-cat-roster-fresh.png) · [八只猫演示存档](../outputs/godot-cat-roster.png) · [橘猫档案](../outputs/godot-cat-profile.png) · [黑白猫档案](../outputs/godot-cat-profile-tux.png) · [八款猫咪形象](../outputs/godot-cats.png)
+[新存档截图](../outputs/godot-cat-roster-fresh.png) · [演示存档](../outputs/godot-cat-roster.png) · [橘猫档案](../outputs/godot-cat-profile.png) · [黑白猫档案](../outputs/godot-cat-profile-tux.png) · [八款猫咪形象](../outputs/godot-cats.png)
 
-界面由 [cat_roster.gd](scripts/cat_roster.gd) 创建。美术源文件为 [cat-roster.cjs](../scripts/art/cat-roster.cjs)，生成的图集与区域表位于 `assets/ui/cat_roster/`。猫咪和圆框各自独立。文字使用系统字体，图集不含字体或玩家数据。图鉴按当前拥有的猫咪点亮八种形象，尚未拥有的品种显示黑色剪影。流浪猫救助也可能出现奶牛猫和三花。
+界面由 [cat_roster.gd](scripts/cat_roster.gd) 创建。美术源文件为 [cat-roster.cjs](../scripts/art/cat-roster.cjs)，高清立绘图集与区域表位于 `assets/ui/cat_roster/`，每张立绘占 651×660 像素。图鉴按当前拥有的猫咪点亮八种形象，尚未拥有的品种显示黑色剪影。流浪猫救助也可能出现奶牛猫和三花。
 
-正常运行游戏只需 Godot。重新生成美术时，在已安装 Node.js 22 和 sharp 0.35.5 的环境下从仓库根目录运行以下命令。第一条会更新工程图集，第二条单独导出透明 PNG 和可编辑 SVG。
+正常运行游戏只需 Godot。[猫咪与客人素材包](../outputs/cat-roster-art.zip)包含猫咪坐姿、动作图集和绘图脚本。重新生成美术时，在已安装 Node.js 22 和 sharp 0.35.5 的环境下从仓库根目录运行以下命令。前三条更新工程图集，最后一条单独导出坐姿和旧版界面组件的透明 PNG 和可编辑 SVG。
 
 ```powershell
 node scripts/art/cat-roster.cjs
+node scripts/art/cat-poses.cjs
+node scripts/art/cafe-guests.cjs
 node scripts/art/cat-roster.cjs --export outputs/roster-art
 ```
 
@@ -86,15 +94,24 @@ node scripts/art/cat-roster.cjs --export outputs/roster-art
 
 - `assets/ui/main_menu.png` 用作登录前的主界面场景，登录后默认显示 `assets/ui/cafe.png` 猫咖场景。
 - `assets/ui/cattery.png` 作为猫舍场景，可通过场景切换图标进入。
-- [scene_hud.gd](scripts/scene_hud.gd) 把原有 `assets/ui/badge_*.png` 和新增的 `assets/ui/scene_badges/` 固定在单独的屏幕层。公共、猫咖、猫舍交互由 [common_actions.gd](scripts/common_actions.gd)、[cafe_actions.gd](scripts/cafe_actions.gd) 和 [house_actions.gd](scripts/house_actions.gd) 分别处理。
+- [scene_hud.gd](scripts/scene_hud.gd) 将 `assets/ui/flat_hud/` 中的图标和底栏固定在单独的屏幕层。猫咪互动爱心和结账金币共用这套图集。公共、猫咖、猫舍交互由 [common_actions.gd](scripts/common_actions.gd)、[cafe_actions.gd](scripts/cafe_actions.gd) 和 [house_actions.gd](scripts/house_actions.gd) 分别处理。
 - 猫咖和猫舍背景会先按 720×1280 竖屏高度完整覆盖，再裁剪横向超出部分。背景支持左右拖动，缩放范围限制在 100%～135%，拖动不会露出场景外的空白。
-- 登录界面和场景使用 720×1280 竖屏逻辑分辨率。单指拖动、双指缩放，桌面端用鼠标拖动和滚轮。Windows 下检查了 360×640 和 1080×1920 窗口的画面，手机真机仍待验证。
-- [room_cats.gd](scripts/room_cats.gd) 在主场景绘制坐姿猫咪。上岗的猫仅在猫咖显示，治疗和派遣中的猫暂时离开房间。客人和猫咪的动态互动保留在猫咖的店内画面。
+- 登录界面和场景使用 720×1280 竖屏逻辑分辨率。单指拖动、双指缩放，桌面端用鼠标拖动和滚轮。Windows 下检查了 360×640 和 1080×1920 窗口的画面，另用 Chrome 在 390×844 模拟触屏环境检查 Web 版的登录、场景切换、猫咪列表、档案、治疗室和商店。尚未验证手机真机。
+- [room_cats.gd](scripts/room_cats.gd) 负责两间房里的自由活动、互动动作和结账提示。上岗猫只在猫咖显示，治疗和派遣中的猫暂时离开房间。猫舍的猫会散步、眨眼、摇尾巴、舔爪或打盹。主场景与店内详情共用同一个 [CafeService](scripts/cafe_service.gd) 实例，客人配对、状态、收入和离线结算都由它处理。
+- [room_paths.gd](scripts/room_paths.gd) 按墙壁、吧台和已保存的家具占地建立可行走区域，给每个座位寻找一对相邻的互动位置。按脚底高度绘制人物、猫和家具，角色经过彼此时可能短暂重叠。
+- [cat_sprite.gd](scripts/cat_sprite.gd) 和 [guest_sprite.gd](scripts/guest_sprite.gd) 分别读取 8 款猫咪和 4 类客人的透明图集。修改 [cat-poses.cjs](../scripts/art/cat-poses.cjs) 后需同时生成列表坐姿和移动图集。每款猫咪有 15 个日常姿势、8 帧行走和 5 帧起身动作，落座时倒序播放起身动作。两张移动图集各有四种猫，每行 10 格，每格 200×184 像素。各帧的脚底锚点为 (92, 162)，按移动距离推进步态。客人动作来自 [cafe-guests.cjs](../scripts/art/cafe-guests.cjs)。
 - [room_editor.gd](scripts/room_editor.gd) 负责两套独立布局。进入「家具布局 → 开始装饰」后猫咪暂时隐藏。选取已拥有的家具，拖动查看绿色可放区域或红色冲突区域。保存布局才会写入存档，取消可撤销预览。家具加成仍按已拥有的等级计算，收起家具不扣除加成。
 
-[新增图标及家具预览](../outputs/scene-hud-art.png) · [可编辑 SVG 和透明 PNG 素材包](../outputs/scene-hud-art.zip)
+[图标、底栏和界面插画](../outputs/godot-main-icons.zip)由 [flat-hud.cjs](../scripts/art/flat-hud.cjs) 和 [window-art.cjs](../scripts/art/window-art.cjs) 生成。修改后用第一条命令同步刷新图集和区域表。第二条命令将可编辑 SVG 与独立透明 PNG 导出到指定目录。部分 PNG 带有程序生成的奶白描边。
 
-新增 12 枚徽章的文字由 Godot 绘制，另有 1 枚猫爪金币和 6 件家具。使用与猫咪图集相同的 Node.js 和 sharp 环境，在仓库根目录运行以下命令更新工程 PNG。附加 `--export 目录` 可单独输出 SVG 和 PNG。
+```powershell
+node scripts/art/flat-hud.cjs
+node scripts/art/flat-hud.cjs --export outputs/flat-art
+```
+
+[旧版徽章和家具预览](../outputs/scene-hud-art.png) · [旧版素材包](../outputs/scene-hud-art.zip)
+
+Web 载入页仍使用原有的猫爪金币。以下命令用于更新旧版徽章、猫爪金币和场景家具。
 
 ```powershell
 node scripts/art/scene-badges.cjs
@@ -103,13 +120,13 @@ node scripts/art/room-furniture.cjs
 
 ## 引擎验收
 
-三组测试共 308 项。单独验证场景按钮时，运行下面的命令，检查 188 项场景切换、触控、弹窗、选猫、提醒、金币与家具布局行为。
+三组测试共 384 项，包含主场景 257 项、猫咪列表 47 项和猫咖 80 项。单独验证主场景时，运行下面的命令，检查 257 项场景切换、按钮边界与重叠、触控、弹窗、选猫、提醒、金币、家具布局、寻路、起身与落座、角色互动行为。
 
 ```powershell
 .\scripts\verify-godot.ps1 -Godot 'G:\Godot_v4.8-stable_win64_console.exe' -HudOnly
 ```
 
-仅验证猫咪列表时，在仓库根目录执行以下命令。将 `-Godot` 后的路径换成本机控制台版引擎路径。脚本复制一份项目，使用独立存档，运行 40 项模拟触摸、导航、图像匹配、状态和库存检查。
+仅验证猫咪列表时，在仓库根目录执行以下命令。将 `-Godot` 后的路径换成本机控制台版引擎路径。脚本复制一份项目，使用独立存档，运行 47 项模拟触摸、导航、图像匹配、状态和库存检查。
 
 ```powershell
 .\scripts\verify-godot.ps1 -Godot 'G:\Godot_v4.8-stable_win64_console.exe' -RosterOnly
