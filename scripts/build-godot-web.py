@@ -2,6 +2,7 @@
 import argparse
 import gzip
 import hashlib
+import io
 import json
 from pathlib import Path
 import re
@@ -15,25 +16,102 @@ ROOT = Path(__file__).resolve().parents[1] / "godot-game"
 ROOMS = {"cafe": "cafe.png", "house": "cattery.png"}
 
 
-def copy_room(project, site, image):
+def mobile_login_art(project, godot, tmp):
+    # Only change the staged copy. The title is fixed, unlike the two panoramas.
+    script = Path(__file__).resolve().parent / "art/web-login.gd"
+    login = project / "assets/ui/main_menu.png"
+    reduced = Path(tmp) / "mobile-login.png"
+    subprocess.run([godot, "--headless", "--path", tmp, "--script", str(script),
+                    "--", str(login), str(reduced)], check=True)
+    reduced.replace(login)
+    meta = login.with_suffix(".png.import")
+    text = meta.read_text(encoding="utf-8")
+    for key, value in (("compress/mode", "1"), ("compress/lossy_quality", "0.94"),
+                       ("mipmaps/generate", "false")):
+        text, count = re.subn(rf"^{re.escape(key)}=.*$", f"{key}={value}", text, flags=re.MULTILINE)
+        if count != 1:
+            raise ValueError(f"Expected one {key} setting in {meta.name}")
+    meta.write_text(text, encoding="utf-8")
+
+
+def compact_texture(path):
+    # Re-encode the embedded WebPs in the scratch project's Godot 4.8 texture.
+    # Keep the header and every mip level, including RGB under transparent pixels.
+    from PIL import Image
+    raw = path.read_bytes()
+    if raw[:4] != b"GST2" or raw[64:72] != b"WEBPVP8L":
+        raise ValueError(f"Expected a lossless WebP texture in {path.name}")
+    result = bytearray(raw[:52])
+    pos = 52
+    levels = struct.unpack_from("<I", raw, 44)[0] + 1
+    for _ in range(levels):
+        size = struct.unpack_from("<I", raw, pos)[0]
+        stream = raw[pos + 4:pos + 4 + size]
+        pos += 4 + size
+        if len(stream) != size or stream[12:16] != b"VP8L":
+            raise ValueError(f"Unexpected mip format in {path.name}")
+        if size > 4096:
+            with Image.open(io.BytesIO(stream)) as source:
+                output = io.BytesIO()
+                source.save(output, "WEBP", lossless=True, exact=True, method=6, quality=100)
+                if output.tell() < size:
+                    candidate = output.getvalue()
+                    with Image.open(io.BytesIO(candidate)) as decoded:
+                        if (decoded.size != source.size or
+                                decoded.convert("RGBA").tobytes() != source.convert("RGBA").tobytes()):
+                            raise ValueError(f"RGBA mismatch in {path.name}")
+                    stream = candidate
+        result.extend(struct.pack("<I", len(stream)))
+        result.extend(stream)
+    if pos != len(raw):
+        raise ValueError(f"Unexpected data after mip levels in {path.name}")
+    if len(result) < len(raw):
+        path.write_bytes(result)
+    return len(raw) - len(result)
+
+
+def imported_texture(project, source):
+    meta = source.with_suffix(".png.import").read_text(encoding="utf-8")
+    imported = re.search(r'^path="res://([^"]+\.ctex)"', meta, re.MULTILINE)[1]
+    return project / imported
+
+
+def compact_atlases(project):
+    ui = project / "assets/ui"
+    saved = 0
+    for folder in ("cat_roster", "flat_hud", "cafe_guests", "room_furniture"):
+        for source in sorted((ui / folder).glob("*.png")):
+            saved += compact_texture(imported_texture(project, source))
+    print(f"Lossless texture compression saved {saved} bytes", flush=True)
+
+
+def copy_room(project, site, image, mobile_art=False):
     # Take the imported VP8L bitstream as-is, including its alpha and color data.
     # Guard against format changes and accidental lossy reimports.
     source = project / "assets/ui" / image
-    meta = source.with_suffix(".png.import").read_text(encoding="utf-8")
-    imported = re.search(r'^path="res://([^"]+\.ctex)"', meta, re.MULTILINE)[1]
-    raw = (project / imported).read_bytes()
+    raw = imported_texture(project, source).read_bytes()
     if (raw[:4] != b"GST2" or raw[56:60] != b"RIFF" or raw[64:72] != b"WEBPVP8L"
             or struct.unpack_from("<I", raw, 52)[0] != len(raw) - 56
             or struct.unpack_from("<II", raw, 8) != (2816, 1584)):
         raise ValueError(f"{image}: expected one full-size lossless WebP in Godot 4.8 CTEX")
     webp = raw[56:]
+    if mobile_art:
+        from PIL import Image
+        # Keep the original 16:9 composition and the 1280px viewport height.
+        with Image.open(io.BytesIO(webp)) as scene:
+            output = io.BytesIO()
+            scene.resize((2304, 1296), Image.Resampling.LANCZOS).save(
+                output, "WEBP", quality=93, method=6)
+            webp = output.getvalue()
+        if webp[12:16] != b"VP8 " or len(webp) > 800_000:
+            raise ValueError(f"{image}: unexpected mobile WebP format or size")
     name = f"{source.stem}-{hashlib.sha256(webp).hexdigest()[:16]}.webp"
     (site / name).write_bytes(webp)
     return name
 
 
-def finalize(project, site, game, archive=None, mobile_login=False):
-    rooms = {key: copy_room(project, site, image) for key, image in ROOMS.items()}
+def finalize(project, site, game, archive=None, mobile_login=False, mobile_art=False):
+    rooms = {key: copy_room(project, site, image, mobile_art) for key, image in ROOMS.items()}
     page = site / f"{game}.html"
     html = page.read_text(encoding="utf-8")
     prefix = "const config = "
@@ -63,7 +141,7 @@ def finalize(project, site, game, archive=None, mobile_login=False):
     html = html.replace("const roomFiles = null;", f"const roomFiles = {json.dumps(rooms)};")
     if f'src="{engine}.js"' not in html or not all(name in html for name in rooms.values()):
         raise ValueError("The web shell no longer matches the release configuration")
-    budget = 11_000_000 if mobile_login else 15_000_000
+    budget = 7_500_000 if mobile_art else 9_000_000 if mobile_login else 15_000_000
     if (site / cfg["mainPack"]).stat().st_size > budget:
         raise ValueError(f"Startup pack exceeds {budget} bytes. Check login artwork and room exclusions.")
     (site / "index.html").write_text(html, encoding="utf-8")
@@ -92,22 +170,15 @@ def finalize(project, site, game, archive=None, mobile_login=False):
         print(f"Static site: {archive}, SHA256 {hashlib.sha256(archive.read_bytes()).hexdigest()}")
 
 
-def build(godot, site, game, archive=None, mobile_login=False):
+def build(godot, site, game, archive=None, mobile_login=False, mobile_art=False):
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", game):
         raise ValueError("Expected a file stem")
     site.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="cat-web-") as tmp:
         project = Path(tmp) / "project"
         shutil.copytree(ROOT, project, ignore=shutil.ignore_patterns(".godot", "*.tmp"))
-        if mobile_login:
-            # Only replace the staged login artwork. Keep all source PNGs and
-            # the zoomable panoramas at their original resolution.
-            script = Path(__file__).resolve().parent / "art/web-login.gd"
-            login = project / "assets/ui/main_menu.png"
-            reduced = Path(tmp) / "mobile-login.png"
-            subprocess.run([godot, "--headless", "--path", tmp, "--script", str(script),
-                            "--", str(login), str(reduced)], check=True)
-            reduced.replace(login)
+        if mobile_art or mobile_login:
+            mobile_login_art(project, godot, tmp)
         # Ordinary editor exports stay self-contained. Only this temporary
         # project refers to the separately hosted panoramas.
         preset = project / "export_presets.cfg"
@@ -116,8 +187,10 @@ def build(godot, site, game, archive=None, mobile_login=False):
         preset.write_text(text.replace('exclude_filter="', f'exclude_filter="{extra},'), encoding="utf-8")
         cmd = [godot, "--headless", "--path", str(project)]
         subprocess.run(cmd + ["--import", "--quit"], check=True)
+        if mobile_art:
+            compact_atlases(project)
         subprocess.run(cmd + ["--export-release", "Web", str(site / (game + ".html"))], check=True)
-        finalize(project, site, game, archive, mobile_login)
+        finalize(project, site, game, archive, mobile_login, mobile_art)
 
 
 if __name__ == "__main__":
@@ -126,8 +199,10 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, default=Path("build/web/site"))
     parser.add_argument("--name", default="index")
     parser.add_argument("--mobile-login", action="store_true",
-                        help="Use the login image's 792x1408 mip level for the 720x1280 Web canvas")
+                        help="Encode only the fixed 792x1408 login art as a high-quality lossy WebP")
+    parser.add_argument("--mobile-art", action="store_true",
+                        help="Optimize the login, both panoramas and lossless sprite sheets (requires Pillow)")
     parser.add_argument("--static-archive", type=Path, metavar="FILE.tar.gz",
                         help="Also package cat-cafe/ for static hosting without server compression")
     args = parser.parse_args()
-    build(args.godot, args.output.resolve(), args.name, args.static_archive, args.mobile_login)
+    build(args.godot, args.output.resolve(), args.name, args.static_archive, args.mobile_login, args.mobile_art)

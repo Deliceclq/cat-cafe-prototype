@@ -14,23 +14,29 @@
 
 GitHub Pages 使用 GitHub Actions 发布。推送 `godot-game/`、[Web 构建脚本](../scripts/build-godot-web.py)、[登录图导出脚本](../scripts/art/web-login.gd)或工作流的改动到 `main` 会自动部署，也可以手动运行 `Publish Godot Web`。启动资源包使用提交编号，Godot 引擎和场景图以内容摘要命名，浏览器可以复用未变更的资源。
 
-[Web 预设](export_presets.cfg)排除了旧版徽章、切换图和历史清单。直接从编辑器导出时两张全景图仍在包内。发布脚本会在临时工程中把两张全景图单独导出，直接复用 Godot 4.8 的无损 WebP 数据，不缩放或重新编码。登录页出现后加载猫咖，进入猫咖后加载猫舍。慢网下会保留当前画面，若下载中断，可再次点击进入。更新 Godot 版本时需复核 CTEX 格式和场景分辨率。
+[Web 预设](export_presets.cfg)排除了旧版徽章、切换图和历史清单。直接从编辑器导出时两张全景图仍在包内。发布脚本在临时工程中单独导出两张全景图。登录页出现后加载猫咖，进入猫咖后加载猫舍。慢网下会保留当前画面，若下载中断，可再次点击进入。更新 Godot 版本时需复核 CTEX 格式和场景分辨率。
 
 本地复现发布包需安装 Python 3.10+ 和 Godot 4.8 stable 对应版本的导出模板。从仓库根目录执行下列命令后，打开 [本地试玩](http://127.0.0.1:8060/)。
 
 ```powershell
-python scripts/build-godot-web.py --godot 'G:\Godot_v4.8-stable_win64_console.exe' --output build/web/site --mobile-login
+python -m pip install Pillow==12.2.0
+python scripts/build-godot-web.py --godot 'G:\Godot_v4.8-stable_win64_console.exe' --output build/web/site --mobile-art
 python -m http.server 8060 --bind 127.0.0.1 --directory build/web/site
 ```
 
-GitHub Pages 构建和上述命令使用 `--mobile-login`。脚本用 Godot 在临时副本里提取登录背景的 792 × 1408 缩略层，继续使用无损 WebP 和更小的缩略层。原始 PNG、编辑器导出和两张可缩放全景图保持原样。当前 720 × 1280 画布下，启动资源包从 14.97 MB 减至 10.10 MB，超过 11 MB 时构建会提示检查。若更改画布尺寸、登录背景尺寸或增加登录画面缩放，应重新评估取用的图层。不传这个参数时仍打包原始分辨率。
+GitHub Pages 和上述命令使用 `--mobile-art`。本地 Godot 4.8 实测启动资源包约 5.94 MB，超过 7.5 MB 时构建会提示检查。不同 WebP 编码器版本的产物大小会略有差异。
+
+- 登录背景以 792 × 1408、质量 94 导出单层 WebP，约 431 KB。单独使用 `--mobile-login` 只启用这项优化。
+- 猫咖和猫舍全景图按 16∶9 等比缩至 2304 × 1296，使用质量 93 的 WebP。每张图的构建上限是 800 KB。加载时检查文件头、长度和解码后的尺寸，兼容旧的 2816 × 1584 无损图。场景使用原有的逻辑尺寸、家具坐标和 1 至 1.35 倍缩放范围。
+- 猫咪、客人、家具和界面图集只重编码临时工程中的无损 WebP。每层解码后的全部 RGBA 字节都要与原图一致，保留透明像素的颜色，避免缩放时出现黑边。
+- 原始 PNG、编辑器导出和存档格式保持原样。不传上述两个参数时保留原分辨率与无损贴图，无需安装 Pillow。修改画布或缩放上限后应重新检查手机视口和最大缩放下的细节。
 
 ### 在现有静态站点下部署猫咖
 
 需要保留原站首页时，可单独生成 `cat-cafe/` 子目录的压缩包。每次发布请更换 `--name` 的版本号，避免浏览器复用旧资源包。
 
 ```powershell
-python scripts/build-godot-web.py --godot 'G:\Godot_v4.8-stable_win64_console.exe' --output build/web/standalone --name cats-v1 --mobile-login --static-archive build/web/cat-cafe.tar.gz
+python scripts/build-godot-web.py --godot 'G:\Godot_v4.8-stable_win64_console.exe' --output build/web/standalone --name cats-v1 --mobile-art --static-archive build/web/cat-cafe.tar.gz
 ```
 
 将生成的 `.tar.gz` 上传至站点外，按构建输出的 SHA-256 校验文件。先确认该站点允许直接访问静态子目录，且没有占用 `/cat-cafe/` 的文件、链接或路由。首次安装时在已确认的站点根目录运行以下命令，将 `/path/to/cat-cafe.tar.gz` 换成上传路径。若目录已存在，命令将停止。

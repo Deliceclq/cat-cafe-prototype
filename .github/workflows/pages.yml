@@ -48,13 +48,15 @@ jobs:
           curl -fsSL --retry 3 "${base}_export_templates.tpz" -o templates.tpz
           echo "b8469c093e25fab3b78c8e3e12474cd962550116ba363eac7bb83adc9c730c78  templates.tpz" | sha256sum -c -
           unzip -p templates.tpz templates/web_nothreads_release.zip > "$templates/web_nothreads_release.zip"
+      - name: Install WebP encoder for mobile art
+        run: python3 -m pip install --only-binary=:all: Pillow==12.2.0
       - name: Export from the shared Godot project
         run: |
           set -euo pipefail
           godot="$HOME/.local/bin/godot"
           mkdir -p public
           game="cats-${GITHUB_SHA:0:12}"
-          python3 scripts/build-godot-web.py --godot "$godot" --output public --name "$game" --mobile-login
+          python3 scripts/build-godot-web.py --godot "$godot" --output public --name "$game" --mobile-art
           test -s public/engine-*.wasm
           test -s "public/$game.pck"
           grep -q "$game.pck" public/index.html

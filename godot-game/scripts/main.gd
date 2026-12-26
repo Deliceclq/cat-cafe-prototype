@@ -167,8 +167,10 @@ func _on_panorama(result: int, code: int, _headers: PackedStringArray, bytes: Pa
 	var image := Image.new()
 	# Don't send truncated files or an HTML error response to the WebP decoder.
 	var complete := result == HTTPRequest.RESULT_SUCCESS and code == 200 and bytes.size() >= 25 \
-		and bytes.decode_u32(4) == bytes.size() - 8 and bytes.slice(8, 16).get_string_from_ascii() == "WEBPVP8L"
-	if complete and image.load_webp_from_buffer(bytes) == OK and image.get_size() == Vector2i(2816, 1584):
+		and bytes.slice(0, 4).get_string_from_ascii() == "RIFF" and bytes.decode_u32(4) == bytes.size() - 8 \
+		and bytes.slice(8, 16).get_string_from_ascii() in ["WEBPVP8L", "WEBPVP8 "]
+	if complete and image.load_webp_from_buffer(bytes) == OK \
+			and image.get_size() in [Vector2i(2816, 1584), Vector2i(2304, 1296)]:
 		_panoramas[mode] = ImageTexture.create_from_image(image)
 	if _pending_room != mode:
 		return
