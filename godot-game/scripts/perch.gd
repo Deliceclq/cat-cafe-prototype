@@ -10,6 +10,10 @@ const MATS := {
 const STEP := Vector2(64, 119)
 const CROUCH := .17
 const IMPACT := .09
+const STAYS := {
+	"cat_tree": Vector2(21, 29), "coffee_table": Vector2(20, 35),
+	"window": Vector2(26, 43), "bed": Vector2(42, 66)
+}
 
 static func _taken(key: String, cats: Array) -> bool:
 	for other in cats:
@@ -94,11 +98,19 @@ static func ascend(cat: Dictionary) -> void:
 static func _rest(cat: Dictionary, dt: float) -> void:
 	var p: Dictionary = cat.perch
 	p.elapsed += dt
-	var pose := "sit"
+	var pose := "doze"
 	match p.kind:
 		"bed": pose = "doze" if p.elapsed > .5 else "sit"
-		"window", "cat_tree": pose = "look" if p.elapsed < 2.4 else "sit"
-		"coffee_table": pose = "groom" if p.elapsed > 1.3 else "sit"
+		"window", "cat_tree":
+			if p.elapsed < 2.4:
+				pose = "look"
+			elif p.elapsed < 4.0:
+				pose = "sit"
+		"coffee_table":
+			if p.elapsed < 1.3:
+				pose = "sit"
+			elif p.elapsed < 3.4:
+				pose = "groom"
 	Cat.rest(cat, pose, dt)
 	if p.leave or p.elapsed >= p.stay:
 		# Turn on the mat before leaving, using the same get-up cycle as walking.
@@ -146,7 +158,6 @@ static func advance(cat: Dictionary, dt: float, interrupt: bool) -> bool:
 	else:
 		p.stage = "rest"
 		p.elapsed = 0.0
-		p.stay = (5.4 if p.kind == "bed" else 3.6) + fmod(cat.id * .73, 1.7)
 		cat.action = "stand"
 		cat.phase = Cat.STAND_TIME
 	return true

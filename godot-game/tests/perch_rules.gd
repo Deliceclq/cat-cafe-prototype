@@ -43,7 +43,7 @@ static func run(main, check: Callable) -> void:
 
 # Run the same update path as the game. Refresh saved placements once a
 # second to catch a jump restarted or silently cancelled by a HUD refresh.
-static func _reach(main, check: Callable, mat: Vector2) -> Dictionary:
+static func _reach(main, check: Callable, mat: Vector2, approach_seconds := 45) -> Dictionary:
 	var view = main.room_cats
 	if not check.call(view._items.size() == 1, "Load the saved sprite from the room editor"):
 		return {}
@@ -56,7 +56,7 @@ static func _reach(main, check: Callable, mat: Vector2) -> Dictionary:
 	var previous := {}
 	var smooth := true
 	var exclusive := true
-	for frame in 30 * 45:
+	for frame in 30 * (approach_seconds + 10):
 		if frame % 30 == 0:
 			view.refresh(main.scene_mode, main.editor.furnishings())
 		view.advance(DT)
@@ -76,8 +76,9 @@ static func _reach(main, check: Callable, mat: Vector2) -> Dictionary:
 				continue
 			if cat.action == POSES[item.kind]:
 				poses[cat.id] = true
-			if cat.perch.elapsed < 1.6:
+			if cat.perch.elapsed < 10.0:
 				continue
+			check.call(cat.action == "doze", "Settle into a nap after the first moments on " + item.key)
 			check.call(poses.has(cat.id) and point.distance_to(center) < 8.0 and cat.perch.key == item.key
 				and cat.perch.depth > item.footprint.end.y, "Use the intended pose and art anchor above " + item.key)
 			check.call(smooth and int(jumps.get(cat.id, 0)) >= 6 and float(high_points.get(cat.id, INF)) < center.y - 15,
@@ -117,7 +118,7 @@ static func _home(main, check: Callable) -> void:
 	check.call(landed, "Jump down onto navigable floor after resting on the cat tree")
 	# During another visit, cancel once and save once to exercise the
 	# distinction between preview edits and saved furniture.
-	cat = _reach(main, check, Vector2(141, 38))
+	cat = _reach(main, check, Vector2(141, 38), 90)
 	if cat.is_empty():
 		return
 	var center: Vector2 = cat.pos
@@ -155,3 +156,23 @@ static func _cafe(main, check: Callable) -> void:
 			break
 	check.call(jumped and cat.action == "pet" and view._guests[88].action == "pet" and view._nav.clear_at(cat.pos),
 		"An assigned host jumps down from a duplicate table to meet the guest")
+	service.customers.clear()
+	service.cat_actors[cat.id].customer_id = -1
+	var spot: Vector2 = cat.pos
+	for frame in 30 * 6:
+		view.advance(DT)
+	check.call(cat.partner == -1 and cat.pos == spot and cat.route.is_empty() and cat.perch.is_empty(),
+		"The cat takes a break at the guest's seat before seeking another spot")
+	# The next visit can reuse a seat before the first host finishes its nap.
+	GameState.cafe_slots[1] = 3
+	service.refresh_configuration()
+	main.refresh_ui()
+	service.customers.append({"id": 89, "type": "regular", "seat": 0, "state": "interacting", "cat_id": 3})
+	service.cat_actors[3].customer_id = 89
+	for frame in 30 * 8:
+		view.advance(DT)
+	var next_host: Dictionary = view._visible_cats[1]
+	check.call(next_host.action == "pet" and next_host.pos.is_equal_approx(spot)
+		and cat.pos.distance_to(spot) >= 100 and view._nav.clear_at(cat.pos),
+		"A resting cat makes room when a new host arrives at the same seat")
+	GameState.cafe_slots[1] = -1

@@ -19,7 +19,7 @@ const CAFE_SPOTS := [Vector2(1275, 992), Vector2(990, 965), Vector2(1280, 810),
 	Vector2(783, 858), Vector2(1602, 878), Vector2(677, 1020)]
 const HOME_SPOTS := [Vector2(1024, 712), Vector2(1218, 908), Vector2(972, 970),
 	Vector2(1290, 505), Vector2(852, 566), Vector2(1441, 786)]
-const REST := ["sit", "groom", "stretch", "look", "chase"]
+const REST := ["sit", "groom", "stretch", "look", "chase", "doze"]
 
 var service
 var _room := ""
@@ -97,20 +97,23 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 			var index := _visible_cats.size()
 			var spots := CAFE_SPOTS if room == "cafe" else HOME_SPOTS
 			var start: Vector2 = spots[index] if index < spots.size() else Vector2(350 + 121 * index, 928)
-			cat = _new_actor(id, _vacant(start), "sit")
+			# Most cats are already settled when the player enters either room.
+			var pose := "sit" if index % 4 == 2 else "doze"
+			cat = _new_actor(id, _vacant(start), pose)
 			cat.rest_pool = []
-			cat.resting = "sit"
-			cat.pause = 1.0 + fmod(index * 1.31, 2.8)
-			if room == "house":
-				cat.resting = _next_rest(cat)
-				cat.pause = 3.6 + fmod(index * 1.31, 2.8)
-				cat.phase = 0.0
+			cat.resting = pose
+			cat.pose_left = _rng.randf_range(7.0, 22.0)
+			cat.pause = 19.0 + fmod(index * 13.0, 38.0) + _rng.randf_range(0.0, 6.0)
 			cat.turn = id * 2
-			cat.first_walk = index == 0 and room == "cafe"
 			cat.partner = -1
 			cat.perch = {}
 			cat.perch_after = _time
 			cat.last_perch = ""
+			# A single early chance to explore furniture. Without a free
+			# platform, stay here instead of immediately crossing the room.
+			if index == 0 and not _items.is_empty():
+				cat.pause = _rng.randf_range(7.0, 10.0) if room == "cafe" else _rng.randf_range(3.0, 6.0)
+				cat.explore = true
 		cat.coat = Roster.coat_for(data)
 		cat.tint = Roster.tint_for(data)
 		cat.rare = Roster.variant_for(data)
@@ -234,13 +237,11 @@ func _move(actor: Dictionary, dt: float, speed: float) -> bool:
 		_pose(actor, "walk", travelled / 149.0)
 	return true
 
-# Draw without replacement per cat. Avoid matching another resting cat
-# when there are alternatives, including the first poses on room entry.
+# Shuffle brief in-place activities independently for each cat. Drawing
+# doze again lets a cat sleep through one opportunity to stir.
 func _next_rest(cat: Dictionary) -> String:
 	if cat.rest_pool.is_empty():
 		cat.rest_pool = REST.duplicate()
-		if _room == "house":
-			cat.rest_pool.append("doze")
 	var choices: Array = cat.rest_pool.duplicate()
 	if choices.size() > 1:
 		choices.erase(cat.resting)
@@ -251,6 +252,35 @@ func _next_rest(cat: Dictionary) -> String:
 	cat.rest_pool.erase(action)
 	return action
 
+# Posture and position have separate clocks. Looking up or washing paws
+# is a brief interruption of a nap, not the start of a new walk.
+func _settle(cat: Dictionary, after_visit := false) -> void:
+	# Count idle time across visits. Otherwise a solo host with steady
+	# customers can never spend enough consecutive seconds to find a mat.
+	if after_visit and cat.pause > 0.0:
+		cat.pause = maxf(cat.pause, _rng.randf_range(3.0, 5.0))
+	else:
+		cat.pause = _rng.randf_range(33.0, 68.0)
+	cat.resting = "sit"
+	cat.pose_left = _rng.randf_range(.6, 1.2) if after_visit else _rng.randf_range(1.6, 3.5)
+
+func _rest_in_place(cat: Dictionary, dt: float) -> void:
+	cat.pose_left -= dt
+	if cat.pose_left <= 0.0:
+		if cat.resting == "doze" and cat.pause > 5.0:
+			cat.resting = _next_rest(cat)
+		else:
+			cat.resting = "doze"
+		cat.pose_left = _rng.randf_range(14.0, 27.0) if cat.resting == "doze" else _rng.randf_range(2.0, 3.8)
+	Cat.rest(cat, cat.resting, dt)
+
+func _busy_floor() -> bool:
+	var moving := 0
+	for other in _visible_cats:
+		if not other.route.is_empty() or other.perch.get("stage", "") in ["up", "turn", "down"]:
+			moving += 1
+	return moving >= (2 if _visible_cats.size() >= 6 else 1)
+
 func _try_perch(cat: Dictionary) -> bool:
 	if cat.unwell or cat.partner >= 0 or not cat.perch.is_empty() or not cat.route.is_empty():
 		return false
@@ -259,9 +289,10 @@ func _try_perch(cat: Dictionary) -> bool:
 	var choice := Perch.choose(cat, _items, _nav, _visible_cats, _guests)
 	if choice.is_empty():
 		return false
+	var stay: Vector2 = Perch.STAYS[choice.kind]
+	choice.stay = _rng.randf_range(stay.x, stay.y)
 	cat.perch = choice
 	_target(cat, choice.launch, "perch:" + str(choice.key))
-	cat.first_walk = false
 	return true
 
 func _pace(cat: Dictionary) -> float:
@@ -288,10 +319,9 @@ func _use_furniture(cat: Dictionary, dt: float) -> bool:
 		return true
 	cat.last_perch = p.key
 	cat.perch = {}
-	cat.perch_after = _time + _rng.randf_range(11.0, 21.0)
+	cat.perch_after = _time + _rng.randf_range(46.0, 75.0)
 	_stop(cat)
-	cat.resting = "sit"
-	cat.pause = _rng.randf_range(1.0, 2.0)
+	_settle(cat)
 	return false
 
 func _wander(cat: Dictionary, dt: float) -> void:
@@ -303,32 +333,36 @@ func _wander(cat: Dictionary, dt: float) -> void:
 	if _move(cat, dt, _pace(cat)):
 		if cat.route.is_empty():
 			cat.turn += 1
-			cat.resting = _next_rest(cat)
-			cat.pause = _rng.randf_range(3.8, 5.6)
+			_settle(cat)
 		return
 	cat.pause -= dt
-	if cat.pause <= 0:
-		if _time >= cat.perch_after and _try_perch(cat):
-			return
-		# Small groups gravitate toward the middle of the initial viewport.
-		# A full room spreads out to use the whole floor.
-		var spread := 177.0 + maxi(0, _visible_cats.size() - 2) * 50
-		var target: Vector2 = cat.pos
-		for attempt in 7:
-			var y := _rng.randf_range(916, 1065) if _room == "cafe" else _rng.randf_range(555, 1010)
-			if _room == "cafe" and _rng.randf() < .27:
-				y = 824
-			target = _vacant(Vector2(CENTER + _rng.randf_range(-spread, spread), y))
-			if cat.pos.distance_to(target) > 145:
-				break
-		if cat.first_walk:
-			target = _vacant(Vector2(992, 941))
-			cat.first_walk = false
-		_target(cat, target, "roam%d" % cat.turn)
-		cat.pause = 1.0
-		if cat.route.is_empty():
-			cat.turn += 1
-	Cat.rest(cat, cat.resting, dt)
+	if cat.pause <= 0.0 and _busy_floor():
+		cat.pause = _rng.randf_range(4.0, 9.0)
+	if cat.pause > 0.0:
+		_rest_in_place(cat, dt)
+		return
+	var exploring := cat.erase("explore")
+	if _time >= cat.perch_after and _try_perch(cat):
+		return
+	if exploring:
+		cat.pause = _rng.randf_range(18.0, 28.0)
+		_rest_in_place(cat, dt)
+		return
+	# Small groups gravitate toward the middle of the initial viewport.
+	# A full room spreads out to use the whole floor.
+	var spread := 177.0 + maxi(0, _visible_cats.size() - 2) * 50
+	var target: Vector2 = cat.pos
+	for attempt in 7:
+		var y := _rng.randf_range(916, 1065) if _room == "cafe" else _rng.randf_range(555, 1010)
+		if _room == "cafe" and _rng.randf() < .27:
+			y = 824
+		target = _vacant(Vector2(CENTER + _rng.randf_range(-spread, spread), y))
+		if cat.pos.distance_to(target) > 145:
+			break
+	_target(cat, target, "roam%d" % cat.turn)
+	if cat.route.is_empty():
+		cat.turn += 1
+		_settle(cat)
 
 func _sync_guests(dt: float) -> void:
 	var active := {}
@@ -391,8 +425,15 @@ func _visit(cat: Dictionary, dt: float) -> bool:
 		return false
 	if cat.partner != guest.id or _join_visit:
 		cat.partner = guest.id
-		cat.first_walk = false
 		_target(cat, guest.cat_spot, "visit%d" % guest.id)
+		# A previous host may still be napping at this seat. Only the
+		# displaced cat needs to move, and only when another host arrives.
+		for other in _visible_cats:
+			if other.id == cat.id or other.partner >= 0 or other.unwell or not other.perch.is_empty():
+				continue
+			if other.goal.distance_squared_to(cat.goal) < 100 * 100:
+				other.turn += 1
+				_target(other, _vacant(other.pos), "roam%d" % other.turn)
 		if _join_visit and guest.state == "interacting":
 			cat.pos = cat.goal
 			cat.route = PackedVector2Array()
@@ -423,8 +464,7 @@ func advance(dt: float) -> void:
 		if cat.partner >= 0:
 			_stop(cat)
 			cat.partner = -1
-			cat.resting = "sit"
-			cat.pause = .6
+			_settle(cat, true)
 		_wander(cat, dt)
 	_join_visit = false
 	while not _coins.is_empty() and _time - float(_coins.front().start) > 1.65:

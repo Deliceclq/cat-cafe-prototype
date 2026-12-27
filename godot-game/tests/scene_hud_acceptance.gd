@@ -768,6 +768,7 @@ func _living_rooms() -> void:
 	var service = main.cafe_service
 	main.set_process(false)
 	floor_view.set_process(false)
+	floor_view._rng.seed = 480
 	main.switch_scene("house")
 	var probe := {"id": 101, "resting": "sit", "rest_pool": []}
 	for cycle in 3:
@@ -784,13 +785,15 @@ func _living_rooms() -> void:
 		starts[cat.id] = cat.pos
 	var clock: float = service.clock
 	var pending := GameState.cafe_pending
-	# Advancing only the animation must never advance the business simulation.
-	for step in 300:
+	# A long nap is normal. Both cats should eventually find a new spot.
+	for step in 1800:
 		floor_view.advance(DT)
 		for cat in floor_view._visible_cats:
 			if cat.action == "walk" and cat.pos.distance_to(starts[cat.id]) > 30.0:
 				walked[cat.id] = true
-	_check(_room_ids() == [1, 3] and walked.has(1) and walked.has(3), "Both cats roam the cattery")
+		if walked.size() == starts.size():
+			break
+	_check(_room_ids() == [1, 3] and walked.has(1) and walked.has(3), "Both cattery cats eventually change spots")
 	_check(service.clock == clock and GameState.cafe_pending == pending, "Animation has no independent service clock or income")
 
 	main.switch_scene("cafe")
@@ -848,6 +851,64 @@ func _living_rooms() -> void:
 		"Remaining guests leave the unstaffed cafe without extra sales")
 	main.switch_scene("house")
 	_check(_room_ids() == [1, 2, 3], "The off-duty cat rejoins the cattery")
+
+
+func _quiet_room(room: String) -> void:
+	# Isolate idle movement from guest assignments and furniture approaches.
+	const IDS := [1, 2, 3, 4, 5, 6]
+	const STEPS := 1800
+	var view = main.room_cats
+	var service = main.cafe_service
+	service.customers.clear()
+	GameState.cats.clear()
+	GameState.cafe_slots.clear()
+	for id in IDS:
+		GameState.cats.append(GameState.make_cat(id, str(id), "英短", "普通", 1, "亲人"))
+		if room == "cafe":
+			GameState.cafe_slots.append(id)
+	GameState.room_layouts[room] = {}
+	service.refresh_configuration()
+	var random_state: int = service.rng.state
+	view._rng.seed = 480
+	main.switch_scene(room)
+	if not _check(_room_ids() == IDS, "Six idle cats in " + room):
+		return
+	var naps := 0
+	var walks := 0
+	var walkers := {}
+	var peak := 0
+	var dozing_at := {}
+	var stirred := {}
+	var settled_again := false
+	for step in STEPS:
+		if step % 10 == 0:
+			view.refresh(room, main.editor.furnishings())
+		view.advance(.1)
+		var moving := 0
+		for cat in view._visible_cats:
+			if cat.action == "walk":
+				moving += 1
+				walkers[cat.id] = true
+			if dozing_at.has(cat.id) and dozing_at[cat.id] != cat.pos:
+				dozing_at.erase(cat.id)
+				stirred.erase(cat.id)
+			if cat.action == "doze":
+				naps += 1
+				dozing_at[cat.id] = cat.pos
+				settled_again = settled_again or stirred.has(cat.id)
+			elif dozing_at.has(cat.id) and cat.action in ["groom", "stretch", "look", "chase"]:
+				stirred[cat.id] = true
+		if step == 0:
+			_check(naps >= 4, "Most cats are already lying down on entering " + room)
+		walks += moving
+		peak = maxi(peak, moving)
+	var samples := STEPS * IDS.size()
+	_check(naps >= samples * .6 and walks < samples * .2,
+		"Idle cats spend most of their time lying down and occasionally walk in " + room)
+	_check(walkers.size() == IDS.size(), "Each cat eventually gets up to change spots in " + room)
+	_check(peak <= 2, "Stagger voluntary walks in " + room)
+	_check(settled_again, "An idle cat briefly stirs and settles back in the same spot in " + room)
+	_check(service.rng.state == random_state, "Room animation leaves the business random sequence alone in " + room)
 
 
 func _shop_bounds() -> Array:
@@ -1165,6 +1226,8 @@ func _run() -> void:
 			booked.append(pair[0])
 	_check(booked.size() == 7, "Seven distinct guest and cat meeting spots in the level ten panorama")
 	preload("res://tests/perch_rules.gd").run(main, _check)
+	_quiet_room("house")
+	_quiet_room("cafe")
 
 
 func _adoptions() -> void:

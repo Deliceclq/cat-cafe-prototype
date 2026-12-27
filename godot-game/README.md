@@ -408,7 +408,7 @@ python scripts/art/sumi/variants.py godot-test-local/sumi-trial/frames
 - [scene_hud.gd](scripts/scene_hud.gd) 将 `assets/ui/flat_hud/` 中的图标和底栏固定在单独的屏幕层。猫咪互动爱心和结账金币共用这套图集。公共、猫咖、猫舍交互由 [common_actions.gd](scripts/common_actions.gd)、[cafe_actions.gd](scripts/cafe_actions.gd) 和 [house_actions.gd](scripts/house_actions.gd) 分别处理。
 - 猫咖和猫舍背景会先按 720×1280 竖屏高度完整覆盖，再裁剪横向超出部分。背景支持左右拖动，缩放范围限制在 100%～135%，拖动不会露出场景外的空白。
 - 登录界面和场景使用 720×1280 竖屏逻辑分辨率。单指拖动、双指缩放，桌面端用鼠标拖动和滚轮。Windows 下检查了 360×640 和 1080×1920 窗口的画面，另用 Chrome 在 390×844 模拟触屏环境检查 Web 版的登录、场景切换、猫咪列表、档案、治疗室和商店。尚未验证手机真机。
-- [room_cats.gd](scripts/room_cats.gd) 负责两间房里的自由活动、互动动作和结账提示。上岗猫只在猫咖显示，治疗中的猫暂时离开房间。派遣保留猫咪原本的场景活动。休息动作包括坐下摇尾、舔爪、伸懒腰、歪头张望和追尾巴，猫舍还会打盹。每只猫独立随机选取，一轮内不重复，尽量与身边的猫错开。当班猫优先接待客人，生病猫优先休息。客人配对、收入和离线结算由 [CafeService](scripts/cafe_service.gd) 处理。
+- [room_cats.gd](scripts/room_cats.gd) 负责两间房里的自由活动、互动动作和结账提示。上岗猫只在猫咖显示，治疗中的猫暂时离开房间。派遣保留猫咪原本的场景活动。猫咖和猫舍的猫空闲时多半趴在原地，短暂坐起、舔爪、伸懒腰、歪头张望或追尾巴后可以接着打盹。各只猫错开起身换位置的时间。当班猫优先接待客人，互动结束后就地休息。生病的猫在地面休息。动作使用独立的随机数生成器，客人配对、收入和离线结算由 [CafeService](scripts/cafe_service.gd) 处理。
 - [room_paths.gd](scripts/room_paths.gd) 按墙壁、吧台和已保存的家具占地建立可行走区域，给每个座位寻找一对相邻的互动位置。按脚底高度绘制人物、猫和家具，角色经过彼此时可能短暂重叠。
 - [perch.gd](scripts/perch.gd) 按家具实例预留起跳点和休息位置。各款家具沿用原占地，桌垫、猫窝、窗台与爬架的落点来自 [家具绘图脚本](../scripts/art/room-furniture.cjs) 的 256 单位画布。爬架左侧有空地时，猫会先跳到侧踏板。没有合适的起跳空间时，猫继续散步。接待期间不抢占家具，生病的猫留在地面休息。编辑时隐藏猫咪，保存变更后重新规划路线。动作不影响收入和存档。[查看上桌、爬架与猫窝实录](../outputs/godot-furniture-cats.gif)
 - [cat_sprite.gd](scripts/cat_sprite.gd) 读取 7 张按需加载的动作图集和一张起身图集。每种猫有 15 帧日常动作、8 帧行走、21 帧伸展、张望和追尾巴动作、6 帧跳跃和 5 帧起身动作，落座时倒序播放起身动作。每行 10 格，每格 200×184 像素，脚底锚点为 (92, 162)，按移动距离推进步态。[guest_sprite.gd](scripts/guest_sprite.gd) 读取 4 类客人的图集，来源为 [cafe-guests.cjs](../scripts/art/cafe-guests.cjs)。
