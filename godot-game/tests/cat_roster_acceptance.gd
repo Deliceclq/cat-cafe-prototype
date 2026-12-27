@@ -97,6 +97,43 @@ func _check_attraction(profile: Control, cat: Dictionary) -> void:
 		"Show the selected cat's cafe attraction in the profile for %s" % cat.name)
 
 
+func _check_trait_chips(roster: Control, profile: Control, cat: Dictionary) -> void:
+	var saved := [cat.traits, cat.trait_ranks, cat.dispatching]
+	var traits := ["擅长猫咖", "擅长繁育", "擅长派遣", "爱撒娇", "好喂养", "爱干净"]
+	cat.trait_ranks = {"擅长猫咖": 5, "擅长繁育": 4, "擅长派遣": 3, "爱撒娇": 2, "好喂养": 1, "爱干净": 4}
+	cat.dispatching = true
+	for count in range(3, 7):
+		cat.traits = traits.slice(0, count)
+		roster.refresh()
+		var group := profile.find_child("PersonalityTags", true, false) as Control
+		if not _check(group != null and group.get_child_count() == count,
+				"Draw one profile chip for each of %d traits" % count):
+			continue
+		var rects := []
+		var colors := {}
+		var readable := true
+		for i in count:
+			var chip := group.get_child(i) as Label
+			var tag: String = cat.traits[i]
+			var rank: int = cat.trait_ranks[tag]
+			var style := chip.get_theme_stylebox("normal") as StyleBoxFlat
+			var width := chip.get_theme_font("font").get_string_size(chip.text, HORIZONTAL_ALIGNMENT_LEFT, -1,
+				chip.get_theme_font_size("font_size")).x
+			readable = readable and style != null and chip.text == "%s  %d★" % [tag, rank] \
+				and width <= chip.size.x - 8 and group.get_global_rect().encloses(chip.get_global_rect()) \
+				and chip.mouse_filter == Control.MOUSE_FILTER_IGNORE
+			for other in rects:
+				readable = readable and not chip.get_rect().intersects(other)
+			rects.append(chip.get_rect())
+			if style:
+				colors[style.bg_color] = true
+		_check(readable and colors.size() == mini(count, 5), "Keep trait names, stars and distinct fills readable at %d chips" % count)
+	cat.traits = saved[0]
+	cat.trait_ranks = saved[1]
+	cat.dispatching = saved[2]
+	roster.refresh()
+
+
 func _run() -> void:
 	# Use non-sequential IDs and names that don't appear in the sample artwork.
 	GameState.cats.assign([
@@ -169,6 +206,7 @@ func _run() -> void:
 	if not _check(is_instance_valid(profile) and profile.is_visible_in_tree(), "Display the cat profile"):
 		return
 	_check(_has_coat(profile, "orange"), "Keep the orange cat in its profile")
+	_check_trait_chips(roster, profile, selected)
 	_check_attraction(profile, selected)
 	var next_value := CafeEconomy.attraction_text(selected, 1)
 	var fee := CafeEconomy.interaction_fee(selected)

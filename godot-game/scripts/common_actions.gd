@@ -3,6 +3,9 @@ extends RefCounted
 
 const Flat = preload("res://scripts/flat_ui.gd")
 const Roster = preload("res://scripts/cat_roster.gd")
+const Genetics = preload("res://scripts/breeding.gd")
+const Regulars = preload("res://scripts/cafe_regulars.gd")
+const Dispatch = preload("res://scripts/dispatch.gd")
 const ROOMS = preload("res://scripts/room_editor.gd").ROOMS
 const NAMES := {
 	"coffee_table": "咖啡桌", "window": "窗台", "plant": "绿植",
@@ -66,6 +69,8 @@ func _album() -> void:
 			counts[breed] = int(counts.get(breed, 0)) + 1
 	_ui.panel_start("album", "猫咪图鉴", "已点亮 %d / %d    ·    当前持有 %d 种" % [
 		GameState.collected_breeds.size(), GameState.BREEDS.size(), counts.size()])
+	_ui.add_feature_button("繁育限定图鉴   ·   %d / %d" % [GameState.collected_coats.size(), GameState.BREEDS.size()],
+		rare_album.bind(_ui), false, "shine", "ffe7c8").name = "RareAlbum"
 	for tier in range(1, GameState.MAX_TIER + 1):
 		var breeds := GameState.breeds_at_tier(tier)
 		var lit := 0
@@ -106,27 +111,173 @@ func _album_card(grid: GridContainer, breed: String, total: int) -> void:
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	grid.add_child(card)
 	_ui.top_hud.plate(card, Rect2(31, 0, 120, 120), "ffebad" if lit else "ece5d8", 60)
-	var texture := AtlasTexture.new()
-	texture.atlas = Roster.SHEET
-	texture.region = Roster.REGIONS[Roster.coat_for(cat)]
-	texture.filter_clip = true
-	var image: TextureRect = _ui.top_hud.image(card, texture, Rect2(37, 2, 108, 110))
-	image.self_modulate = Roster.tint_for(cat) if lit else Color.BLACK
+	var image: TextureRect = _ui.top_hud.image(card, Roster.portrait_for(cat), Rect2(37, 2, 108, 110))
+	if not lit:
+		image.self_modulate = Color.BLACK
 	_ui.top_hud.text(card, breed, Rect2(0, 121, 182, 35), 22, Flat.INK if lit else Flat.MUTED)
 	var status := "持有 ×%d" % total if total else ("已点亮" if lit else "未点亮")
 	_ui.top_hud.text(card, status, Rect2(0, 155, 182, 31), 19, Flat.MUTED)
 
+func rare_album(main) -> void:
+	_ui = main
+	GameState.record_owned_breeds()
+	_ui.panel_start("album", "繁育限定图鉴", "限定色  %d / %d    ·    异瞳  %d / %d\n同品种连续 5 只未出限定色，第 6 只必出" % [
+		GameState.collected_coats.size(), GameState.BREEDS.size(), GameState.collected_eyes.size(), GameState.BREEDS.size()])
+	_ui.add_feature_button("返回品种图鉴", _album, false, "back")
+	for tier in range(1, GameState.MAX_TIER + 1):
+		var open := tier <= GameState.house_level
+		var heading: Label = _ui.panel_line("%d 阶  ·  %s" % [tier, "点击查看限定外观" if open else "猫舍 %d 级开放" % tier])
+		heading.add_theme_stylebox_override("normal", Flat.box("daeee3" if open else Flat.SOFT, 23))
+		var grid := GridContainer.new()
+		grid.columns = 3
+		grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		grid.add_theme_constant_override("h_separation", 10)
+		_ui.feature_actions.add_child(grid)
+		for breed in GameState.breeds_at_tier(tier):
+			var coat := GameState.collected_coats.has(breed)
+			var eyes := GameState.collected_eyes.has(breed)
+			var rare := Genetics.rare_name(breed)
+			var cat := {"breed": breed, "coat_variant": rare, "odd_eyes": eyes}
+			var card: Button = _ui.top_hud.button(grid, "Rare_" + breed, Rect2(), _rare_detail.bind(breed))
+			card.custom_minimum_size = Vector2(182, 243)
+			_ui.top_hud.plate(card, Rect2(0, 0, 182, 243), "f8ebce" if coat else "f2ece3", 22)
+			var preview: TextureRect = _ui.top_hud.image(card, Roster.portrait_for(cat), Rect2(32, 5, 118, 118))
+			if not coat:
+				preview.self_modulate = Color.BLACK
+			_ui.top_hud.text(card, breed, Rect2(0, 122, 182, 32), 21)
+			_ui.top_hud.text(card, rare, Rect2(0, 153, 182, 32), 21, "914530")
+			var mark := "已点亮" if coat else "未点亮"
+			_ui.top_hud.text(card, mark + (" · 异瞳" if eyes else ""), Rect2(0, 192, 182, 36), 19, "246854" if coat or eyes else Flat.MUTED)
+
+func _rare_detail(breed: String) -> void:
+	var offset: int = _ui._scroll.scroll_vertical
+	var rare := Genetics.rare_name(breed)
+	var coat := GameState.collected_coats.has(breed)
+	var eyes := GameState.collected_eyes.has(breed)
+	var cat := {"breed": breed, "coat_variant": rare, "odd_eyes": eyes}
+	_ui.panel_start("album", rare, "%s  ·  繁育限定外观%s" % [breed, "" if coat else "预览"])
+	var pair := Control.new()
+	pair.custom_minimum_size = Vector2(578, 312)
+	pair.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_ui.feature_actions.add_child(pair)
+	for i in 2:
+		var x := 299 * i
+		_ui.top_hud.plate(pair, Rect2(x, 0, 279, 312), Flat.SOFT if i == 0 else "fae8cc", 32)
+		var coat_cat := {"breed": breed} if i == 0 else cat
+		_ui.top_hud.image(pair, Roster.portrait_for(coat_cat), Rect2(x+12, 6, 255, 256))
+		var title := "常规外观" if i == 0 else rare + (" · 异瞳" if eyes else "")
+		_ui.top_hud.text(pair, title, Rect2(x+5, 257, 269, 46), 24, Flat.MUTED if i == 0 else "914530")
+	_ui.panel_line("限定色%s    ·    异瞳%s" % ["已点亮" if coat else "未点亮", "已发现" if eyes else "未发现"])
+	var tier := GameState.breed_tier(breed)
+	if tier > GameState.house_level:
+		_ui.panel_line("猫舍升到 %d 级后，才可繁育这个品种。" % tier)
+	else:
+		_ui.panel_line("选择至少一只%s参与繁育。两只同品种配对时，小猫一定是这个品种，限定色概率额外增加 8 个百分点。" % breed)
+		_ui.panel_line("最多再出生 %d 只%s，必得「%s」。" % [Genetics.GUARANTEE - int(GameState.coat_misses.get(breed, 0)), breed, rare])
+	_ui.add_feature_button("返回限定图鉴", _back_to_rare.bind(offset), false, "back", Flat.MINT)
+	_ui.add_feature_button("前往繁育", _ui.open_action.bind("breed"), false, "breed", Flat.YELLOW)
+
+func _back_to_rare(offset: int) -> void:
+	rare_album(_ui)
+	_ui._scroll.set_deferred("scroll_vertical", offset)
+
 func _events() -> void:
 	var pending := GameState.events.filter(func(item): return item.get("status") == "待处理")
-	_ui.panel_start("event", "事件列表", "待处理 %d 件" % pending.size() if pending else "")
+	var friends := GameState.cats.filter(func(cat): return not Regulars.profile(cat).is_empty())
+	_ui.panel_start("event", "事件列表", "待处理 %d 件    ·    常客 %d 位" % [pending.size(), friends.size()])
 	if not pending:
-		_ui.empty_note("暂时没有待处理的事件", "moon")
+		_ui.empty_note("今天的信已读完" if friends else "让猫咪上岗接待客人，有机会收到常客来信。", "moon")
 	for item in pending:
+		if item.get("kind") == "regular":
+			_letter(item)
+			continue
 		_ui.panel_line("%s\n%s" % [item.title, item.description])
 		_ui.add_feature_button("接受   ·   获得 %d 金币" % item.reward, _resolve.bind(item, true), false, "check", Flat.MINT)
 		_ui.add_feature_button("婉拒", _resolve.bind(item, false), false, "close")
+	if not friends.is_empty():
+		_ui.panel_line("常客手记    ·    指名互动后可获得额外小费")
+	for cat in friends:
+		var record: Dictionary = cat.regular
+		var caption := "%s  ×  %s    ·    回访 %d 次\n" % [cat.name, record.name, record.visits]
+		if record.stage == Regulars.FINISHED:
+			caption += "%s    ·    小费 +%d" % [record.memory, record.tips]
+		elif record.pending:
+			caption += "等待回信"
+		elif not cat.at_cafe:
+			caption += "安排上岗后，常客会再来找它"
+		else:
+			caption += "期待下次见面    ·    小费 +%d" % record.tips
+		var button: Button = _ui.add_feature_button(caption, _ui.open_cat_profile.bind(int(cat.id)), false, "", "e5f1e8", Roster.coat_for(cat))
+		Roster.tint_button_icon(button, cat)
 
-func _resolve(item: Dictionary, accept: bool) -> void:
+func _letter(item: Dictionary) -> void:
+	var step := int(item.step)
+	var cat := GameState.get_cat(int(item.cat_id))
+	if cat.is_empty():
+		return
+	var title: Label = _ui.panel_line("%s    ·    %d / %d" % [item.title, step + 1, Regulars.FINISHED])
+	title.add_theme_color_override("font_color", Color(Flat.INK))
+	title.add_theme_stylebox_override("normal", Flat.box("ffe9bb", 24))
+	var letter := Panel.new()
+	letter.custom_minimum_size.y = 200
+	letter.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	letter.add_theme_stylebox_override("panel", Flat.box("f7efdf", 26))
+	_ui.feature_actions.add_child(letter)
+	_ui.top_hud.plate(letter, Rect2(26, 36, 136, 136), "fff9ee", 68)
+	_ui.top_hud.image(letter, Roster.portrait_for(cat), Rect2(28, 28, 132, 132))
+	_ui.top_hud.image(letter, Flat.icon("heart_note"), Rect2(111, 128, 64, 64))
+	var message: Label = _ui.top_hud.text(letter, "%s 来信\n%s" % [item.guest, item.description],
+		Rect2(187, 8, 374, 184), 22, Flat.INK)
+	message.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	message.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	message.add_theme_constant_override("line_spacing", 3)
+	message.minimum_size_changed.connect(func():
+		letter.custom_minimum_size.y = maxf(200, message.get_combined_minimum_size().y + 16)
+		message.size.y = letter.custom_minimum_size.y - 16)
+	var options: Array = Regulars.OPTIONS[step]
+	var caption := String(options[0])
+	var offer := ""
+	if step == 3:
+		var blocked := Regulars.outing_blocked(GameState, cat)
+		caption = "下班去街拍" if cat.at_cafe else "出门街拍"
+		if blocked.is_empty():
+			var route: Dictionary = Dispatch.ROUTES[Regulars.STREET]
+			offer = Dispatch.reward_text([Dispatch.quote(cat, Regulars.STREET)])
+			caption += "  ·  %d 分钟  ·  饱腹 −%d\n%s，回来后需重新上岗" % [
+				route.minutes, route.cost, offer]
+		else:
+			caption += "  ·  " + blocked + "，点此重试"
+	var icon: String = ["heart_note", "camera", "paw", "dispatch", "yarn", "album"][step]
+	_ui.add_feature_button(caption, _resolve.bind(item, true, offer), false, icon, Flat.YELLOW).name = "Reply%d" % item.id
+	if options.size() > 1:
+		_ui.add_feature_button(options[1], _resolve.bind(item, false), false, "close" if step == 0 else "love").name = "Alternative%d" % item.id
+
+func _resolve(item: Dictionary, accept: bool, offer := "") -> void:
+	if item.get("kind") == "regular":
+		if int(item.step) == 3 and accept:
+			var cat := GameState.get_cat(int(item.cat_id))
+			var blocked := Regulars.outing_blocked(GameState, cat)
+			if not blocked.is_empty():
+				_ui.show_notice(blocked)
+				_events()
+				return
+			if offer != Dispatch.reward_text([Dispatch.quote(cat, Regulars.STREET)]):
+				_ui.show_notice("猫咪状态变化，已更新预计奖励")
+				_events()
+				return
+		if GameState.resolve_event(int(item.id), accept):
+			var message := "已回信，期待下次见面"
+			if item.status == "已拒绝":
+				message = "已婉拒来信"
+			elif int(item.step) == 3 and accept:
+				message = "已出发，回来后记得重新安排上岗"
+				_ui.cafe_service.refresh_configuration()
+			elif int(item.step) == Regulars.FINISHED - 1:
+				message = "已将明信片收进猫咪档案"
+			_ui.show_notice(message)
+			_ui.refresh_ui()
+		_events()
+		return
 	if item.status == "待处理" and GameState.resolve_event(int(item.id), accept):
 		_ui.show_notice("获得 %d 金币" % item.reward if accept else "已婉拒")
 		_ui.refresh_ui()

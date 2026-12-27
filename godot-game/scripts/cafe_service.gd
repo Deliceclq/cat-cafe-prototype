@@ -2,10 +2,12 @@ extends RefCounted
 
 signal payment_received(amount: int, tip: int, position: Vector2)
 signal customer_completed(customer: Dictionary)
+signal regular_letter(cat_name: String)
 
 const Room = preload("res://scripts/cafe_room.gd")
 const Customer = preload("res://scripts/cafe_customer.gd")
 const Economy = preload("res://scripts/cafe_economy.gd")
+const Regulars = preload("res://scripts/cafe_regulars.gd")
 const MAX_OFFLINE_SECONDS := 43200
 const STEP := .25
 const FIRST_ARRIVAL := 1.5
@@ -36,6 +38,7 @@ var arrival_timer: float = FIRST_ARRIVAL
 var next_id: int = 1
 var started := false
 var settling_offline := false
+var stories_enabled := true
 var save_timer: float = 0.0
 var daily: Dictionary
 var totals: Dictionary
@@ -49,7 +52,7 @@ static func default_operation() -> Dictionary:
 	return {
 		"is_open": true, "menu": "standard", "promotion": "", "promotion_until": 0.0,
 		"satisfaction": 80.0, "last_settled_at": 0.0, "report_unread": false,
-		"day": "", "daily": {}, "totals": {}, "last_report": {}
+		"day": "", "daily": {}, "totals": {}, "last_report": {}, "open_seconds": 0.0
 	}
 
 func _hydrate(now: float) -> void:
@@ -254,6 +257,8 @@ func _step(dt: float) -> void:
 		store.cafe_operation["promotion"] = ""
 	var can_receive := bool(store.cafe_operation["is_open"]) and not cat_actors.is_empty()
 	if can_receive:
+		if stories_enabled and not settling_offline:
+			store.cafe_operation.open_seconds += dt
 		arrival_timer -= dt
 		if arrival_timer <= 0.0:
 			_spawn()
@@ -337,7 +342,16 @@ func _spawn() -> void:
 		if choice <= 0.0:
 			type = key
 			break
+	var favorite := {}
+	if not customers.any(func(guest): return guest.has("requested_cat") and not guest.paid and not guest.lost):
+		favorite = Regulars.request(active_cats(), store.cafe_operation.open_seconds, clock, stories_enabled and not settling_offline)
+		if not favorite.is_empty():
+			type = favorite.regular.type
 	var customer := Customer.create(next_id, type, Room.ENTRANCE, String(store.cafe_operation["menu"]))
+	if not favorite.is_empty():
+		customer.requested_cat = int(favorite.id)
+		customer.regular_name = favorite.regular.name
+		customer.name = "常客 " + customer.regular_name
 	next_id += 1
 	customer["path"] = room.path(Room.ENTRANCE, Room.FOYER)
 	customers.append(customer)
@@ -439,8 +453,18 @@ func _available_cat(customer: Dictionary) -> Dictionary:
 		return {}
 	var selected: Dictionary = {}
 	var score := -1.0
+	# Give the requested cat a chance to rest while the regular waits for a
+	# seat. Keep all other cats available to guests already in the cafe.
+	var reserved := -1
+	if not customer.has("requested_cat"):
+		for guest in customers:
+			if guest.has("requested_cat") and guest.state in ["waiting", "seating", "watching"]:
+				reserved = int(guest.requested_cat)
+				break
 	for id in cat_actors:
 		var actor: Dictionary = cat_actors[id]
+		if id == reserved or (customer.has("requested_cat") and id != customer.requested_cat):
+			continue
 		if int(actor["customer_id"]) >= 0:
 			continue
 		var cat: Dictionary = store.get_cat(int(id))
@@ -522,6 +546,18 @@ func _pay(customer: Dictionary) -> void:
 		return
 	var bill := quote(customer["type"], customer["menu"], float(customer["interaction_score"]),
 		float(customer["waited"]), int(customer.get("fee", 0)))
+	var new_letter := ""
+	if bill.fees > 0:
+		var host: Dictionary = store.get_cat(int(customer.host_id))
+		# The interaction fee still belongs to a cat sold before checkout,
+		# but there is no one left to write a letter to.
+		if not host.is_empty():
+			var waiting := bool(host.get("regular", {}).get("pending", false))
+			var extra := Regulars.paid(store, host, customer, clock, stories_enabled and not settling_offline)
+			bill.tips += extra
+			bill.income += extra
+			if not waiting and host.get("regular", {}).get("pending", false):
+				new_letter = host.name
 	customer["paid"] = true
 	customer["spend"] = bill["income"]
 	customer["bill"] = bill
@@ -536,6 +572,10 @@ func _pay(customer: Dictionary) -> void:
 		daily.cats[key] = {"fees": int(stats.fees) + int(bill.fees), "visits": int(stats.visits) + 1}
 	store.cafe_operation["satisfaction"] = lerpf(float(store.cafe_operation["satisfaction"]), float(bill["rating"]), .12)
 	if not settling_offline:
+		if not new_letter.is_empty():
+			store.cafe_operation.last_settled_at = clock
+			store.save_game()
+			regular_letter.emit(new_letter)
 		payment_received.emit(int(bill["income"]), int(bill["tips"]), customer["position"])
 
 func _depart(customer: Dictionary, lost: bool) -> void:

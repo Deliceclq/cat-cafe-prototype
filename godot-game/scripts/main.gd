@@ -59,6 +59,7 @@ func _ready() -> void:
 	RenderingServer.set_default_clear_color(Color("#faf4e9"))
 	cafe_service.start()
 	cafe_service.payment_received.connect(_on_payment)
+	cafe_service.regular_letter.connect(_on_letter)
 	common_actions.tick_day()
 	add_child(hud)
 	hud.add_child(top_hud)
@@ -88,6 +89,13 @@ func _ready() -> void:
 			_room_urls = {"cafe": str(files.cafe), "house": str(files.house)}
 			_fetch_panorama("cafe")
 
+func _on_letter(cat_name: String) -> void:
+	if not logged_in:
+		return
+	if _page == "event":
+		common_actions.open("event", self)
+	show_notice("%s 收到常客来信，去「事件」看看吧" % cat_name)
+
 func _on_payment(_amount: int, _tip: int, _position: Vector2) -> void:
 	if not logged_in:
 		return
@@ -109,6 +117,7 @@ func _on_payment(_amount: int, _tip: int, _position: Vector2) -> void:
 		common_actions.open("event", self)
 
 func _process(delta: float) -> void:
+	cafe_service.stories_enabled = logged_in
 	cafe_service.tick(delta)
 	_needs_tick += delta
 	if _needs_tick >= 60.0:
@@ -124,17 +133,18 @@ func _process(delta: float) -> void:
 	var born := GameState.process_breeding()
 	var cured := GameState.process_treatments()
 	var reward := GameState.process_dispatches()
-	if born:
-		_notices.breed = _page != "breed"
-		show_notice("繁育完成，欢迎新的小猫")
+	if born and _page != "breed":
+		show_notice("小猫出生了，点「繁育」查看它的模样")
 	if cured > 0:
 		show_notice("%d 只猫咪已恢复健康" % cured)
 	if reward > 0:
 		_notices.dispatch = _page != "dispatch"
-		show_notice("派遣完成，获得 %d 金币" % reward)
+		show_notice(GameState.last_dispatch_reward)
 	if feature_panel.visible:
 		if (_page == "breed" and born) or (_page == "dispatch" and reward > 0) or (cured > 0 and _page in ["clinic", "care"]):
 			house_actions.open(_page, self)
+		elif reward > 0 and _page == "event":
+			common_actions.open("event", self)
 		elif day != GameState.last_daily_reset and _page in ["market", "task"]:
 			open_action(_page)
 		house_actions.tick()
@@ -232,6 +242,7 @@ func refresh_ui() -> void:
 	if not _editing:
 		room_cats.refresh(scene_mode, editor.furnishings())
 	var total_attraction := cafe_service.total_attraction() if scene_mode == "cafe" else 0.0
+	_notices.breed = GameState.birth_unread
 	top_hud.refresh(scene_mode, house_actions.care_count(), house_actions.market_free(), common_actions.task_ready(), _notices, total_attraction)
 	if is_instance_valid(cat_roster) and cat_roster.visible:
 		cat_roster.refresh()
@@ -285,7 +296,11 @@ func _open_cat_menu() -> void:
 		cat_roster.care_changed.connect(refresh_ui)
 		cat_roster.care_changed.connect(func():
 			if _page == "care":
-				house_actions.open("care", self))
+				house_actions.open("care", self)
+			elif _page == "event":
+				common_actions.open("event", self)
+			elif _page == "breed" and GameState.last_kitten_id < 0:
+				house_actions.open("breed", self))
 	_reset_input()
 	cat_roster.show_list()
 

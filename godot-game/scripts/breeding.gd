@@ -1,0 +1,107 @@
+extends RefCounted
+## A forecast is deterministic. Only a confirmed litter gets a seed and a
+## snapshot of the odds, so a reload cannot change its kind or appearance.
+
+const SECONDS := 60
+const GUARANTEE := 6
+const COATS := {
+	"英短": ["星雾蓝", "83b7ff"], "橘猫": ["蜜桃汽水", "ff8b88"], "三花": ["春日樱", "fdabcf"],
+	"布偶": ["紫藤雪", "baa4ff"], "金渐层": ["琥珀蜜", "f19c43"], "银渐层": ["薄荷霜", "65dfc2"],
+	"缅因": ["赤枫", "e8614c"], "孟加拉豹猫": ["青瓷斑", "5fbdad"], "土耳其梵猫": ["晴空云", "79d7ff"],
+	"暹罗": ["玫瑰摩卡", "cd8294"], "奶牛猫": ["午夜蓝", "596fdc"], "玳瑁猫": ["暮色堇", "a17bf6"],
+	"临清狮子猫": ["玉兰粉", "ffb8b0"], "美短": ["靛青雨", "647fe0"], "俄罗斯蓝猫": ["极光青", "32cfdb"],
+	"挪威森林猫": ["松针绿", "4aaa86"], "波斯猫": ["杏花酪", "ffb471"], "伯曼猫": ["月光石", "75a6eb"],
+	"阿比西尼亚猫": ["石榴红", "e75676"], "雪鞋猫": ["冰湖蓝", "5cc6ed"], "英国长毛猫": ["香芋卷", "cb8ae3"],
+	"西伯利亚猫": ["莓果雪", "e078b1"], "索马里猫": ["柚子糖", "ffce59"], "土耳其安哥拉猫": ["碧玉", "62ca97"],
+	"尼伯龙猫": ["深海星", "4f96cc"], "埃及猫": ["孔雀石", "35baaf"], "褴褛猫": ["蔷薇梦", "f27fa5"],
+	"沙特尔猫": ["鸢尾花", "9884ea"], "拉邦猫": ["珊瑚卷", "fb8457"], "金吉拉": ["月桂金", "eac455"]
+}
+
+static func rare_color(breed: String) -> Color:
+	return Color(COATS[breed][1]) if COATS.has(breed) else Color.WHITE
+
+static func rare_name(breed: String) -> String:
+	return COATS[breed][0] if COATS.has(breed) else ""
+
+static func appearance(cat: Dictionary) -> String:
+	var parts := PackedStringArray()
+	if cat.get("coat_variant", "") != "":
+		parts.append(cat.coat_variant)
+	if cat.get("odd_eyes", false):
+		parts.append("异瞳")
+	return " · ".join(parts)
+
+static func forecast(store, first: Dictionary, second: Dictionary) -> Dictionary:
+	var kinds := []
+	var skill := 0
+	var eye_rate := 3
+	var qualities := []
+	var cap_rank := int(store.MARKET_QUALITY_CAPS[store.house_level - 1])
+	for parent in [first, second]:
+		var kind: String = store.canonical_breed(parent.breed)
+		if store.breed_tier(kind) <= store.house_level and not kinds.has(kind):
+			kinds.append(kind)
+		skill += clampi(int(parent.get("trait_ranks", {}).get("擅长繁育", 0)), 0, 5)
+		eye_rate += 7 if parent.get("odd_eyes", false) else 0
+		qualities.append(mini(cap_rank, store.quality_rank(parent.quality)))
+	qualities.sort()
+	var same: bool = store.canonical_breed(first.breed) == store.canonical_breed(second.breed)
+	var outcomes := []
+	for kind in kinds:
+		var rare_rate := 8 + skill + (8 if same else 0)
+		for parent in [first, second]:
+			if parent.get("coat_variant", "") == rare_name(kind):
+				rare_rate += 12
+		var attempts := int(store.coat_misses.get(kind, 0))
+		outcomes.append({"breed": kind, "rate": 100 if attempts >= GUARANTEE - 1 else rare_rate})
+	return {"outcomes": outcomes, "eyes": eye_rate, "qualities": qualities,
+		"improve": qualities[0] == qualities[1] and qualities[0] < cap_rank}
+
+static func _inherit(kitten: Dictionary, parents: Array, focus: Dictionary, rng: RandomNumberGenerator) -> void:
+	var inherited := []
+	var ranks := {}
+	var origins := []
+	var order := [0, 1]
+	if int(focus.get("parent", 0)) == 1 or (focus.is_empty() and rng.randi_range(0, 1) == 1):
+		order.reverse()
+	for side in order:
+		var parent: Dictionary = parents[side]
+		var options: Array = parent.traits.duplicate()
+		for used in inherited:
+			options.erase(used)
+		var tag := str(focus.get("tag", ""))
+		if int(focus.get("parent", -1)) != side or not options.has(tag):
+			tag = options[rng.randi_range(0, options.size() - 1)]
+		inherited.append(tag)
+		ranks[tag] = int(parent.trait_ranks.get(tag, 1))
+		origins.append({"name": str(parent.name), "breed": str(parent.breed), "tag": tag})
+	kitten.trait = inherited[0]
+	kitten.traits = inherited
+	kitten.trait_ranks = ranks
+	kitten.parents = origins
+
+static func newborn(store, id: int, parents: Array, job: Dictionary) -> Dictionary:
+	var rng := RandomNumberGenerator.new()
+	if job.has("roll"):
+		rng.seed = int(job.roll)
+	else:
+		rng.randomize()
+	var odds: Dictionary = job.odds if job.has("odds") else forecast(store, parents[0], parents[1])
+	if odds.outcomes.is_empty():
+		# Honor legacy litters that predate the breed tier table.
+		for parent in parents:
+			odds.outcomes.append({"breed": store.canonical_breed(parent.breed), "rate": 8})
+	var chosen: Dictionary = odds.outcomes[rng.randi_range(0, odds.outcomes.size() - 1)]
+	var breed := str(chosen.breed)
+	var quality := int(odds.qualities[rng.randi_range(0, 1)])
+	if odds.improve and rng.randi_range(1, 100) <= 10:
+		quality += 1
+	var kitten: Dictionary = store.make_cat(id, "小奶猫", breed, store.quality_name(quality), store.breed_tier(breed), "亲人")
+	_inherit(kitten, parents, job.get("focus", {}), rng)
+	# Follow the existing quality + 1 ceiling for stars on inherited tags.
+	for tag in kitten.traits:
+		kitten.trait_ranks[tag] = mini(quality + 1, kitten.trait_ranks[tag])
+	store.ensure_traits(kitten)
+	kitten.coat_variant = rare_name(breed) if rng.randi_range(1, 100) <= int(chosen.rate) else ""
+	kitten.odd_eyes = rng.randi_range(1, 100) <= int(odds.eyes)
+	return kitten

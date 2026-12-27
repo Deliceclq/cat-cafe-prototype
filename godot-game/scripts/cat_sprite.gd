@@ -10,6 +10,7 @@ const SHEETS := [
 	preload("res://assets/ui/cat_roster/movement-5.png")
 ]
 const STAND := preload("res://assets/ui/cat_roster/stand.png")
+const CatVariant := preload("res://scripts/cat_variant.gd")
 const COATS := ["brit", "rag", "orange", "calico", "siam", "tux", "coon", "gold",
 	"silver", "bengal", "tortie", "lion", "van"]
 const CELL := Vector2(200, 184)
@@ -96,11 +97,15 @@ static func sheet_for(index: int, action: String, phase: float) -> Texture2D:
 	return SHEETS[floori(float(slot) / SHEET_CAPACITY)]
 
 static func paint(canvas: Control, pos: Vector2, coat: String, action: String, facing: float,
-		phase: float, scale_factor := 1.0, tint := Color.WHITE) -> void:
+		phase: float, scale_factor := 1.0, tint := Color.WHITE,
+		rare := Color.TRANSPARENT, eyes := -1) -> void:
 	var index := maxi(0, COATS.find(coat))
 	var sheet := sheet_for(index, action, phase)
 	var cell := Vector2(cell_for(index, action, phase))
 	var breath := 1.0 if action in ["walk", "stand"] else 1.0 + .009 * sin(phase * 3.5)
 	canvas.draw_set_transform(pos, 0.0, Vector2(facing, breath) * scale_factor * DRAW_SCALE)
 	canvas.draw_texture_rect_region(sheet, Rect2(-ANCHOR, CELL), Rect2(cell * CELL, CELL), tint)
+	if rare.a > 0 or eyes >= 0:
+		var frame := frame_for(action, phase) + (FRAMES_PER_COAT if action == "stand" else 0)
+		CatVariant.draw_pose(canvas.get_canvas_item(), -ANCHOR, frame, rare, eyes, facing)
 	canvas.draw_set_transform(Vector2.ZERO)

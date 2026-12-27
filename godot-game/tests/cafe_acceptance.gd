@@ -60,6 +60,8 @@ func _run() -> void:
 		await _restart_and_ui()
 		_seed_recovery()
 	else:
+		preload("res://tests/breeding_rules.gd").run(check)
+		preload("res://tests/regular_rules.gd").run(check)
 		_roster_rules()
 		_economy_rules()
 		_expansion_rules()
@@ -82,9 +84,9 @@ func _roster_rules() -> void:
 	main.refresh_ui()
 	main.open_action("breed")
 	check(initial.breeding.is_empty() and main._page == "breed", "the breeding shortcut does not automatically pair cats")
-	main.feature_actions.get_child(1).pressed.emit()
-	main.feature_actions.get_child(3).pressed.emit()
-	main.feature_actions.get_child(0).pressed.emit()
+	main.feature_actions.get_node("Parent1").pressed.emit()
+	main.feature_actions.get_node("Parent3").pressed.emit()
+	main.feature_actions.get_node("ConfirmBreeding").pressed.emit()
 	check(initial.get_cat(1).breeding and initial.get_cat(3).breeding and initial.get_cat(2).at_cafe, "the two unassigned starter cats can still breed")
 	main.free()
 

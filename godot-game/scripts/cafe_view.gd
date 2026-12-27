@@ -171,13 +171,6 @@ func _art(texture: Texture2D, area: Rect2) -> void:
 	node.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	add_child(node)
 
-func _portrait(cat: Dictionary) -> Texture2D:
-	var art := AtlasTexture.new()
-	art.atlas = Roster.SHEET
-	art.region = Roster.REGIONS[Roster.coat_for(cat)]
-	art.filter_clip = true
-	return art
-
 func _button_icon(button: Button, texture: Texture2D, width: int) -> void:
 	button.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	button.icon = texture
@@ -264,9 +257,8 @@ func refresh() -> void:
 			node.clip_text = true
 			node.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 			Flat.skin(node, Flat.PAPER, 22, 42)
-			_button_icon(node, _portrait(cat) if not cat.is_empty() else Flat.icon("plus"), 84 if not cat.is_empty() else 48)
+			_button_icon(node, Roster.portrait_for(cat) if not cat.is_empty() else Flat.icon("plus"), 84 if not cat.is_empty() else 48)
 			if not cat.is_empty():
-				Roster.tint_button_icon(node, cat)
 				node.pressed.connect(func() -> void: show_cat(cat_id))
 			else:
 				node.pressed.connect(func() -> void: show_assignment(index))
@@ -418,16 +410,14 @@ func show_assignment(slot: int) -> void:
 		elif reason == "生病":
 			action = "生病 · 治疗室已满"
 		var node := _action("%s · %s · %s" % [cat.name, cat.quality, action], _assign.bind(id, slot, treat), "CafeAssign%d" % id)
-		_button_icon(node, _portrait(cat), 76)
-		Roster.tint_button_icon(node, cat)
+		_button_icon(node, Roster.portrait_for(cat), 76)
 		node.disabled = slot < 0 or (not reason.is_empty() and not treat)
 
 func show_cat(id: int) -> void:
 	var cat: Dictionary = service.store.get_cat(id)
 	if cat.is_empty():
 		return
-	_open("%s · 营业猫咪" % cat["name"], _portrait(cat))
-	modal_icon.self_modulate = Roster.tint_for(cat)
+	_open("%s · 营业猫咪" % cat["name"], Roster.portrait_for(cat))
 	_section("%s   ·   %s" % [cat.breed, cat.quality])
 	_line("健康   %d      心情   %d      饱腹   %d\n亲密度   %d      疲劳   %d      房间清洁   %d" % [
 		int(cat["health"]), int(cat["mood"]), int(cat["satiety"]), int(cat["bond"]),

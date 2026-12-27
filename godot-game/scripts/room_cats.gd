@@ -2,6 +2,7 @@ extends Control
 ## The panorama is a view of CafeService. Only that service can select a cat,
 ## book a seat, complete a visit, or award coins. This layer owns visual paths.
 const Roster = preload("res://scripts/cat_roster.gd")
+const Flat = preload("res://scripts/flat_ui.gd")
 const Cat = preload("res://scripts/cat_sprite.gd")
 const Guest = preload("res://scripts/guest_sprite.gd")
 const Paths = preload("res://scripts/room_paths.gd")
@@ -97,6 +98,8 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 			cat.partner = -1
 		cat.coat = Roster.coat_for(data)
 		cat.tint = Roster.tint_for(data)
+		cat.rare = Roster.variant_for(data)
+		cat.eyes = Roster.eye_layer_for(data)
 		cat.unwell = bool(data.sick)
 		_visible_cats.append(cat)
 	queue_redraw()
@@ -241,6 +244,7 @@ func _sync_guests(dt: float) -> void:
 		if created:
 			guest = _new_actor(id, _nav.nearest(DOOR), "idle")
 			guest.kind = customer.type
+			guest.regular = str(customer.get("regular_name", ""))
 			_guests[id] = guest
 		var target := DOOR
 		var action := "idle"
@@ -353,7 +357,7 @@ func _draw() -> void:
 		var feline := obj.has("coat")
 		_shadow(pos, (53 if feline else 42) * zoom)
 		if feline:
-			Cat.paint(self, pos, obj.coat, obj.action, obj.facing, obj.phase, zoom, obj.tint)
+			Cat.paint(self, pos, obj.coat, obj.action, obj.facing, obj.phase, zoom, obj.tint, obj.rare, obj.eyes)
 			if obj.action == "pet":
 				var t := fposmod(obj.phase, 1.16) / 1.16
 				var center := pos + Vector2(-obj.facing * 18, -146 * zoom - 32 * t)
@@ -362,6 +366,12 @@ func _draw() -> void:
 					IconMap.region("love"))
 		else:
 			Guest.paint(self, pos, obj.kind, obj.action, obj.facing, obj.phase, zoom)
+	for guest in _guests.values():
+		if not guest.regular.is_empty() and guest.state in ["seating", "watching", "interacting", "consuming"]:
+			var anchor: Vector2 = guest.pos - Vector2(64, 240 * _zoom_at(guest.pos))
+			draw_style_box(_regular_badge, Rect2(anchor, Vector2(128, 38)))
+			draw_string(Flat.font(), anchor + Vector2(0, 27), "常客 " + guest.regular,
+				HORIZONTAL_ALIGNMENT_CENTER, 128, 22, Color("7b4636"))
 	for reward in _coins:
 		var age: float = _time - reward.start
 		var tint := Color(1, 1, 1, clampf((1.65 - age) * 2, 0, 1))
@@ -371,6 +381,8 @@ func _draw() -> void:
 		var baseline := origin + Vector2(44, 33)
 		draw_string_outline(ThemeDB.fallback_font, baseline, value, HORIZONTAL_ALIGNMENT_LEFT, -1, 29, 7, Color("6a341b") * tint)
 		draw_string(ThemeDB.fallback_font, baseline, value, HORIZONTAL_ALIGNMENT_LEFT, -1, 29, Color("ffef9e") * tint)
+
+var _regular_badge := Flat.box("fff7e9f0", 19, "f6c5a3", 2)
 
 func _shadow(pos: Vector2, radius: float) -> void:
 	draw_set_transform(pos - Vector2(0, 5), 0.0, Vector2(1,.23))

@@ -349,29 +349,106 @@ func _reminders() -> void:
 	_check(main._scroll.get_global_rect().encloses(main.feature_actions.get_child(3).get_global_rect()),
 		"Keep all three starter cats visible after the first selection")
 	await _action("橘宝")
+	var options: Control = main.feature_actions
+	_check(options.find_children("Portrait", "TextureRect", true, false).size() == 2
+		and options.find_children("Trait*", "Button", true, false).size() == 6,
+		"Both parents and all six starter tags appear before confirmation")
+	await _tap(options.find_child("Trait0_0", true, false))
+	_check(main.feature_body.text.contains("好喂养") and GameState.breeding.is_empty(),
+		"Pin a tag without starting the litter")
+	await _tap(options.find_child("ChangeParent1", true, false))
+	await _action("橘宝")
+	_check(main.feature_body.text.contains("好喂养"), "Replacing the other parent preserves a valid pinned tag")
+	await _tap(options.find_child("Trait1_0", true, false))
+	_check(main.feature_body.text.contains("亲人") and not main.feature_body.text.contains("好喂养"),
+		"Only one tag can be pinned across both parents")
+	await _action("查看遗传规则")
+	await _action("返回配对")
+	_check(main.feature_body.text.contains("亲人"), "Checking the rules does not reset the pair")
 	await _action("确认繁育")
-	_check(not GameState.breeding.is_empty() and buttons.breed.get_node("Hint").visible,
+	_check(not GameState.breeding.is_empty() and buttons.breed.get_node("Hint").visible
+		and GameState.breeding.focus.tag == "亲人" and options.find_child("Trait1_0", true, false).disabled,
 		"Show countdown after confirming both parents")
 	await _action("取消本次繁育")
 	_check(GameState.breeding.is_empty() and not buttons.breed.get_node("Hint").visible,
 		"Cancel breeding and clear the countdown")
 	await _close()
 	await _open("dispatch")
-	await _action("街区宣传")
+	await _action("街区散步")
 	_check(main.feature_actions.get_child(0).disabled, "No cats selected on a new trip")
+	var slots: Control = main.feature_actions.get_child(1)
+	_check(slots.get_child_count() == 3 and slots.get_children().all(func(slot): return slot.mouse_filter == Control.MOUSE_FILTER_IGNORE),
+		"Three roster slots are indicators, not buttons")
 	await _action("奶糖")
+	var satiety := int(GameState.get_cat(1).satiety)
+	var food := GameState.food_stock
+	var estimate := int(GameState.Dispatch.quote(GameState.get_cat(1), 0).reward)
+	_check(("%d 金币" % estimate) in main.feature_actions.get_child(0).text and "猫粮 ×1" in main.feature_actions.get_child(0).text,
+		"Show exact total and food before dispatch")
 	await _action("确认派遣")
-	_check(GameState.dispatches.size() == 1 and _room_ids() == [3], "Send only the selected cat")
+	_check(GameState.dispatches.size() == 1 and _room_ids() == [3] and int(GameState.get_cat(1).satiety) == satiety - 5,
+		"Send only the selected cat and charge satiety once")
 	await _close()
 	for job in GameState.dispatches:
 		job.finish = 0
 	coins = GameState.coins
 	main._process(1.0)
-	_check(buttons.dispatch.get_node("Hint").visible and GameState.coins == coins + 80 and _room_ids() == [1, 3],
+	_check(buttons.dispatch.get_node("Hint").visible and GameState.coins == coins + estimate
+		and GameState.food_stock == food + 1 and _room_ids() == [1, 3],
 		"Return the cat with its reward and mark the trip complete")
 	await _open("dispatch")
 	_check(not buttons.dispatch.get_node("Hint").visible, "Opening dispatch clears the completion badge")
 	await _close()
+	_dispatch_rules()
+
+
+func _dispatch_rules() -> void:
+	var state := preload("res://scripts/game_state.gd").new()
+	for id in range(1, 5):
+		var cat := state.make_cat(id, str(id), "英短", "普通", 1, "好喂养")
+		cat.traits = ["好喂养", "安静", "独立"]
+		state.cats.append(cat)
+	var lead := state.get_cat(1)
+	_check(state.Dispatch.quote(lead, 2).reward == 480, "No hidden bonus for a neutral cat")
+	lead.level = 2
+	lead.mood = 90
+	lead.traits = ["好喂养", "擅长派遣", "亲人"]
+	lead.trait_ranks = {"擅长派遣": 2, "亲人": 3}
+	_check(state.Dispatch.quote(lead, 2).reward == roundi(480 * 1.33)
+		and state.Dispatch.quote(lead, 1).reward == roundi(115 * 1.24),
+		"Level, mood, proficiency and the route specialty affect earnings")
+	state.get_cat(2).satiety = 14
+	_check(not state.start_dispatch_team([1, 2], 2) and state.dispatches.is_empty()
+		and not lead.dispatching and lead.satiety == 70, "Reject a hungry team without changing any cat")
+	state.get_cat(2).satiety = 70
+	_check(not state.start_dispatch_team([1, 1], 2) and not state.start_dispatch_team([1, 2, 3, 4], 2)
+		and not state.start_dispatch(1, -1), "Reject duplicates, oversize teams and invalid routes")
+	var started := Time.get_unix_time_from_system()
+	_check(state.start_dispatch_team([1, 2, 3], 2) and not state.start_dispatch(4, 2)
+		and state.start_dispatch(4, 1), "Send three together and use a different route independently")
+	_check(state.dispatches[0].finish == state.dispatches[2].finish
+		and absf(state.dispatches[0].finish - started - 1800.0) < 2
+		and absf(state.dispatches[3].finish - started - 600.0) < 2,
+		"All teammates return together after 30 minutes, filming takes 10 minutes")
+	var coins := state.coins
+	var reward := int(state.dispatches[0].reward) + 2 * 480 + 115
+	lead.level = 10
+	state.save_game()
+	_check(state.load_game() and state.process_dispatches() == 0 and state.get_cat(1).dispatching
+		and state.get_cat(1).satiety == 55 and state.get_cat(4).satiety == 60,
+		"Reload preserves the pending team and charges satiety just once")
+	for job in state.dispatches:
+		job.finish = 0
+	_check(state.process_dispatches() == reward and state.coins == coins + reward
+		and state.food_stock == 15 and state.toy_uses == 9 and not state.get_cat(1).dispatching,
+		"Multiple returning routes grant the original quote and item totals")
+	_check(state.load_game() and state.process_dispatches() == 0 and state.coins == coins + reward
+		and state.food_stock == 15 and state.toy_uses == 9, "Reload cannot grant a second reward")
+	state.dispatches.append({"cat_id": 1, "line": 1, "finish": 0, "reward": 110})
+	_check(state.process_dispatches() == 110 and state.food_stock == 15 and state.toy_uses == 9,
+		"Legacy trips grant their original coins without bonus items")
+	state.free()
+	GameState.save_game()
 
 
 func _room_navigation() -> void:
@@ -735,3 +812,60 @@ func _run() -> void:
 	_cat_stride()
 	_living_rooms()
 	await _furniture()
+	await _nursery()
+
+
+func _nursery() -> void:
+	main.switch_scene("house")
+	GameState.cats.assign([GameState.make_cat(1, "奶糖", "英短", "普通", 1, "好喂养"),
+		GameState.make_cat(2, "小白", "英短", "普通", 1, "亲人"),
+		GameState.make_cat(3, "橘宝", "橘猫", "普通", 1, "爱撒娇")])
+	GameState.house_level = 1
+	GameState.coat_misses = {"英短": 5}
+	GameState.cafe_slots.assign([-1, -1, -1])
+	GameState.reconcile_cafe_slots()
+	GameState.save_game()
+	main.refresh_ui()
+	var options: Control = main.feature_actions
+	await _open("breed")
+	await _action("奶糖")
+	await _action("小白")
+	await _tap(options.find_child("Trait0_0", true, false))
+	await _action("确认繁育")
+	await _close()
+	if not _check(GameState.load_game() and not GameState.breeding.is_empty(), "Reload a confirmed pair"):
+		return
+	GameState.breeding.odds.eyes = 100
+	GameState.breeding.finish = 0
+	main._process(1.0)
+	GameState.load_game()
+	main.refresh_ui()
+	_check(GameState.birth_unread and buttons.breed.get_node("Hint").visible, "Persist birth hint until opened")
+	await _open("breed")
+	_check(main.feature_title.text == "小猫出生啦" and not GameState.birth_unread
+		and not buttons.breed.get_node("Hint").visible and GameState.free_cat_spaces() == 0, "Announce birth before showing a full house")
+	var baby := GameState.get_cat(GameState.last_kitten_id)
+	_check(baby.coat_variant == "星雾蓝" and baby.odd_eyes and baby.traits.has("好喂养"), "Both rolls can succeed alongside tag inheritance")
+	await _action("查看小猫档案")
+	var profile: Control = main.cat_roster.get_node("Profile")
+	var note := profile.find_child("Keepsake0", true, false) as Label
+	_check(profile.visible and profile.find_child("SpecialAppearance", true, false).text.contains("异瞳")
+		and note.text.contains("奶糖传下好喂养") and not note.get_global_rect().intersects(
+			profile.find_child("FeedCat", true, false).get_global_rect()), "The kitten's lineage and look remain readable on the profile")
+	await _tap(profile.get_node("BackToList"))
+	await _tap(main.cat_roster.find_child("CloseRoster", true, false))
+	await _action("返回繁育室")
+	await _action("奶糖")
+	await _action("小白")
+	_check(options.get_node("ConfirmBreeding").disabled and GameState.breeding.is_empty(), "Keep forecasts available at capacity but prevent a new litter")
+	await _close()
+	await _open("album")
+	await _tap(options.get_node("RareAlbum"))
+	_check(options.find_children("Rare_*", "Button", true, false).size() == 30, "List all 30 exclusive coats")
+	await _tap(options.find_child("Rare_英短", true, false))
+	_check(main.feature_title.text == "星雾蓝" and "预览" not in main.feature_body.text, "Open the discovered coat")
+	await _action("返回限定图鉴")
+	await _tap(options.find_child("Rare_橘猫", true, false))
+	_check(main.feature_title.text == "蜜桃汽水" and "预览" in main.feature_body.text
+		and not GameState.collected_coats.has("橘猫"), "Viewing the target art does not discover it")
+	await _close()

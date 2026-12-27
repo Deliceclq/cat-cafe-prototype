@@ -4,6 +4,7 @@ extends Control
 signal care_changed
 
 const SHEET := preload("res://assets/ui/cat_roster/roster.png")
+const CatVariant := preload("res://scripts/cat_variant.gd")
 const REGIONS := preload("res://assets/ui/cat_roster/regions.gd").REGIONS
 const COATS := {
 	"英短": "brit", "橘猫": "orange", "三花": "calico",
@@ -28,7 +29,14 @@ const TINTS := {
 	"沙特尔猫": Color("8499b1"), "拉邦猫": Color("caaca9"), "金吉拉": Color("ffe2a1"),
 }
 const QUALITIES := ["普通", "良好", "稀有", "臻品", "传说"]
+# Keep stars readable even when the five rank colours look alike.
+const TRAIT_COLORS := [
+	["e9e0ce", "594937"], ["cde9dc", "215747"], ["d3e6fa", "26547c"],
+	["e9d9f5", "694188"], ["ffe3a1", "824610"],
+]
 const CafeEconomy := preload("res://scripts/cafe_economy.gd")
+const Genetics := preload("res://scripts/breeding.gd")
+const Regulars := preload("res://scripts/cafe_regulars.gd")
 const UI := preload("res://scripts/flat_ui.gd")
 const WINDOW := preload("res://assets/ui/flat_hud/window.png")
 const STATS := [
@@ -90,7 +98,6 @@ class Marker extends Control:
 		draw_circle(Vector2(66, 79), 60, Color(UI.INK), false, 3, true)
 		draw_colored_polygon(PackedVector2Array([Vector2(57, 2), Vector2(66, 12), Vector2(75, 2)]), Color(UI.INK))
 
-var _textures := {}
 var _display: Font
 var _portrait: Button
 var _portrait_art: Control
@@ -153,15 +160,6 @@ func _ready() -> void:
 	add_child(_message_timer)
 	hidden.connect(_cancel_gesture)
 	hide()
-
-func _tex(key: String) -> AtlasTexture:
-	if not _textures.has(key):
-		var part := AtlasTexture.new()
-		part.atlas = SHEET
-		part.region = REGIONS[key]
-		part.filter_clip = true
-		_textures[key] = part
-	return _textures[key]
 
 func _put(parent: Control, node: Control, rect: Rect2) -> void:
 	node.position = rect.position
@@ -305,6 +303,11 @@ func _build_detail() -> void:
 	_plate(play, Rect2(0, 0, 293, 78), UI.MINT, 39)
 	_icon(play, "wand", 100, 39, 59)
 	_text(play, "陪玩", Rect2(137, 4, 84, 70), 31)
+	for button in [feed, play]:
+		var stock := _text(button, "", Rect2(216, 16, 66, 46), 19, "574932")
+		stock.name = "Stock"
+		stock.add_theme_stylebox_override("normal", UI.box("fffaf0aa", 23))
+		stock.hide()
 	_extra = Control.new()
 	_put(_profile, _extra, Rect2(0, 588, 720, 590))
 
@@ -318,6 +321,8 @@ func _show_page(viewing: bool) -> void:
 	_cancel_gesture()
 	_profile.visible = viewing
 	_list.visible = not viewing
+	_detail.get_node("FeedCat/Stock").visible = viewing
+	_detail.get_node("PlayCat/Stock").visible = viewing
 	_feedback.hide()
 	_feedback.position.y = 72 if viewing else 111
 	var parent := _profile if viewing else _list
@@ -454,13 +459,31 @@ static func coat_for(cat: Dictionary) -> String:
 static func tint_for(cat: Dictionary) -> Color:
 	return TINTS.get(cat.get("breed", ""), Color.WHITE)
 
-static func tint_button_icon(button: Button, cat: Dictionary) -> void:
+static func variant_for(cat: Dictionary) -> Color:
+	if cat.get("coat_variant", "") == "":
+		return Color.TRANSPARENT
+	return Genetics.rare_color(GameState.canonical_breed(str(cat.get("breed", ""))))
+
+static func eye_layer_for(cat: Dictionary) -> int:
+	if cat.get("odd_eyes", false):
+		return 0
+	# The original lion atlas has two different irises even on an ordinary cat.
+	return 2 if coat_for(cat) == "lion" else -1
+
+static func portrait_for(cat: Dictionary) -> Texture2D:
+	var texture := AtlasTexture.new()
+	texture.atlas = SHEET
+	texture.region = REGIONS[coat_for(cat)]
+	texture.filter_clip = true
 	var tint := tint_for(cat)
-	if tint == Color.WHITE:
-		return
-	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
-		var key := "icon_%s_color" % state
-		button.add_theme_color_override(key, button.get_theme_color(key) * tint)
+	var rare := variant_for(cat)
+	var eyes := eye_layer_for(cat)
+	if tint == Color.WHITE and rare.a == 0 and eyes < 0:
+		return texture
+	return CatVariant.new(texture, tint, rare, eyes)
+
+static func tint_button_icon(button: Button, cat: Dictionary) -> void:
+	button.icon = portrait_for(cat)
 
 func _states(cat: Dictionary) -> Array:
 	var states := []
@@ -530,7 +553,8 @@ func refresh() -> void:
 		var cat: Dictionary = cats[i]
 		var current := int(cat.id) == _current
 		var states := _states(cat)
-		var fields := [cat.id, cat.name, cat.breed, states, int(cat.satiety) < 60, current]
+		var fields := [cat.id, cat.name, cat.breed, states, int(cat.satiety) < 60, current,
+			cat.get("coat_variant", ""), cat.get("odd_eyes", false)]
 		if _snapshot[i] != fields:
 			var row := _rows.get_child(i) as Button
 			_clear(row)
@@ -541,7 +565,7 @@ func refresh() -> void:
 				cat.mood, cat.bond, cat.get("traits", []), cat.get("trait_ranks", {}), cat.get("attraction_roll", 1.0),
 				cat.get("upgrade_spent", 0), _profile.visible, GameState.food_stock, GameState.toy_uses, CafeEconomy.level(cat)]
 			if _profile.visible:
-				details.append_array([GameState.coins])
+				details.append_array([GameState.coins, Regulars.profile(cat)])
 			if _detail.get_meta("fields", []) != details:
 				_draw_selected(cat, states)
 				_detail.set_meta("fields", details)
@@ -551,7 +575,7 @@ func _draw_row(row: Button, cat: Dictionary, current: bool, state: Array) -> voi
 		_put(row, Marker.new(), Rect2(Vector2.ZERO, AVATAR_SIZE))
 	else:
 		_plate(row, Rect2(16, 29, 100, 100), UI.PAPER, 50)
-	_art(row, _tex(coat_for(cat)), Rect2(17, 26, 98, 99)).self_modulate = tint_for(cat)
+	_art(row, portrait_for(cat), Rect2(17, 26, 98, 99))
 	var label := str(cat.name)
 	if UI.font().get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x > 124:
 		label = label.left(4) + "…"
@@ -564,12 +588,16 @@ func _draw_row(row: Button, cat: Dictionary, current: bool, state: Array) -> voi
 func _draw_selected(cat: Dictionary, states: Array) -> void:
 	_clear(_portrait_art)
 	_clear(_stats)
-	var coat := coat_for(cat)
-	_art(_portrait_art, _tex(coat), Rect2(7, 27, 418, 423)).self_modulate = tint_for(cat)
+	_art(_portrait_art, portrait_for(cat), Rect2(7, 27, 418, 423))
 	_icon(_portrait_art, "shine", 50, 94, 39)
 	_icon(_portrait_art, "heart_note", 385, 61, 116).name = "HeartNote"
 	var title := str(cat.name)
 	var viewing := _profile.visible
+	var appearance := Genetics.appearance(cat)
+	if not appearance.is_empty():
+		var mark := Rect2(225, (423 if viewing else 530) - CONTENT_Y, 270, 43)
+		_plate(_stats, mark, "efe1f4", 21)
+		_text(_stats, appearance, mark, 22, "704377").name = "SpecialAppearance"
 	if viewing:
 		title += " · " + str(cat.breed)
 	var pts := 40 if viewing else 51
@@ -631,40 +659,60 @@ func _draw_meta(cat: Dictionary, state: Array) -> void:
 		_icon(_stats, state[0], x + 31, y, 37)
 		_text(_stats, state[1], Rect2(x + 55, y - 20, badge_width - 54, 40), 23, state[2])
 
+func _draw_traits(cat: Dictionary) -> void:
+	var tags: Array = cat.get("traits", [cat.get("trait", "亲人")])
+	var ranks: Dictionary = cat.get("trait_ranks", {})
+	var group := Control.new()
+	group.name = "PersonalityTags"
+	_put(_extra, group, Rect2(96, 0, 528, 88))
+	var columns := 2 if tags.size() == 4 else 3
+	var compact := tags.size() > 3
+	var height := 36 if compact else 48
+	for start in range(0, tags.size(), columns):
+		var count := mini(columns, tags.size() - start)
+		var x := (group.size.x - (count * 180 - 12)) * .5
+		var y := (9 if start == 0 else 51) if compact else 19
+		for col in count:
+			var tag := str(tags[start + col])
+			var rank := clampi(int(ranks.get(tag, 1)), 1, 5)
+			var colors: Array = TRAIT_COLORS[rank - 1]
+			var rect := Rect2(x + col * 180, y, 168, height)
+			var chip := _text(group, "%s  %d★" % [tag, rank], rect, 22 if compact else 23, colors[1])
+			chip.name = "Trait%d" % (start + col)
+			chip.add_theme_stylebox_override("normal", UI.box(colors[0], height / 2))
+
 func _draw_extra(cat: Dictionary, states: Array) -> void:
 	_clear(_extra)
-	_plate(_extra, Rect2(65, 0, 590, 128), "f7f0e1", 35)
-	var tags: Array = cat.get("traits", [cat.get("trait", "亲人")])
-	var tag_parts := PackedStringArray()
-	var ranks: Dictionary = cat.get("trait_ranks", {})
-	for item in tags:
-		var tag := String(item)
-		var rank := clampi(int(ranks.get(tag, 1)), 1, 5)
-		tag_parts.append("%s %s" % [tag, "★".repeat(rank)])
-	# Keep a tag and its stars together, including six five-star traits.
-	var columns := 2 if tag_parts.size() == 4 else 3
-	var rows := PackedStringArray()
-	for start in range(0, tag_parts.size(), columns):
-		rows.append("  ·  ".join(tag_parts.slice(start, start + columns)))
-	var tag_text := "\n".join(rows)
-	var pts := 19
-	while pts > 14 and UI.font().get_multiline_string_size(tag_text, HORIZONTAL_ALIGNMENT_CENTER, -1, pts).x > 506:
-		pts -= 1
-	var tag_label := _text(_extra, tag_text, Rect2(102, 2, 516, 66), pts)
-	tag_label.name = "PersonalityTags"
-	tag_label.add_theme_constant_override("line_spacing", 0)
-	_icon(_extra, "leaf", 87, 36, 39).flip_h = true
-	_icon(_extra, "leaf", 633, 36, 39)
+	_detail.get_node("FeedCat/Stock").text = "×%d" % GameState.food_stock
+	_detail.get_node("PlayCat/Stock").text = "×%d" % GameState.toy_uses
+	_plate(_extra, Rect2(65, 0, 590, 132), "f7f0e1", 35)
+	_draw_traits(cat)
+	var state_y := 106 if cat.get("traits", []).size() > 3 else 96
+	_icon(_extra, "leaf", 330 - states.size() * 74, state_y, 32).flip_h = true
+	_icon(_extra, "leaf", 390 + states.size() * 74, state_y, 32)
 	for i in states.size():
 		var x := 360 - states.size() * 74 + i * 148
 		var state: Array = states[i]
-		_icon(_extra, state[0], x+29, 89, 41)
-		_text(_extra, state[1], Rect2(x + 50, 67, 97, 44), 23, state[2])
+		_icon(_extra, state[0], x+29, state_y, 39)
+		_text(_extra, state[1], Rect2(x + 50, state_y - 18, 97, 36), 23, state[2])
+	var story := Regulars.profile(cat)
+	var lineage := PackedStringArray()
+	for parent in cat.get("parents", []):
+		lineage.append("%s传下%s" % [str(parent.name).left(5), parent.tag])
+	var lines := PackedStringArray()
+	if not lineage.is_empty():
+		lines.append("  ·  ".join(lineage))
+	if not story.is_empty():
+		lines.append(story)
+	for i in lines.size():
+		var rect := Rect2(68, (530 if lines.size() == 2 else 546) + i * 39, 584, 38)
+		var line := _text(_extra, lines[i], rect, 22, "346452")
+		line.name = "Keepsake%d" % i
+		if i == 0 and not lineage.is_empty():
+			line.add_theme_color_override("font_color", Color("80513b"))
 	_draw_upgrade(cat)
-	_icon(_extra, "food", 123, 564, 57)
-	_text(_extra, "猫粮  %d 份" % GameState.food_stock, Rect2(157, 536, 165, 56), 24)
-	_icon(_extra, "wand", 394, 564, 53)
-	_text(_extra, "玩具剩余  %d 次" % GameState.toy_uses, Rect2(431, 536, 214, 56), 24)
+	if lines.is_empty():
+		_text(_extra, "上岗接待客人，有机会收到常客来信", Rect2(60, 539, 600, 54), 22, UI.MUTED)
 
 func _sell_current() -> void:
 	var cat := GameState.get_cat(_current)

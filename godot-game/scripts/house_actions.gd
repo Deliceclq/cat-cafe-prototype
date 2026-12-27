@@ -4,7 +4,8 @@ extends RefCounted
 const Flat = preload("res://scripts/flat_ui.gd")
 const Roster = preload("res://scripts/cat_roster.gd")
 const Economy = preload("res://scripts/cafe_economy.gd")
-const ROUTES := ["街区宣传", "外出采购", "展会协作"]
+const Dispatch = preload("res://scripts/dispatch.gd")
+const Nursery = preload("res://scripts/breeding_view.gd")
 const RESCUE_NAMES := [
 	"蓝莓", "云朵", "小麦", "花卷", "可可", "芝麻", "松果", "桃酥",
 	"银星", "麦芽", "黑糖", "小雪", "奶茶"
@@ -12,6 +13,7 @@ const RESCUE_NAMES := [
 
 var _ui
 var _timers: Array[Dictionary] = []
+var _nursery := Nursery.new()
 
 func open(key: String, main) -> void:
 	_ui = main
@@ -23,7 +25,7 @@ func open(key: String, main) -> void:
 		"clean": _clean()
 		"house": _house()
 		"care": _care()
-		"breed": _breed()
+		"breed": _nursery.open(main, _capacity_hint())
 
 func _done(key: String, message: String) -> void:
 	open(key, _ui)
@@ -39,6 +41,7 @@ func _remaining(text: String, finish: float) -> String:
 	return "%s   ·   %02d:%02d" % [text, floori(seconds / 60.0), seconds % 60]
 
 func tick() -> void:
+	_nursery.tick()
 	for timer in _timers:
 		if is_instance_valid(timer.label) and timer.label.is_visible_in_tree():
 			timer.label.text = _remaining(timer.text, timer.finish)
@@ -91,97 +94,92 @@ func _active_route(line: int) -> Array:
 	return GameState.dispatches.filter(func(job): return int(job.line) == line)
 
 func _dispatch() -> void:
-	_ui.panel_start("dispatch", "派遣任务", "每条路线可选 1 至 3 只猫，1 分钟后自动结算。")
-	for line in ROUTES.size():
+	_timers.clear()
+	_ui.panel_start("dispatch", "派遣任务", "每条路线可选 1 至 3 只，出发时消耗饱腹。\n以下为每只猫的基础奖励，返回后自动入账。")
+	for line in Dispatch.ROUTES.size():
+		var route: Dictionary = Dispatch.ROUTES[line]
 		var jobs := _active_route(line)
 		if jobs.is_empty():
-			_ui.add_feature_button("%s  ·  选择猫咪  ·  每只 %d 金币" % [ROUTES[line], 80 + line * 30], _choose.bind(line, []), false,
-				["promo", "bag", "camera"][line], ["ffedc3", "d5eddf", "dcedf3"][line])
+			var label := "%s  ·  %d 分钟  ·  饱腹 −%d\n%s" % [route.name, route.minutes, route.cost, Dispatch.reward_text([route])]
+			_ui.add_feature_button(label, _choose.bind(line, []), false,
+				["leaf", "camera", "star"][line], ["ffedc3", "d5eddf", "dcedf3"][line])
 			continue
 		var names := PackedStringArray()
-		var reward := 0
 		var finish := 0.0
 		for job in jobs:
 			names.append(_cat_name(int(job.cat_id)))
-			reward += int(job.reward)
 			finish = maxf(finish, float(job.finish))
-		_countdown("%s  ·  %d 金币" % [ROUTES[line], reward], finish)
-		_ui.panel_line("、".join(names) + " 正在执行任务")
+		_countdown("%s  ·  %s" % [route.name, "、".join(names)], finish)
+		_ui.panel_line("预计  " + Dispatch.reward_text(jobs))
+	if not GameState.last_dispatch_reward.is_empty():
+		_ui.panel_line("上次带回  " + GameState.last_dispatch_reward)
 
-# Breeding and dispatch use the same picker. Selection is local until confirmed.
-func _choose(line: int, selected: Array) -> void:
-	var pairing := line < 0
-	var limit := 2 if pairing else 3
-	var names := PackedStringArray()
+func _trip_reward(line: int, selected: Array) -> String:
+	var jobs := []
 	for id in selected:
-		names.append(_cat_name(id))
-	var prompt := "选择两只健康空闲的猫咪" if pairing else "选择 1 至 3 只空闲猫咪"
-	if not names.is_empty():
-		prompt = "已选 %d / %d   ·   %s" % [names.size(), limit, "、".join(names)]
-	var key := "breed" if pairing else "dispatch"
-	_ui.panel_start(key, "猫咪繁育" if pairing else ROUTES[line], prompt)
-	if pairing:
-		_ui.add_feature_button("确认繁育   ·   1 分钟   ·   免费", _pair.bind(selected), selected.size() != 2, "breed", Flat.YELLOW)
-	else:
-		_ui.add_feature_button("确认派遣   ·   预计 %d 金币" % [selected.size() * (80 + 30 * line)], _send.bind(line, selected), selected.is_empty(), "dispatch", Flat.YELLOW)
-		_ui.add_feature_button("返回路线列表", _dispatch, false, "back")
+		var cat := GameState.get_cat(int(id))
+		if not cat.is_empty():
+			jobs.append(Dispatch.quote(cat, line))
+	return Dispatch.reward_text(jobs)
+
+func _trip_slots(selected: Array) -> void:
+	var slots := Control.new()
+	slots.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	slots.custom_minimum_size.y = 76
+	_ui.feature_actions.add_child(slots)
+	for slot in Dispatch.LIMIT:
+		var cat := GameState.get_cat(int(selected[slot])) if slot < selected.size() else {}
+		var card: Panel = _ui.top_hud.plate(slots, Rect2(slot * 195, 0, 181, 76),
+			Flat.SOFT if cat.is_empty() else "d5eddf", 30)
+		var portrait: Texture2D = Flat.icon("paw") if cat.is_empty() else Roster.portrait_for(cat)
+		var icon: TextureRect = _ui.top_hud.image(card, portrait, Rect2(7, 7, 62, 62))
+		if cat.is_empty():
+			icon.modulate.a = 0.45
+		var name: Label = _ui.top_hud.text(card, cat.get("name", "空位"), Rect2(72, 7, 98, 62), 22, Flat.MUTED)
+		name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+
+func _choose(line: int, selected: Array) -> void:
+	var route: Dictionary = Dispatch.ROUTES[line]
+	var prompt := "已选 %d / %d  ·  %d 分钟  ·  每只饱腹 −%d\n等级、心情、擅长派遣和%s影响金币" % [
+		selected.size(), Dispatch.LIMIT, route.minutes, route.cost, route.tag]
+	_ui.panel_start("dispatch", route.name, prompt)
+	var preview := _trip_reward(line, selected)
+	_ui.add_feature_button("确认派遣\n" + preview if not selected.is_empty() else "确认派遣  ·  请选择猫咪",
+		_send.bind(line, selected, preview), selected.is_empty(), "dispatch", Flat.YELLOW)
+	_trip_slots(selected)
 	for cat in GameState.cats:
 		var id := int(cat.id)
-		var reason := GameState.cat_unavailable_reason(cat)
-		if cat.at_cafe:
-			reason = "猫咖营业中"
+		var reason := GameState.dispatch_unavailable_reason(cat, line)
 		var chosen := selected.has(id)
-		var disabled := not chosen and (not reason.is_empty() or selected.size() >= limit)
-		var action := "取消选择" if chosen else ("选择" if reason.is_empty() else reason)
+		if not chosen and reason.is_empty() and selected.size() >= Dispatch.LIMIT:
+			reason = "队伍已满"
+		var action := "已选" if chosen else ("选择" if reason.is_empty() else reason)
 		var updated := selected.duplicate()
 		if chosen:
 			updated.erase(id)
 		else:
 			updated.append(id)
-		var button: Button = _ui.add_feature_button("%s  ·  %s  ·  %s" % [cat.name, cat.breed, action], _choose.bind(line, updated), disabled,
+		var label := "%s  Lv.%d   ·   %s\n饱腹 %d  ·  心情 %d" % [cat.name, Economy.level(cat), action, cat.satiety, cat.mood]
+		if reason.is_empty():
+			label += "  ·  %d 金币" % Dispatch.quote(cat, line).reward
+			var matches := PackedStringArray()
+			for tag in ["擅长派遣", route.tag]:
+				if Dispatch.tag_rank(cat, tag) > 0:
+					matches.append(tag)
+			if not matches.is_empty():
+				label += "\n" + "、".join(matches) + " 加成"
+		var button: Button = _ui.add_feature_button(label, _choose.bind(line, updated), not chosen and not reason.is_empty(),
 			"", Flat.MINT if chosen else "f8ebce", Roster.coat_for(cat))
 		Roster.tint_button_icon(button, cat)
+	_ui.add_feature_button("返回路线列表", _dispatch, false, "back")
 
-func _send(line: int, selected: Array) -> void:
-	if not _active_route(line).is_empty() or selected.is_empty() or selected.size() > 3:
+func _send(line: int, selected: Array, preview: String) -> void:
+	if preview != _trip_reward(line, selected):
+		_choose(line, selected)
+		_ui.show_notice("猫咪状态变化，已更新预计奖励")
 		return
-	var count := 0
-	for id in selected:
-		if GameState.start_dispatch(id, line):
-			count += 1
-	_done("dispatch", "已派遣 %d 只猫咪" % count if count else "所选猫咪已无法派遣")
-
-func _breed() -> void:
-	var job := GameState.breeding
-	if not job.is_empty():
-		_ui.panel_start("breed", "猫咪繁育", "繁育期间，两只猫都不能上岗。")
-		_countdown("%s 和 %s 繁育中" % [_cat_name(int(job.first)), _cat_name(int(job.second))], float(job.finish))
-		_ui.add_feature_button("取消本次繁育", _cancel_breeding, false, "close", "ffdbc8")
-	elif GameState.free_cat_spaces() == 0:
-		_ui.panel_start("breed", "猫咪繁育", "猫舍已满   ·   " + _capacity_hint())
-		_ui.panel_line("繁育需要预留 1 个空位。")
-	else:
-		_choose(-1, [])
-
-func _pair(selected: Array) -> void:
-	if selected.size() == 2 and GameState.start_breeding(selected[0], selected[1]):
-		_done("breed", "已开始繁育，为小猫预留了一个位置")
-	elif selected.size() == 2 and selected.all(func(id): return GameState.get_cat(id).get("tier", 1) > GameState.house_level):
-		_ui.show_notice("请至少选择一只猫舍已解锁品阶的猫咪")
-	else:
-		_done("breed", "请检查猫舍容量和猫咪状态")
-
-func _cancel_breeding() -> void:
-	var job := GameState.breeding
-	if job.is_empty():
-		return
-	for id in [job.first, job.second]:
-		var cat := GameState.get_cat(int(id))
-		if not cat.is_empty():
-			cat.breeding = false
-	job.clear()
-	GameState.save_game()
-	_done("breed", "已取消繁育")
+	var sent := GameState.start_dispatch_team(selected, line)
+	_done("dispatch", "已派遣 %d 只猫咪" % selected.size() if sent else "请检查猫咪状态或路线")
 
 func market_free() -> bool:
 	return GameState.tasks.get("market_day", "") != Time.get_date_string_from_system()
@@ -249,10 +247,7 @@ func _rescue(today: String, cat: Dictionary) -> void:
 			or GameState.tasks.get("stray_day", "") == today or today != Time.get_date_string_from_system():
 		_market()
 		return
-	var next_id := 1
-	for owned in GameState.cats:
-		next_id = maxi(next_id, int(owned.id) + 1)
-	cat.id = next_id
+	cat.id = GameState.next_cat_id()
 	GameState.cats.append(cat)
 	GameState.tasks.stray_day = today
 	GameState.save_game()
