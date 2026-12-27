@@ -3,6 +3,8 @@ extends Node
 const CafeEconomy = preload("res://scripts/cafe_economy.gd")
 const Breeding = preload("res://scripts/breeding.gd")
 const Adoption = preload("res://scripts/adoption.gd")
+const Tasks = preload("res://scripts/tasks.gd")
+const BOOST_PRICES := {"breed": 450, "clinic": 120}
 
 const SAVE_PATH := "user://cat_cafe_save.json"
 const APP_VERSION := "godot-0.1.0"
@@ -50,6 +52,11 @@ var house_level: int = 1
 var cafe_level: int = 1
 var food_stock: int = 12
 var toy_uses: int = 5
+var premium_food := 0
+var premium_toys := 0
+var breed_boosts := 0
+var treatment_boosts := 2
+var offline_care_seconds := 0
 var cats: Array[Dictionary] = []
 var collected_breeds: Dictionary = {}
 var collected_coats: Dictionary = {}
@@ -57,6 +64,7 @@ var collected_eyes: Dictionary = {}
 var coat_misses: Dictionary = {}
 var last_kitten_id := -1
 var birth_unread := false
+var pending_kitten := {}
 var _next_cat_id := 1
 var cafe_slots: Array[int] = [-1, -1, -1]
 var cafe_pending: int = 0
@@ -147,8 +155,8 @@ func house_capacity(at_level: int = house_level) -> int:
 	return HOUSE_CAPACITIES[clampi(at_level, 1, MAX_TIER) - 1]
 
 func free_cat_spaces() -> int:
-	# An in-progress litter reserves its slot even across a reload.
-	return maxi(0, house_capacity() - cats.size() - int(not breeding.is_empty()))
+	# The slot stays reserved between birth and opening the basket.
+	return maxi(0, house_capacity() - cats.size() - int(not breeding.is_empty()) - int(not pending_kitten.is_empty()))
 
 func house_upgrade_cost() -> int:
 	return HOUSE_COSTS[house_level - 1] if house_level < MAX_TIER else 0
@@ -264,13 +272,17 @@ func get_cat(cat_id: int) -> Dictionary:
 			return cat
 	return {}
 
-func feed(cat_id: int, amount: int = 20) -> bool:
-	if food_stock <= 0:
+func feed(cat_id: int, amount: int = 20, premium := false) -> bool:
+	if premium and premium_food <= 0 or not premium and food_stock <= 0:
 		return false
 	var cat := get_cat(cat_id)
 	if cat.is_empty() or int(cat.satiety) >= 100:
 		return false
-	food_stock -= 1
+	if premium:
+		premium_food -= 1
+		amount = 40
+	else:
+		food_stock -= 1
 	cat.satiety = mini(100, int(cat.satiety) + amount)
 	cat.health = mini(100, int(cat.health) + 2)
 	cat.mood = mini(100, int(cat.mood) + 3)
@@ -279,14 +291,17 @@ func feed(cat_id: int, amount: int = 20) -> bool:
 	_save_now()
 	return true
 
-func play(cat_id: int) -> bool:
-	if toy_uses <= 0:
+func play(cat_id: int, premium := false) -> bool:
+	if premium and premium_toys <= 0 or not premium and toy_uses <= 0:
 		return false
 	var cat := get_cat(cat_id)
 	if cat.is_empty():
 		return false
-	toy_uses -= 1
-	cat.mood = mini(100, int(cat.mood) + 12)
+	if premium:
+		premium_toys -= 1
+	else:
+		toy_uses -= 1
+	cat.mood = mini(100, int(cat.mood) + (24 if premium else 12))
 	cat.bond = mini(100, int(cat.bond) + 4)
 	tasks.daily_play = int(tasks.get("daily_play", 0)) + 1
 	_save_now()
@@ -347,6 +362,8 @@ func put_at_cafe(cat_id: int, slot: int) -> bool:
 func can_treat_for_cafe(cat: Dictionary) -> bool:
 	if cat.is_empty() or bool(cat.get("at_cafe", false)) or bool(cat.get("breeding", false)):
 		return false
+	if treatment_boosts <= 0:
+		return false
 	if bool(cat.get("treatment", false)):
 		return treatment_slots.any(func(job: Dictionary) -> bool: return int(job.get("cat_id", -1)) == int(cat.id))
 	return bool(cat.get("sick", false)) and treatment_slots.size() < treatment_capacity()
@@ -357,7 +374,7 @@ func treat_and_assign(cat_id: int, slot: int) -> bool:
 	var cat := get_cat(cat_id)
 	if not can_treat_for_cafe(cat):
 		return false
-	# Same treatment and free boost as the treatment room, only on player request.
+	# Use one boost, just as in the treatment room.
 	if not bool(cat.get("treatment", false)) and not start_treatment(cat_id):
 		return false
 	if not use_treatment_boost(cat_id):
@@ -377,7 +394,7 @@ func remove_from_cafe(slot: int) -> void:
 		_save_now()
 
 func start_breeding(first_id: int, second_id: int, focus: Dictionary = {}) -> bool:
-	if not breeding.is_empty() or free_cat_spaces() == 0 or first_id == second_id:
+	if not breeding.is_empty() or not pending_kitten.is_empty() or free_cat_spaces() == 0 or first_id == second_id:
 		return false
 	var first := get_cat(first_id)
 	var second := get_cat(second_id)
@@ -392,9 +409,19 @@ func start_breeding(first_id: int, second_id: int, focus: Dictionary = {}) -> bo
 			return false
 	first.breeding = true
 	second.breeding = true
-	breeding = {"first": first_id, "second": second_id, "finish": Time.get_unix_time_from_system() + Breeding.SECONDS,
+	breeding = {"first": first_id, "second": second_id, "finish": Time.get_unix_time_from_system() + int(odds.seconds),
 		"focus": focus.duplicate(), "odds": odds, "roll": randi()}
 	_save_now()
+	return true
+
+func accelerate_breeding() -> bool:
+	var now := Time.get_unix_time_from_system()
+	if breed_boosts <= 0 or breeding.is_empty() or now >= float(breeding.finish):
+		return false
+	breed_boosts -= 1
+	breeding.finish = maxf(now, float(breeding.finish) - Breeding.BOOST_MINUTES * 60)
+	if not process_breeding():
+		_save_now()
 	return true
 
 func cancel_breeding() -> bool:
@@ -409,21 +436,36 @@ func cancel_breeding() -> bool:
 	return true
 
 func process_breeding() -> bool:
-	if breeding.is_empty() or Time.get_unix_time_from_system() < float(breeding.finish):
+	if breeding.is_empty() or not pending_kitten.is_empty() or Time.get_unix_time_from_system() < float(breeding.finish):
 		return false
 	var first := get_cat(int(breeding.first))
 	var second := get_cat(int(breeding.second))
 	if first.is_empty() or second.is_empty():
 		cancel_breeding()
 		return false
-	var kitten := Breeding.newborn(self, next_cat_id(), [first, second], breeding)
+	# Generate and persist once. The roster, album, floor and adoption board
+	# only see the new kitten when the player opens its basket.
+	pending_kitten = Breeding.newborn(self, next_cat_id(), [first, second], breeding)
+	last_kitten_id = int(pending_kitten.id)
+	_next_cat_id = last_kitten_id + 1
 	first.breeding = false
 	second.breeding = false
-	coat_misses[kitten.breed] = int(coat_misses.get(kitten.breed, 0)) + 1 if kitten.coat_variant == "" else 0
-	last_kitten_id = kitten.id
 	birth_unread = true
-	cats.append(kitten)
 	breeding.clear()
+	Tasks.count(tasks, "breed")
+	_save_now()
+	return true
+
+func reveal_birth() -> bool:
+	if not birth_unread:
+		return false
+	# Old saves already added the kitten to the roster and updated its streak.
+	if not pending_kitten.is_empty():
+		var kind := str(pending_kitten.breed)
+		coat_misses[kind] = int(coat_misses.get(kind, 0)) + 1 if pending_kitten.coat_variant == "" else 0
+		cats.append(pending_kitten)
+		pending_kitten = {}
+	birth_unread = false
 	_save_now()
 	return true
 
@@ -504,6 +546,7 @@ func complete_adoption(order_id: String, cat_id: int) -> int:
 		Adoption.schedule(self, order, first)
 		_release_cat(cat)
 		coins += amount
+		Tasks.count(tasks, "adopt")
 		_save_now()
 		return amount
 	return 0
@@ -621,62 +664,90 @@ func quality_name(value: int) -> String:
 
 const Dispatch = preload("res://scripts/dispatch.gd")
 var last_dispatch_reward := ""
+var last_dispatch_results: Array[Dictionary] = []
+var dispatch_history := {}
 
-func dispatch_unavailable_reason(cat: Dictionary, line: int) -> String:
+func dispatch_unavailable_reason(cat: Dictionary, line: int, minutes := Dispatch.DEFAULT_MINUTES) -> String:
 	if line < 0 or line >= Dispatch.ROUTES.size():
 		return "路线不存在"
+	if not Dispatch.DURATIONS.has(minutes):
+		return "时长无效"
 	if cat.is_empty():
 		return "猫咪不存在"
 	if cat.get("dispatching", false):
 		return "派遣中"
-	if int(cat.satiety) < Dispatch.ROUTES[line].cost:
+	if int(cat.satiety) < Dispatch.satiety_cost(line, minutes):
 		return "饱腹不足"
 	return ""
 
-func start_dispatch(cat_id: int, line: int) -> bool:
-	return start_dispatch_team([cat_id], line)
+func start_dispatch(cat_id: int, line: int, minutes := Dispatch.DEFAULT_MINUTES) -> bool:
+	return start_dispatch_team([cat_id], line, minutes)
 
-func start_dispatch_team(ids: Array, line: int) -> bool:
+func start_dispatch_team(ids: Array, line: int, minutes := Dispatch.DEFAULT_MINUTES) -> bool:
 	if ids.is_empty() or ids.size() > Dispatch.LIMIT or dispatches.any(func(job): return int(job.line) == line):
 		return false
 	# Validate everyone first so a stale selection never sends a partial team.
 	var team := {}
 	for id in ids:
 		var cat := get_cat(int(id))
-		if team.has(int(id)) or not dispatch_unavailable_reason(cat, line).is_empty():
+		if team.has(int(id)) or not dispatch_unavailable_reason(cat, line, minutes).is_empty():
 			return false
 		team[int(id)] = cat
-	var route: Dictionary = Dispatch.ROUTES[line]
-	var finish := Time.get_unix_time_from_system() + int(route.minutes) * 60
+	var finish := Time.get_unix_time_from_system() + minutes * 60
+	var extra := randi_range(1, 100) <= int(Dispatch.DURATIONS[minutes].chance)
 	for cat in team.values():
-		var job := Dispatch.quote(cat, line)
+		var job := Dispatch.quote(cat, line, minutes)
+		if extra:
+			job.extra = Dispatch.EXTRAS[line].pick_random()
+			extra = false
 		job.finish = finish
 		cat.dispatching = true
-		cat.satiety = int(cat.satiety) - int(route.cost)
+		cat.satiety = int(cat.satiety) - Dispatch.satiety_cost(line, minutes)
 		dispatches.append(job)
 	_save_now()
 	return true
 
 func process_dispatches() -> int:
-	var completed := []
+	var completed := {}
 	var now := Time.get_unix_time_from_system()
-	var reward := 0
 	for index in range(dispatches.size() - 1, -1, -1):
 		var job: Dictionary = dispatches[index]
 		if now < float(job.finish):
 			continue
-		var cat := get_cat(int(job.cat_id))
-		if not cat.is_empty():
-			cat.dispatching = false
-		reward += int(job.reward)
-		food_stock += int(job.get("food", 0))
-		toy_uses += int(job.get("toys", 0))
-		completed.append(job)
+		var line := int(job.line)
+		if not completed.has(line):
+			completed[line] = []
+		completed[line].push_front(job)
 		dispatches.remove_at(index)
-	if not completed.is_empty():
-		coins += reward
-		last_dispatch_reward = Dispatch.reward_text(completed)
-		_save_now()
+	if completed.is_empty():
+		return 0
+	var reward := 0
+	last_dispatch_results = []
+	for line in completed:
+		var names := PackedStringArray()
+		for job in completed[line]:
+			var cat := get_cat(int(job.cat_id))
+			if not cat.is_empty():
+				cat.dispatching = false
+				names.append(cat.name)
+		var result := Dispatch.crew_result(completed[line], names)
+		last_dispatch_results.append(result)
+		dispatch_history[str(line)] = result
+		reward += result.reward
+		food_stock += result.food
+		toy_uses += result.toys
+		match result.extra_key:
+			"premium_food": premium_food += 1
+			"breed_boosts": breed_boosts += 1
+			"treatment_boosts": treatment_boosts += 1
+			"premium_toys": premium_toys += 1
+	coins += reward
+	Tasks.count(tasks, "dispatch", last_dispatch_results.size())
+	last_dispatch_reward = Dispatch.reward_text(last_dispatch_results)
+	var drops := last_dispatch_results.filter(func(result): return not result.extra.is_empty())
+	if not drops.is_empty():
+		last_dispatch_reward = "派遣带回 %d 金币和 %d 份惊喜" % [reward, drops.size()]
+	_save_now()
 	return reward
 
 func cleaning_cost() -> int:
@@ -691,13 +762,23 @@ func clean_room() -> bool:
 	_save_now()
 	return true
 
+func offline_care(seconds: int) -> void:
+	# Keep fractional intervals across short absences. Never restore a cat that
+	# was already below the overnight floor, or cause illness while away.
+	var total := offline_care_seconds + seconds
+	var hunger := total / 600 - offline_care_seconds / 600
+	var mood_loss := total / 900 - offline_care_seconds / 900
+	offline_care_seconds = total % 1800
+	for cat in cats:
+		cat.satiety = maxi(mini(30, int(cat.satiety)), int(cat.satiety) - hunger)
+		cat.mood = maxi(mini(40, int(cat.mood)), int(cat.mood) - mood_loss)
+
 func tick_cat_needs(seconds: int = 60) -> void:
 	var decay: int = maxi(1, seconds / 300)
 	room_cleanliness = maxi(0, room_cleanliness - maxi(1, seconds / 900))
 	for cat in cats:
-		if not bool(cat.at_cafe):
-			cat.satiety = maxi(0, int(cat.satiety) - decay)
-			cat.mood = maxi(0, int(cat.mood) - maxi(1, seconds / 600))
+		cat.satiety = maxi(0, int(cat.satiety) - decay)
+		cat.mood = maxi(0, int(cat.mood) - maxi(1, seconds / 600))
 		if int(cat.satiety) < 15 or room_cleanliness < 20:
 			cat.health = maxi(0, int(cat.health) - 1)
 			if int(cat.health) < 50: cat.sick = true
@@ -748,8 +829,11 @@ func upgrade_treatment_room() -> bool:
 	return true
 
 func use_treatment_boost(cat_id: int, minutes: int = 30) -> bool:
+	if treatment_boosts <= 0 or minutes < 1:
+		return false
 	for slot in treatment_slots:
-		if int(slot.get("cat_id", -1)) == cat_id:
+		if int(slot.get("cat_id", -1)) == cat_id and float(slot.finish) > Time.get_unix_time_from_system():
+			treatment_boosts -= 1
 			slot.finish = maxi(int(Time.get_unix_time_from_system()), int(slot.finish) - minutes * 60)
 			_save_now()
 			return true
@@ -780,6 +864,7 @@ func resolve_event(event_id: int, accept: bool = true) -> bool:
 			if event.get("kind") == "regular":
 				return preload("res://scripts/cafe_regulars.gd").resolve(self, event, accept)
 			event.status = "已完成" if accept else "已拒绝"
+			Tasks.count(tasks, "letter")
 			if accept: coins += int(event.get("reward", 0))
 			_save_now()
 			return true
@@ -821,7 +906,21 @@ func buy_food(amount: int = 5, premium: bool = false) -> bool:
 	var cost: int = amount * (30 if not premium else 80)
 	if coins < cost: return false
 	coins -= cost
-	food_stock += amount
+	if premium:
+		premium_food += amount
+	else:
+		food_stock += amount
+	_save_now()
+	return true
+
+func buy_boost(kind: String) -> bool:
+	if not BOOST_PRICES.has(kind) or coins < int(BOOST_PRICES[kind]):
+		return false
+	coins -= int(BOOST_PRICES[kind])
+	if kind == "breed":
+		breed_boosts += 1
+	else:
+		treatment_boosts += 1
 	_save_now()
 	return true
 
@@ -841,13 +940,19 @@ func _save_now() -> void:
 		"collected_breeds": collected_breeds.keys(),
 		"collected_coats": collected_coats.keys(), "collected_eyes": collected_eyes.keys(),
 		"coat_misses": coat_misses, "next_cat_id": _next_cat_id, "last_kitten_id": last_kitten_id,
-		"birth_unread": birth_unread,
+		"birth_unread": birth_unread, "pending_kitten": pending_kitten,
 		"cafe_slots": cafe_slots, "breeding": breeding, "last_saved_at": last_saved_at,
 		"cafe_pending": cafe_pending, "cafe_operation": cafe_operation,
 		"market_refreshes": market_refreshes, "market_cats": market_cats, "events": events,
 		"adoptions": adoptions, "adoption_mail": adoption_mail,
-		"dispatches": dispatches, "furniture": furniture, "furniture_counts": furniture_counts, "tasks": tasks}
+		"dispatch_history": dispatch_history, "dispatches": dispatches,
+		"furniture": furniture, "furniture_counts": furniture_counts, "tasks": tasks}
 	payload["treatment_slots"] = treatment_slots
+	payload["premium_food"] = premium_food
+	payload["premium_toys"] = premium_toys
+	payload["breed_boosts"] = breed_boosts
+	payload["treatment_boosts"] = treatment_boosts
+	payload["offline_care_seconds"] = offline_care_seconds
 	payload["clinic_beds"] = clinic_beds
 	payload["room_layouts"] = room_layouts
 	payload["settings"] = settings
@@ -883,6 +988,11 @@ func load_game() -> bool:
 				room_layouts[key] = data.room_layouts[key]
 	food_stock = int(data.get("food_stock", food_stock))
 	toy_uses = int(data.get("toy_uses", toy_uses))
+	premium_food = maxi(0, int(data.get("premium_food", 0)))
+	premium_toys = maxi(0, int(data.get("premium_toys", 0)))
+	breed_boosts = maxi(0, int(data.get("breed_boosts", 0)))
+	treatment_boosts = maxi(0, int(data.get("treatment_boosts", 2)))
+	offline_care_seconds = clampi(int(data.get("offline_care_seconds", 0)), 0, 1799)
 	last_saved_at = int(data.get("last_saved_at", last_saved_at))
 	cafe_pending = maxi(0, int(data.get("cafe_pending", cafe_pending)))
 	var saved_operation = data.get("cafe_operation", cafe_operation)
@@ -914,6 +1024,14 @@ func load_game() -> bool:
 			coat_misses[breed] = clampi(int(data.coat_misses[breed]), 0, Breeding.GUARANTEE - 1)
 	last_kitten_id = int(data.get("last_kitten_id", -1))
 	birth_unread = bool(data.get("birth_unread", false)) and not get_cat(last_kitten_id).is_empty()
+	pending_kitten = {}
+	var basket = data.get("pending_kitten")
+	if basket is Dictionary and basket.has_all(["id", "name", "breed", "quality", "parents", "coat_variant"]) and get_cat(int(basket.id)).is_empty():
+		normalize_cat_tier(basket)
+		pending_kitten = basket
+		last_kitten_id = int(basket.id)
+		_next_cat_id = maxi(_next_cat_id, last_kitten_id + 1)
+		birth_unread = true
 	record_owned_breeds()
 	var saved_slots = data.get("cafe_slots", [])
 	cafe_slots.clear()
@@ -947,6 +1065,9 @@ func load_game() -> bool:
 		if mail is Dictionary and mail.has_all(["due", "family", "cat", "message", "glyph"]):
 			adoption_mail.append(mail)
 	dispatches.clear()
+	last_dispatch_results.clear()
+	last_dispatch_reward = ""
+	dispatch_history = data.dispatch_history if data.get("dispatch_history") is Dictionary else {}
 	for cat in cats:
 		cat.dispatching = false
 	for dispatch in data.get("dispatches", []):

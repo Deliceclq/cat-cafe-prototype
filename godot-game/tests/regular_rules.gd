@@ -20,11 +20,12 @@ static func run(check: Callable) -> void:
 	state.put_at_cafe(2, 0)
 	state.last_saved_at = 100000
 	var service := Service.new(state)
-	service.start(101000)
+	var report := service.start(101000)
+	var before: Array = state.events.duplicate(true)
 	service.stories_enabled = false
 	service.tick(300)
-	check.call(state.cafe_pending > 0 and not cat.has("regular") and state.events.is_empty(),
-		"offline and title-screen guests do not advance letters")
+	check.call(state.cafe_pending > 0 and report.letters == 1 and before.size() == 1 and before == state.events,
+		"offline guests can send one invitation and the title screen preserves it")
 	service.stories_enabled = true
 	var item := _letter(state, service)
 	check.call(not item.is_empty() and item.cat_id == 2 and item.description.contains("眼睛") and cat.regular.met >= 3,

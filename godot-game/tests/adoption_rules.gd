@@ -64,6 +64,7 @@ static func run(check: Callable) -> void:
 	for outcome in state.breeding.odds.outcomes:
 		outcome.rate = 100
 	state.process_breeding()
+	state.reveal_birth()
 	var id := state.last_kitten_id
 	var baby := state.get_cat(id)
 	check.call(state.free_cat_spaces() == 0 and state.adoption_reason(board[0], baby).is_empty(),
@@ -95,6 +96,7 @@ static func run(check: Callable) -> void:
 		return
 	state.breeding.finish = 0
 	state.process_breeding()
+	state.reveal_birth()
 	id = state.last_kitten_id
 	before = state.coins
 	check.call(not state.adoption_reason(state.adoption_board()[0], state.get_cat(id)).is_empty()

@@ -8,6 +8,8 @@ const Room = preload("res://scripts/cafe_room.gd")
 const Customer = preload("res://scripts/cafe_customer.gd")
 const Economy = preload("res://scripts/cafe_economy.gd")
 const Regulars = preload("res://scripts/cafe_regulars.gd")
+const Tasks = preload("res://scripts/tasks.gd")
+const AWAY_LETTER_LIMIT := 3
 const MAX_OFFLINE_SECONDS := 43200
 const STEP := .25
 const FIRST_ARRIVAL := 1.5
@@ -38,6 +40,12 @@ var arrival_timer: float = FIRST_ARRIVAL
 var next_id: int = 1
 var started := false
 var settling_offline := false
+var _away_hosts := {}
+var _away_letters := 0
+var _away_tips := 0
+var _local_offset := 0
+var _settlement := {}
+var _day_number := -1
 var stories_enabled := true
 var save_timer: float = 0.0
 var daily: Dictionary
@@ -79,25 +87,65 @@ func _hydrate(now: float) -> void:
 		operation["last_settled_at"] = float(store.last_saved_at) if store.last_saved_at > 0 else now
 	_refresh_room()
 
-func start(now: float = -1.0) -> Dictionary:
+func start(now: float = -1.0, gradual := false) -> Dictionary:
 	if started:
 		return {}
 	started = true
 	if now < 0.0:
 		now = Time.get_unix_time_from_system()
+	_local_offset = int(Time.get_time_zone_from_system().bias) * 60
 	_hydrate(now)
+	return _settle(now, gradual)
+
+func resume(now: float, gradual := false) -> Dictionary:
+	# Keep the current service and its signal connections on a WebView resume.
+	# Only replay time the foreground simulation hasn't already covered.
+	if not started or settling_offline or now - clock < 1.0:
+		return {}
+	return _settle(now, gradual)
+
+func _settle(now: float, gradual: bool) -> Dictionary:
 	var previous := minf(now, float(store.cafe_operation["last_settled_at"]))
 	var raw_seconds := maxf(0.0, now - previous)
 	var credited := minf(raw_seconds, MAX_OFFLINE_SECONDS)
 	clock = previous
 	_roll_day()
-	var before: Dictionary = totals.duplicate()
-	var satisfaction_before := float(store.cafe_operation["satisfaction"])
+	_settlement = {"before": totals.duplicate(), "satisfaction": float(store.cafe_operation.satisfaction),
+		"now": now, "elapsed": raw_seconds, "credited": credited, "remaining": credited}
+	_away_hosts = {}
+	_away_letters = 0
+	_away_tips = 0
 	_sync_cats()
-	if credited > 0.0 and not cat_actors.is_empty():
-		settling_offline = true
-		tick(credited)
-		settling_offline = false
+	settling_offline = true
+	if gradual and credited > 300.0 and not cat_actors.is_empty():
+		return {}
+	return advance_settlement()
+
+func settlement_percent() -> int:
+	return int(100.0 * (1.0 - _settlement.remaining / _settlement.credited)) if settling_offline else 100
+
+func advance_settlement(budget_usec := 0) -> Dictionary:
+	if not settling_offline:
+		return {}
+	var until := Time.get_ticks_usec() + budget_usec
+	while _settlement.remaining > 0.0:
+		# The 10 and 15 minute needs intervals share a five minute boundary.
+		var chunk := minf(_settlement.remaining, 300.0 - int(store.offline_care_seconds) % 300)
+		if budget_usec > 0:
+			chunk = minf(chunk, 60.0)
+		if not cat_actors.is_empty() and (store.cafe_operation.is_open or not customers.is_empty()):
+			tick(chunk)
+		store.offline_care(int(chunk))
+		_settlement.remaining -= chunk
+		if budget_usec and _settlement.remaining > 0.0 and Time.get_ticks_usec() >= until:
+			return {}
+	var now := float(_settlement.now)
+	var raw_seconds := float(_settlement.elapsed)
+	var credited := float(_settlement.credited)
+	var before: Dictionary = _settlement.before
+	var satisfaction_before := float(_settlement.satisfaction)
+	_settlement.clear()
+	settling_offline = false
 	clock = now
 	accumulator = 0.0
 	if float(store.cafe_operation["promotion_until"]) <= clock:
@@ -111,6 +159,13 @@ func start(now: float = -1.0) -> Dictionary:
 			"satisfaction_after": float(store.cafe_operation["satisfaction"]), "created_at": now}
 		for key in STAT_KEYS:
 			report[key] = int(totals[key]) - int(before[key])
+		report.letters = _away_letters
+		report.regular_tips = _away_tips
+		var best := {}
+		for host in _away_hosts.values():
+			if int(host.fees) > int(best.get("fees", -1)):
+				best = host
+		report.star = best
 		store.cafe_operation["last_report"] = report
 		# A zero-visitor report must not cover the action needed to reopen the shop.
 		store.cafe_operation["report_unread"] = int(report["visitors"]) > 0
@@ -257,7 +312,7 @@ func _step(dt: float) -> void:
 		store.cafe_operation["promotion"] = ""
 	var can_receive := bool(store.cafe_operation["is_open"]) and not cat_actors.is_empty()
 	if can_receive:
-		if stories_enabled and not settling_offline:
+		if stories_enabled or settling_offline:
 			store.cafe_operation.open_seconds += dt
 		arrival_timer -= dt
 		if arrival_timer <= 0.0:
@@ -311,20 +366,24 @@ func estimated_income() -> int:
 		for cat in cats:
 			var score := interaction_score(type, cat)
 			var fee := Economy.interaction_fee(cat)
-			ranked.append({"priority": score + fee * FEE_PRIORITY_WEIGHT, "score": score, "fee": fee})
+			ranked.append({"priority": score + fee * FEE_PRIORITY_WEIGHT, "score": score, "fee": fee,
+				"bonus": Economy.tip_bonus(cat)})
 		ranked.sort_custom(func(a, b): return a.priority > b.priority)
 		# Each meeting occupies a cat for ~6s, then the fatigue must recover.
 		var visits_per_cat := 60.0 / (6.0 + FATIGUE_PER_VISIT / float(effects.rest))
 		var revenue := 0.0
 		for entry in ranked:
 			var visits := minf(available, visits_per_cat)
-			revenue += visits * float(quote(type, menu, entry.score, 0, entry.fee).income)
+			revenue += visits * float(quote(type, menu, entry.score, 0, entry.fee, entry.bonus).income)
 			available -= visits
 			if available <= 0:
 				break
 		revenue += available * float(quote(type, menu, 0.0).income)
 		expected += revenue * float(weights[type]) / weight_sum
 	return roundi(expected)
+
+func _can_write() -> bool:
+	return _away_letters < AWAY_LETTER_LIMIT if settling_offline else stories_enabled
 
 func _spawn() -> void:
 	_count("visitors", 1)
@@ -344,7 +403,7 @@ func _spawn() -> void:
 			break
 	var favorite := {}
 	if not customers.any(func(guest): return guest.has("requested_cat") and not guest.paid and not guest.lost):
-		favorite = Regulars.request(active_cats(), store.cafe_operation.open_seconds, clock, stories_enabled and not settling_offline)
+		favorite = Regulars.request(active_cats(), store.cafe_operation.open_seconds, clock, _can_write())
 		if not favorite.is_empty():
 			type = favorite.regular.type
 	var customer := Customer.create(next_id, type, Room.ENTRANCE, String(store.cafe_operation["menu"]))
@@ -424,6 +483,7 @@ func _tick_customer(customer: Dictionary, dt: float, has_cats: bool) -> void:
 				# can take a while to pay, during which the shift or level may change.
 				customer["host_id"] = id
 				customer["fee"] = Economy.interaction_fee(store.get_cat(id))
+				customer["tip_bonus"] = Economy.tip_bonus(store.get_cat(id))
 			_release_cat(customer)
 			Customer.change(customer, "consuming", float(Customer.TYPES[customer["type"]]["stay"]))
 		"consuming":
@@ -440,8 +500,8 @@ func _tick_customer(customer: Dictionary, dt: float, has_cats: bool) -> void:
 				_depart(customer, false)
 		"leaving":
 			if Customer.move(customer, dt):
-				var result: Dictionary = customer.duplicate(true)
 				if not settling_offline:
+					var result: Dictionary = customer.duplicate(true)
 					completed.append(result)
 					if completed.size() > 30:
 						completed.pop_front()
@@ -525,7 +585,7 @@ func _release_cat(customer: Dictionary) -> void:
 			actor["path"] = []
 	customer["cat_id"] = -1
 
-func quote(type: String, menu: String, score: float, waited: float = 0.0, fee: int = 0) -> Dictionary:
+func quote(type: String, menu: String, score: float, waited: float = 0.0, fee: int = 0, tip_bonus := 0) -> Dictionary:
 	var menu_data: Dictionary = MENUS.get(menu, MENUS["standard"])
 	var guest: Dictionary = Customer.TYPES.get(type, Customer.TYPES["regular"])
 	var promotion := promotion_definition()
@@ -537,14 +597,14 @@ func quote(type: String, menu: String, score: float, waited: float = 0.0, fee: i
 	rating = clampf(rating, 20.0, 100.0)
 	var sales := maxi(1, int(round(float(menu_data["price"]) * float(guest["price"]) *
 		float(effects["price"]) * (.85 + score * .25))))
-	var tip := maxi(0, int(round(sales * float(guest["tip"]) * rating / 100.0)))
+	var tip := maxi(0, roundi(sales * float(guest["tip"]) * rating * (100 + tip_bonus) / 10000.0))
 	return {"sales": sales, "tips": tip, "fees": fee, "income": sales + tip + fee, "rating": rating}
 
 func _pay(customer: Dictionary) -> void:
 	if bool(customer["paid"]):
 		return
 	var bill := quote(customer["type"], customer["menu"], float(customer["interaction_score"]),
-		float(customer["waited"]), int(customer.get("fee", 0)))
+		float(customer["waited"]), int(customer.get("fee", 0)), int(customer.get("tip_bonus", 0)))
 	var new_letter := ""
 	if bill.fees > 0:
 		var host: Dictionary = store.get_cat(int(customer.host_id))
@@ -552,11 +612,22 @@ func _pay(customer: Dictionary) -> void:
 		# but there is no one left to write a letter to.
 		if not host.is_empty():
 			var waiting := bool(host.get("regular", {}).get("pending", false))
-			var extra := Regulars.paid(store, host, customer, clock, stories_enabled and not settling_offline)
+			var extra := Regulars.paid(store, host, customer, clock, _can_write(), settling_offline)
+			if settling_offline:
+				_away_tips += extra
+				var id := int(host.id)
+				if not _away_hosts.has(id):
+					_away_hosts[id] = {"id": id, "name": host.name, "breed": host.breed, "visits": 0, "fees": 0, "rating": 0.0}
+				var entry: Dictionary = _away_hosts[id]
+				entry.visits += 1
+				entry.fees += int(bill.fees)
+				entry.rating += float(bill.rating)
 			bill.tips += extra
 			bill.income += extra
 			if not waiting and host.get("regular", {}).get("pending", false):
 				new_letter = host.name
+				if settling_offline:
+					_away_letters += 1
 	customer["paid"] = true
 	customer["spend"] = bill["income"]
 	customer["bill"] = bill
@@ -564,6 +635,10 @@ func _pay(customer: Dictionary) -> void:
 	for key in ["sales", "tips", "fees", "income"]:
 		_count(key, int(bill[key]))
 	_count("served", 1)
+	if not settling_offline or clock + _local_offset >= store.last_daily_reset:
+		Tasks.count(store.tasks, "serve")
+	elif clock + _local_offset >= store.last_weekly_reset:
+		store.tasks.weekly_serve = int(store.tasks.get("weekly_serve", 0)) + 1
 	if bill.fees > 0:
 		_count("interactions", 1)
 		var key := str(int(customer["host_id"]))
@@ -588,6 +663,10 @@ func _depart(customer: Dictionary, lost: bool) -> void:
 	Customer.change(customer, "leaving")
 
 func _roll_day() -> void:
+	var day_number := int(clock) / 86400
+	if day_number == _day_number:
+		return
+	_day_number = day_number
 	var key := Time.get_date_string_from_unix_time(int(clock))
 	if String(store.cafe_operation["day"]) == key:
 		return
@@ -627,6 +706,7 @@ func start_promotion(id: String) -> bool:
 	store.coins -= int(definition["cost"])
 	store.cafe_operation["promotion"] = id
 	store.cafe_operation["promotion_until"] = clock + float(definition["duration"])
+	Tasks.count(store.tasks, "promo")
 	store.save_game()
 	return true
 

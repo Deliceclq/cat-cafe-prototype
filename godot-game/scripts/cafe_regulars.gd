@@ -1,6 +1,6 @@
 extends RefCounted
 ## A cat meets a regular through paid interactions, never by opening the inbox.
-## Early chapters use open, online cafe time. Only finished stories earn offline tips.
+## Away progress stops at the next response. Only finished stories can repeat.
 
 const Dispatch = preload("res://scripts/dispatch.gd")
 const NAMES := ["小夏", "阿梨", "小满", "青禾", "阿南", "林夕", "米粒", "小秋", "冬青", "小葵", "小茶", "七月"]
@@ -95,7 +95,7 @@ static func _send(store: Node, cat: Dictionary, online: float) -> void:
 		{"kind": "regular", "cat_id": int(cat.id), "guest": record.name, "step": step})
 
 ## Called once per paid visit. This never credits the wallet directly.
-static func paid(store: Node, cat: Dictionary, guest: Dictionary, clock: float, live: bool) -> int:
+static func paid(store: Node, cat: Dictionary, guest: Dictionary, clock: float, live: bool, away := false) -> int:
 	var online := float(store.cafe_operation.get("open_seconds", 0))
 	if not cat.has("regular"):
 		if not live:
@@ -112,10 +112,11 @@ static func paid(store: Node, cat: Dictionary, guest: Dictionary, clock: float, 
 		if ready and record.met >= 3 and online >= float(record.due):
 			# Give one working cat the spotlight. A multi-cat shift shouldn't
 			# receive three versions of the same invitation in a row.
-			for other in store.cats:
-				var story: Dictionary = other.get("regular", {})
-				if other.at_cafe and (story.get("pending", false) or int(story.get("stage", 0)) in [1, 2, 3, 4]):
-					return 0
+			if not away:
+				for other in store.cats:
+					var story: Dictionary = other.get("regular", {})
+					if other.at_cafe and (story.get("pending", false) or int(story.get("stage", 0)) in [1, 2, 3, 4]):
+						return 0
 			record.type = guest.type
 			_send(store, cat, online)
 		return 0
@@ -176,6 +177,7 @@ static func resolve(store: Node, item: Dictionary, first: bool) -> bool:
 			record.memory = "花街明信片" if record.outing else "猫咖明信片"
 	cat.bond = mini(100, int(cat.get("bond", 0)) + bond)
 	record.pending = false
+	preload("res://scripts/tasks.gd").count(store.tasks, "letter")
 	if step == 0 and not first:
 		# Declining one invitation should never lock a cat out of future stories.
 		record.name = _name(store, cat)

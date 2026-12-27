@@ -12,13 +12,10 @@ const NAMES := {
 	"litter_box": "猫砂盆", "cat_tree": "猫爬架", "bed": "猫窝"
 }
 const ROOM_NAMES := {"cafe": "猫咖", "house": "猫舍"}
-const TASKS := {
-	"daily_feed": {"name": "每日喂食", "target": 3, "unit": "次"},
-	"daily_play": {"name": "每日陪玩", "target": 2, "unit": "次"},
-	"weekly_collect": {"name": "每周收取猫咖收益", "target": 500, "unit": "金币"}
-}
+const Tasks = preload("res://scripts/tasks.gd")
 
 var _ui
+var _weekly := false
 
 func open(key: String, main) -> void:
 	_ui = main
@@ -27,7 +24,7 @@ func open(key: String, main) -> void:
 		"bag": _bag()
 		"album": _album()
 		"event": _events()
-		"task": _tasks()
+		"task": _tasks(Tasks.ready(GameState.tasks, true) and not Tasks.ready(GameState.tasks, false))
 		"shop": _shop()
 		"decor": _decor()
 
@@ -47,6 +44,8 @@ func _toggle_badges() -> void:
 
 func _bag() -> void:
 	_ui.panel_start("bag", "我的物品", "猫粮 %d 份    ·    玩具剩余 %d 次" % [GameState.food_stock, GameState.toy_uses])
+	_ui.panel_line("高级猫粮 ×%d   ·   高级玩具 ×%d\n繁育加速 ×%d   ·   治疗加速 ×%d" % [
+		GameState.premium_food, GameState.premium_toys, GameState.breed_boosts, GameState.treatment_boosts])
 	for room in ROOM_NAMES:
 		var owned: Array = ROOMS[room].filter(func(k): return GameState.furniture.get(k, 0) > 0)
 		var heading: Label = _ui.panel_line(ROOM_NAMES[room] + "家具")
@@ -310,54 +309,100 @@ func _resolve(item: Dictionary, accept: bool, offer := "") -> void:
 	_events()
 
 func tick_day() -> void:
-	# Compare local calendar dates. Monday belongs to the new week even across a year boundary.
-	var date := Time.get_date_dict_from_system()
-	var today := Time.get_unix_time_from_datetime_dict(date)
-	if GameState.last_daily_reset == today:
-		return
-	var monday := today - posmod(int(date.weekday) - Time.WEEKDAY_MONDAY, 7) * 86400
-	# Older saves have counters but no dates. Keep their progress on first launch.
-	if GameState.last_daily_reset > 0:
-		_reset_task("daily_feed")
-		_reset_task("daily_play")
-	if GameState.last_weekly_reset > 0 and GameState.last_weekly_reset != monday:
-		_reset_task("weekly_collect")
-	GameState.last_daily_reset = today
-	GameState.last_weekly_reset = monday
-	GameState.save_game()
-
-func _reset_task(key: String) -> void:
-	GameState.tasks[key] = 0
-	GameState.tasks.erase(key + "_claimed")
-
-func _claimable(key: String) -> bool:
-	return not GameState.tasks.get(key + "_claimed", false) and int(GameState.tasks.get(key, 0)) >= int(TASKS[key].target)
+	if Tasks.roll(GameState):
+		GameState.save_game()
 
 func task_ready() -> bool:
-	return TASKS.keys().any(_claimable)
+	if is_instance_valid(_ui) and _ui._page == "task" and _ui.feature_panel.visible:
+		_refresh_tasks()
+	return Tasks.ready(GameState.tasks, false) or Tasks.ready(GameState.tasks, true)
 
-func _tasks() -> void:
+func _tasks(weekly: bool) -> void:
 	tick_day()
-	_ui.panel_start("task", "任务", "每项奖励 50 金币和 1 声望。每天零点更新每日任务，周一零点更新周任务。")
-	for key in TASKS:
-		var task: Dictionary = TASKS[key]
-		var progress := mini(int(GameState.tasks.get(key, 0)), int(task.target))
-		_ui.meter("%s   ·   %d / %d %s" % [task.name, progress, task.target, task.unit],
-			progress, int(task.target), {"daily_feed":"bowl", "daily_play":"wand", "weekly_collect":"income"}[key])
-		var label := "已领取" if GameState.tasks.get(key + "_claimed", false) else "进行中"
-		var ready := _claimable(key)
-		_ui.add_feature_button("领取奖励" if ready else label, _claim.bind(key), not ready, "", Flat.YELLOW)
+	_weekly = weekly
+	var intro := "周一零点刷新   ·   本周按猫舍 %d 级设定目标" % GameState.tasks.task_week_level if weekly else "每天零点更新   ·   每项另得 1 声望"
+	if weekly:
+		intro += "\n每项另得 3 声望"
+	_ui.panel_start("task", "店长任务", intro)
+	var hud = _ui.top_hud
+	var tabs := Control.new()
+	tabs.name = "TaskTabs"
+	tabs.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tabs.custom_minimum_size = Vector2(578, 74)
+	tabs.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_ui.feature_actions.add_child(tabs)
+	hud.plate(tabs, Rect2(0, 0, 578, 74), Flat.SOFT, 37)
+	for i in 2:
+		var tab: Button = hud.button(tabs, "TaskWeekly" if i else "TaskDaily", Rect2(289 * i, 0, 289, 74), _tasks.bind(i == 1))
+		if weekly == (i == 1):
+			hud.plate(tab, Rect2(4, 4, 281, 66), Flat.MINT, 33)
+		hud.text(tab, "", Rect2(0, 0, 289, 74), 24).name = "Caption"
+		hud.plate(tab, Rect2(253, 14, 16, 16), Flat.CORAL, 8).name = "Ready"
+	for key in Tasks.keys(GameState.tasks, weekly):
+		_task_row(key)
+	_refresh_tasks()
+
+func _task_row(key: String) -> void:
+	var task := Tasks.definition(key)
+	var hud = _ui.top_hud
+	var row := Control.new()
+	row.name = key
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.custom_minimum_size = Vector2(578, 128)
+	row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_ui.feature_actions.add_child(row)
+	hud.plate(row, Rect2(0, 0, 578, 128), "f7efe0", 29)
+	hud.plate(row, Rect2(13, 17, 94, 94), Flat.PAPER, 47)
+	hud.image(row, Flat.icon(task.icon), Rect2(19, 23, 82, 82))
+	var title: Label = hud.text(row, task.name, Rect2(123, 7, 180, 39), 25)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var reward: Label = hud.text(row, Tasks.reward_text(key), Rect2(123, 46, 283, 35), 21, "8d4c2f")
+	reward.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var progress := ProgressBar.new()
+	progress.name = "Progress"
+	progress.show_percentage = false
+	progress.max_value = Tasks.target(GameState.tasks, key)
+	progress.add_theme_stylebox_override("background", Flat.box("e9ddc7", 8))
+	progress.add_theme_stylebox_override("fill", Flat.box("64b093", 8))
+	hud.place(row, progress, Rect2(123, 92, 277, 16))
+	var count: Label = hud.text(row, "", Rect2(305, 8, 250, 39), 20, Flat.MUTED)
+	count.name = "Count"
+	count.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	var button: Button = hud.button(row, "Claim_" + key, Rect2(410, 51, 154, 63), _claim.bind(key))
+	Flat.skin(button, Flat.YELLOW, 23, 30)
+
+func _refresh_tasks() -> void:
+	# Update only labels, meters and claimability while the cafe is running.
+	# Keep tap targets stable even if a guest pays during a touch.
+	var data := GameState.tasks
+	var content: Control = _ui.feature_actions
+	for i in 2:
+		var tab := content.get_node("TaskTabs/TaskWeekly" if i else "TaskTabs/TaskDaily")
+		var keys := Tasks.keys(data, i == 1)
+		var done := 0
+		for key in keys:
+			if data.get(key + "_claimed", false):
+				done += 1
+		tab.get_node("Caption").text = "%s   %d / %d" % ["每周任务" if i else "每日任务", done, keys.size()]
+		tab.get_node("Ready").visible = Tasks.ready(data, i == 1)
+	for key in Tasks.keys(data, _weekly):
+		var row := content.get_node(key)
+		var target := Tasks.target(data, key)
+		var count := mini(target, int(data.get(key, 0)))
+		row.get_node("Count").text = "%d / %d %s" % [count, target, Tasks.definition(key).unit]
+		row.get_node("Progress").value = count
+		var button: Button = row.get_node("Claim_" + key)
+		button.disabled = not Tasks.claimable(data, key)
+		button.text = "已领取" if data.get(key + "_claimed", false) else ("进行中" if button.disabled else "领取奖励")
 
 func _claim(key: String) -> void:
-	tick_day()
-	if _claimable(key):
-		GameState.tasks[key + "_claimed"] = true
-		GameState.coins += 50
-		GameState.reputation += 1
+	if Tasks.roll(GameState):
 		GameState.save_game()
-		_ui.show_notice("获得 50 金币和 1 声望")
-		_ui.refresh_ui()
-	_tasks()
+		_tasks(_weekly)
+		_ui.show_notice("任务已刷新，请重新选择")
+	elif Tasks.claim(GameState, key):
+		_ui.show_notice("获得 %s 和 %d 声望" % [Tasks.reward_text(key), Tasks.reputation(key)])
+	_ui.refresh_ui()
 
 func _stock_text(key: String, room: String) -> String:
 	return "已摆放 %d / %d" % [GameState.furniture_placed_count(room, key), int(GameState.furniture_counts[key])]
@@ -445,9 +490,15 @@ func _upgrade_furniture(key: String) -> void:
 func _shop() -> void:
 	_ui.panel_start("shop", "商店", "持有 %d 金币    ·    猫粮 %d 份    ·    玩具 %d 次" % [
 		GameState.coins, GameState.food_stock, GameState.toy_uses])
-	_ui.add_feature_button("普通猫粮 ×5   ·   150 金币", _buy.bind(GameState.buy_food.bind(5), "普通猫粮"), GameState.coins < 150, "food", "fff0c6")
-	_ui.add_feature_button("高级猫粮 ×5   ·   400 金币", _buy.bind(GameState.buy_food.bind(5, true), "高级猫粮"), GameState.coins < 400, "bowl", "ffe0c3")
-	_ui.add_feature_button("玩具 3 次   ·   180 金币", _buy.bind(GameState.buy_toys.bind(3), "玩具"), GameState.coins < 180, "wand", "d9eee6")
+	_ui.add_feature_button("普通猫粮 ×5  ·  饱腹 +20  ·  150 金币", _buy.bind(GameState.buy_food.bind(5), "普通猫粮"), GameState.coins < 150, "food", "fff0c6")
+	_ui.add_feature_button("高级猫粮 ×5  ·  饱腹 +40  ·  400 金币", _buy.bind(GameState.buy_food.bind(5, true), "高级猫粮"), GameState.coins < 400, "bowl", "ffe0c3")
+	_ui.add_feature_button("普通玩具 ×3  ·  心情 +12  ·  180 金币", _buy.bind(GameState.buy_toys.bind(3), "玩具"), GameState.coins < 180, "wand", "d9eee6")
+	for kind in GameState.BOOST_PRICES:
+		var price := int(GameState.BOOST_PRICES[kind])
+		var label := "繁育加速" if kind == "breed" else "治疗加速"
+		var item_name := "%s ×1   ·   %s   ·   %d 金币" % [label, "减少 15 分钟" if kind == "breed" else "立即康复", price]
+		_ui.add_feature_button(item_name, _buy.bind(GameState.buy_boost.bind(kind), label), GameState.coins < price,
+			kind, "fbe8d5").name = "BuyBoost_" + kind
 	_ui.panel_line("%s家具    ·    购买后可在装饰中摆放" % ROOM_NAMES[_ui.scene_mode])
 	for key in ROOMS[_ui.scene_mode]:
 		var caption := "购买%s    ·    %d 金币    ·    已有 %d 件" % [NAMES[key], GameState.FURNITURE_PRICE, GameState.furniture_counts[key]]

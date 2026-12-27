@@ -38,6 +38,11 @@ var notice_label: Label
 var _notice_timer := Timer.new()
 var _seconds := 0.0
 var _needs_tick := 0.0
+var _welcome := preload("res://scripts/return_view.gd").new()
+var _return_report := {}
+var _settling: ColorRect
+var _progress: Label
+var _web_document
 
 var art_root: Control
 var art_background: TextureRect
@@ -57,10 +62,10 @@ var _editing := false
 
 func _ready() -> void:
 	RenderingServer.set_default_clear_color(Color("#faf4e9"))
-	cafe_service.start()
+	GameState.Tasks.roll(GameState)
+	_prepare_return(cafe_service.start(-1.0, true))
 	cafe_service.payment_received.connect(_on_payment)
 	cafe_service.regular_letter.connect(_on_letter)
-	common_actions.tick_day()
 	add_child(hud)
 	hud.add_child(top_hud)
 	bottom_nav = top_hud.bottom_nav
@@ -84,10 +89,41 @@ func _ready() -> void:
 	add_child(_notice_timer)
 	refresh_ui()
 	if OS.has_feature("web"):
+		_web_document = JavaScriptBridge.get_interface("document")
 		var files = JavaScriptBridge.get_interface("catRooms")
 		if files != null:
 			_room_urls = {"cafe": str(files.cafe), "house": str(files.house)}
 			_fetch_panorama("cafe")
+	if cafe_service.settling_offline:
+		_settlement_overlay()
+
+func _settlement_overlay() -> void:
+	_reset_input()
+	room_cats.set_process(false)
+	if is_instance_valid(cat_roster):
+		cat_roster.set_process_input(false)
+	_settling = ColorRect.new()
+	_settling.color = Color("30271fa8")
+	_settling.z_index = 150
+	top_hud.place(hud, _settling, Rect2(Vector2.ZERO, PORTRAIT_VIEWPORT))
+	_settling.mouse_filter = Control.MOUSE_FILTER_STOP
+	top_hud.plate(_settling, Rect2(92, 535, 536, 210), Flat.PAPER, 40)
+	top_hud.image(_settling, Flat.icon("income"), Rect2(313, 551, 94, 94))
+	_progress = top_hud.text(_settling, "正在整理离线收获…", Rect2(105, 650, 510, 64), 28)
+
+func _advance_return() -> void:
+	var report := cafe_service.advance_settlement(24000)
+	if cafe_service.settling_offline:
+		_progress.text = "正在整理离线收获    %d%%" % cafe_service.settlement_percent()
+		return
+	_settling.hide()
+	_settling.queue_free()
+	room_cats.set_process(true)
+	if is_instance_valid(cat_roster):
+		cat_roster.set_process_input(true)
+	_prepare_return(report)
+	refresh_ui()
+	_show_return()
 
 func _on_letter(cat_name: String) -> void:
 	if not logged_in:
@@ -116,8 +152,68 @@ func _on_payment(_amount: int, _tip: int, _position: Vector2) -> void:
 	if _page == "event":
 		common_actions.open("event", self)
 
+func _prepare_return(report: Dictionary) -> void:
+	if report.is_empty():
+		return
+	var born := GameState.process_breeding()
+	var cured := GameState.process_treatments()
+	var reward := GameState.process_dispatches()
+	var mail := GameState.deliver_adoption_mail()
+	report.trips = GameState.last_dispatch_results.duplicate(true) if reward > 0 else []
+	report.photos = mail
+	report.cured = cured
+	report.birth = GameState.birth_unread
+	if reward > 0:
+		_notices.dispatch = _page != "dispatch"
+	# Preserve a player's current activity on resume. If its timer ran out,
+	# refresh the open page first and show the receipt after it closes.
+	if logged_in and feature_panel.visible:
+		if (born and _page == "breed") or (cured and _page in ["clinic", "care"]) or (reward and _page == "dispatch"):
+			house_actions.open(_page, self)
+		elif _page == "return":
+			_close_page()
+		elif _page in ["event", "task"]:
+			common_actions.open(_page, self)
+		elif _page == "market":
+			house_actions.open(_page, self)
+		elif _page == "adoption":
+			house_actions.refresh_adoption(false)
+	if report.income or reward or report.birth or mail or report.letters or cured:
+		_return_report = report
+	GameState.save_game()
+
+func _show_return() -> void:
+	if _return_report.is_empty() or not logged_in or _editing or feature_panel.visible:
+		return
+	if is_instance_valid(cat_roster) and cat_roster.visible:
+		return
+	_reset_input()
+	_welcome.open(self, _return_report)
+	_return_report = {}
+
 func _process(delta: float) -> void:
+	if _web_document != null and _web_document.hidden:
+		return
+	if cafe_service.settling_offline:
+		_advance_return()
+		return
 	cafe_service.stories_enabled = logged_in
+	# Mobile WebViews can suspend frames without a matching resume notification.
+	# Settle only the gap after the last simulated tick, never the same delta twice.
+	var now := Time.get_unix_time_from_system()
+	if now - cafe_service.clock >= 60.0:
+		GameState.Tasks.roll(GameState)
+		_prepare_return(cafe_service.resume(now, true))
+		if cafe_service.settling_offline:
+			_settlement_overlay()
+			return
+		refresh_ui()
+		delta = 0.0
+	elif now - cafe_service.clock > 1.0:
+		# Short background trips keep the existing visitors and do not open a
+		# receipt. Catch up now instead of accumulating lag across short trips.
+		delta = maxf(delta, now - cafe_service.clock - cafe_service.accumulator)
+	_show_return()
 	cafe_service.tick(delta)
 	_needs_tick += delta
 	if _needs_tick >= 60.0:
@@ -154,6 +250,8 @@ func _process(delta: float) -> void:
 			open_action(_page)
 		house_actions.tick()
 		cafe_actions.tick(self)
+		if _page == "return":
+			_welcome.tick()
 	refresh_ui()
 
 func show_notice(value: String) -> void:
@@ -212,6 +310,7 @@ func _go_to_room(mode: String) -> void:
 		return
 	logged_in = true
 	switch_scene(mode)
+	_show_return()
 	if mode == "cafe" and not _room_urls.is_empty():
 		_fetch_panorama("house")
 
@@ -583,7 +682,7 @@ func _clamp_scene() -> void:
 	art_scene.position = art_scene.position.clamp(PORTRAIT_VIEWPORT - art_scene.size * art_zoom, Vector2.ZERO)
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not logged_in or not event.is_action_pressed("ui_cancel"):
+	if not logged_in or cafe_service.settling_offline or not event.is_action_pressed("ui_cancel"):
 		return
 	if _editing:
 		_end_decor(false)
@@ -591,9 +690,11 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		_close_page()
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+	if what in [NOTIFICATION_APPLICATION_FOCUS_OUT, NOTIFICATION_APPLICATION_PAUSED]:
 		_reset_input()
-	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_node_ready():
+		if is_node_ready() and logged_in and not cafe_service.settling_offline:
+			GameState.save_game()
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_node_ready() and not cafe_service.settling_offline:
 		GameState.save_game()
 
 func build_art_scene() -> void:

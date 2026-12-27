@@ -27,6 +27,7 @@ var buttons := {}
 var _hints := {}
 var _switch: Button
 var _room := ""
+var _basket: Tween
 var _level: Label
 var _money: Label
 var _attraction: Label
@@ -270,5 +271,21 @@ func refresh(room: String, care: int, free_market: bool, reward: bool, notices: 
 	var breed := "♥" if notices.breed else ""
 	if not GameState.breeding.is_empty():
 		var left := maxi(0, ceili(float(GameState.breeding.finish) - Time.get_unix_time_from_system()))
-		breed = "%d:%02d" % [left / 60, left % 60]
+		breed = "%d时%02d" % [left / 3600, left % 3600 / 60] if left >= 3600 else "%d:%02d" % [left / 60, left % 60]
 	_hint("breed", breed)
+	_update_basket(notices.breed)
+
+func _update_basket(ready_to_open: bool) -> void:
+	var icon: TextureRect = buttons.breed.get_node("Icon")
+	if ready_to_open and not _basket:
+		icon.texture = Flat.icon("market")
+		icon.pivot_offset = icon.size * .5
+		_basket = create_tween().set_loops()
+		for angle in [-7, 7, -4, 0]:
+			_basket.tween_property(icon, "rotation_degrees", float(angle), .18).set_trans(Tween.TRANS_SINE)
+		_basket.tween_interval(2.2)
+	elif not ready_to_open and _basket:
+		_basket.kill()
+		_basket = null
+		icon.rotation = 0.0
+		icon.texture = Flat.icon("breed")

@@ -306,7 +306,8 @@ func _action(prefix: String) -> void:
 
 func _reminders() -> void:
 	GameState.add_event("常客来信", "邀请拍摄明信片", 45)
-	GameState.tasks.daily_feed = 3
+	GameState.tasks.daily_feed = 5
+	GameState.tasks.daily_letter = 0
 	GameState.room_cleanliness = 12
 	GameState.get_cat(1).sick = true
 	main.refresh_ui()
@@ -321,10 +322,19 @@ func _reminders() -> void:
 	_check(GameState.coins == coins + 45 and not buttons.event.get_node("Hint").visible,
 		"Collect an event once and clear its reminder")
 	await _open("task")
-	await _action("领取奖励")
-	_check(GameState.coins == coins + 95 and GameState.reputation == reputation + 1
-		and not buttons.task.get_node("Hint").visible and main.feature_actions.get_child(1).disabled,
-		"Claim a daily reward once and clear its reminder")
+	var food := GameState.food_stock
+	var tasks: Control = main.feature_actions
+	_check(tasks.find_children("Claim_daily_*", "Button", true, false).size() == 5
+		and tasks.get_node("TaskTabs/TaskDaily/Ready").visible, "Show five daily objectives and the reward indicator")
+	await _tap(tasks.get_node("daily_feed/Claim_daily_feed"))
+	_check(GameState.coins == coins + 45 and GameState.food_stock == food + 3 and GameState.reputation == reputation + 1
+		and not buttons.task.get_node("Hint").visible and tasks.get_node("daily_feed/Claim_daily_feed").disabled,
+		"Claim three meals once and clear the daily reminder")
+	await _tap(tasks.get_node("TaskTabs/TaskWeekly"))
+	_check(tasks.find_children("Claim_weekly_*", "Button", true, false).size() == 4
+		and tasks.get_node("weekly_collect/Claim_weekly_collect").disabled, "Open the four unfinished weekly goals")
+	await _tap(tasks.get_node("TaskTabs/TaskDaily"))
+	_check(tasks.get_node("daily_feed/Claim_daily_feed").text == "已领取", "Switching tabs preserves claimed tasks")
 	await _close()
 	coins = GameState.coins
 	var cost := GameState.cleaning_cost()
@@ -333,12 +343,22 @@ func _reminders() -> void:
 	_check(GameState.coins == coins - cost and GameState.room_cleanliness == 100
 		and not buttons.clean.get_node("Hint").visible, "Cleaning charges the displayed cost and clears its reminder")
 	await _close()
+	GameState.treatment_boosts = 0
 	await _open("clinic")
 	await _action("送治")
 	_check(GameState.get_cat(1).treatment and _room_ids() == [3] and not buttons.clinic.get_node("Hint").visible,
 		"Admitting a cat clears its reminder and removes it from the floor")
-	await _action("免费加速")
-	_check(not GameState.get_cat(1).sick and _room_ids() == [1, 3], "Return a recovered cat to the floor")
+	await _action("去商店补充治疗加速")
+	_check(main._page == "shop" and GameState.get_cat(1).treatment, "An empty stock sends players to the shop without ending treatment")
+	coins = GameState.coins
+	await _tap(main.feature_actions.get_node("BuyBoost_clinic"))
+	_check(GameState.treatment_boosts == 1 and GameState.coins == coins - GameState.BOOST_PRICES.clinic,
+		"Buy one treatment boost at the listed price")
+	await _close()
+	await _open("clinic")
+	await _action("立即康复")
+	_check(not GameState.get_cat(1).sick and _room_ids() == [1, 3] and GameState.treatment_boosts == 0,
+		"Use one boost and return the recovered cat to the floor")
 	GameState.coins = 2000
 	await _action("增设")
 	_check(GameState.coins == 1450 and GameState.treatment_capacity() == 4 and GameState.house_level == 1,
@@ -381,10 +401,16 @@ func _reminders() -> void:
 		"Three roster slots are indicators, not buttons")
 	await _action("奶糖")
 	var satiety := int(GameState.get_cat(1).satiety)
-	var food := GameState.food_stock
+	food = GameState.food_stock
 	var estimate := int(GameState.Dispatch.quote(GameState.get_cat(1), 0).reward)
 	_check(("%d 金币" % estimate) in main.feature_actions.get_child(0).text and "猫粮 ×1" in main.feature_actions.get_child(0).text,
 		"Show exact total and food before dispatch")
+	await _tap(main.feature_actions.get_node("TripDurations/Minutes480"))
+	var overnight := int(GameState.Dispatch.quote(GameState.get_cat(1), 0, 480).reward)
+	_check(("%d 金币" % overnight) in main.feature_actions.get_child(0).text and "猫粮 ×5" in main.feature_actions.get_child(0).text
+		and "75%" in main.feature_body.text and "高级猫粮" in main.feature_body.text,
+		"An eight-hour quote keeps selected cats and distinguishes a chance bonus")
+	await _tap(main.feature_actions.get_node("TripDurations/Minutes5"))
 	await _action("确认派遣")
 	_check(GameState.dispatches.size() == 1 and _room_ids() == [1, 3] and int(GameState.get_cat(1).satiety) == satiety - 5,
 		"Send only the selected cat and charge satiety once")
@@ -398,6 +424,9 @@ func _reminders() -> void:
 		"Return the cat with its reward and mark the trip complete")
 	await _open("dispatch")
 	_check(not buttons.dispatch.get_node("Hint").visible, "Opening dispatch clears the completion badge")
+	await _tap(main.feature_actions.get_node("TripHistory"))
+	_check(main.feature_title.text == "派遣收获" and GameState.dispatch_history["0"].names == "奶糖"
+		and GameState.coins == coins + estimate, "Review the team's receipt without collecting twice")
 	await _close()
 	_dispatch_rules()
 
@@ -409,43 +438,69 @@ func _dispatch_rules() -> void:
 		cat.traits = ["好喂养", "安静", "独立"]
 		state.cats.append(cat)
 	var lead := state.get_cat(1)
-	_check(state.Dispatch.quote(lead, 2).reward == 480, "No hidden bonus for a neutral cat")
+	_check(state.Dispatch.quote(lead, 2).reward == 80, "No hidden bonus for a neutral cat")
+	var multipliers := [1, 5, 18, 32, 56]
+	var lengths := [5, 30, 120, 240, 480]
+	for i in lengths.size():
+		var minutes: int = lengths[i]
+		_check(state.Dispatch.quote(lead, 0, minutes).reward == 32 * multipliers[i]
+			and state.Dispatch.quote(lead, 1, minutes).toys == i + 1 and state.Dispatch.quote(lead, 0, minutes).food == i + 1,
+			"Dispatch scales coin and item rewards for %d minutes" % minutes)
+	lead.bond = 19
+	_check(state.Dispatch.quote(lead, 2).reward == 80, "Bond below 20 earns the ordinary rate")
+	lead.bond = 20
+	_check(state.Dispatch.quote(lead, 2).reward == 84, "Bond at 20 earns five percent more")
+	lead.bond = 0
 	lead.level = 2
 	lead.mood = 90
 	lead.traits = ["好喂养", "擅长派遣", "亲人"]
 	lead.trait_ranks = {"擅长派遣": 2, "亲人": 3}
-	_check(state.Dispatch.quote(lead, 2).reward == roundi(480 * 1.33)
-		and state.Dispatch.quote(lead, 1).reward == roundi(115 * 1.24),
+	_check(state.Dispatch.quote(lead, 2).reward == roundi(80 * 1.33)
+		and state.Dispatch.quote(lead, 1).reward == roundi(56 * 1.24),
 		"Level, mood, proficiency and the route specialty affect earnings")
-	state.get_cat(2).satiety = 14
+	state.get_cat(2).satiety = 8
 	_check(not state.start_dispatch_team([1, 2], 2) and state.dispatches.is_empty()
 		and not lead.dispatching and lead.satiety == 70, "Reject a hungry team without changing any cat")
+	state.get_cat(2).satiety = 70
+	_check(not state.start_dispatch(1, 0, -5) and not state.start_dispatch(1, 0, 60)
+		and state.dispatches.is_empty() and lead.satiety == 70, "Reject unsupported durations without consuming satiety")
+	state.get_cat(2).satiety = 39
+	_check(not state.start_dispatch_team([1, 2], 2, 480) and not lead.dispatching,
+		"Long trips revalidate the larger satiety requirement for every teammate")
 	state.get_cat(2).satiety = 70
 	_check(not state.start_dispatch_team([1, 1], 2) and not state.start_dispatch_team([1, 2, 3, 4], 2)
 		and not state.start_dispatch(1, -1), "Reject duplicates, oversize teams and invalid routes")
 	var started := Time.get_unix_time_from_system()
-	_check(state.start_dispatch_team([1, 2, 3], 2) and not state.start_dispatch(4, 2)
-		and state.start_dispatch(4, 1), "Send three together and use a different route independently")
+	_check(state.start_dispatch_team([1, 2, 3], 2, 480) and not state.start_dispatch(4, 2)
+		and state.start_dispatch(4, 1, 30), "Send three together and use a different route independently")
 	_check(state.dispatches[0].finish == state.dispatches[2].finish
-		and absf(state.dispatches[0].finish - started - 1800.0) < 2
-		and absf(state.dispatches[3].finish - started - 600.0) < 2,
-		"All teammates return together after 30 minutes, filming takes 10 minutes")
+		and absf(state.dispatches[0].finish - started - 28800.0) < 2
+		and absf(state.dispatches[3].finish - started - 1800.0) < 2,
+		"All teammates return together after eight hours, filming takes 30 minutes")
+	_check(not state.dispatches[1].has("extra") and not state.dispatches[2].has("extra"), "Roll a single extra per team")
+	state.dispatches[0].extra = "premium_toys"
+	state.dispatches[3].extra = "breed_boosts"
 	var coins := state.coins
-	var reward := int(state.dispatches[0].reward) + 2 * 480 + 115
+	var reward := int(state.dispatches[0].reward) + 2 * 80 * 56 + 56 * 5
 	lead.level = 10
 	state.save_game()
 	_check(state.load_game() and state.process_dispatches() == 0 and state.get_cat(1).dispatching
-		and state.get_cat(1).satiety == 55 and state.get_cat(4).satiety == 60,
+		and state.get_cat(1).satiety == 30 and state.get_cat(4).satiety == 58,
 		"Reload preserves the pending team and charges satiety just once")
 	for job in state.dispatches:
 		job.finish = 0
 	_check(state.process_dispatches() == reward and state.coins == coins + reward
-		and state.food_stock == 15 and state.toy_uses == 9 and not state.get_cat(1).dispatching,
+		and state.food_stock == 12 and state.toy_uses == 7 and not state.get_cat(1).dispatching
+		and state.breed_boosts == 1 and state.premium_toys == 1,
 		"Multiple returning routes grant the original quote and item totals")
+	_check(state.last_dispatch_results.size() == 2 and state.dispatch_history["2"].names == "1、2、3"
+		and state.tasks.daily_dispatch == 2 and state.tasks.weekly_dispatch == 2, "Count each returning crew once for tasks and offline reports")
 	_check(state.load_game() and state.process_dispatches() == 0 and state.coins == coins + reward
-		and state.food_stock == 15 and state.toy_uses == 9, "Reload cannot grant a second reward")
+		and state.food_stock == 12 and state.toy_uses == 7 and state.breed_boosts == 1 and state.premium_toys == 1
+		and state.dispatch_history["1"].extra == "繁育加速 ×1" and state.tasks.daily_dispatch == 2,
+		"Reload retains receipts but cannot grant a second reward")
 	state.dispatches.append({"cat_id": 1, "line": 1, "finish": 0, "reward": 110})
-	_check(state.process_dispatches() == 110 and state.food_stock == 15 and state.toy_uses == 9,
+	_check(state.process_dispatches() == 110 and state.food_stock == 12 and state.toy_uses == 7,
 		"Legacy trips grant their original coins without bonus items")
 	state.free()
 	GameState.save_game()
@@ -883,8 +938,15 @@ func _nursery() -> void:
 	main.refresh_ui()
 	_check(GameState.birth_unread and buttons.breed.get_node("Hint").visible, "Persist birth hint until opened")
 	await _open("breed")
+	_check(main.feature_title.text == "小猫来啦" and GameState.birth_unread and GameState.cats.size() == 3
+		and GameState.free_cat_spaces() == 0 and not GameState.pending_kitten.is_empty()
+		and not options.find_child("Portrait", true, false), "Open the basket without showing the unrevealed kitten")
+	await _close()
+	await _open("breed")
+	await _tap(options.get_node("RevealKitten"))
 	_check(main.feature_title.text == "小猫出生啦" and not GameState.birth_unread
-		and not buttons.breed.get_node("Hint").visible and GameState.free_cat_spaces() == 0, "Announce birth before showing a full house")
+		and GameState.cats.size() == 4 and GameState.pending_kitten.is_empty() and "吸引力" in main.feature_body.text
+		and not buttons.breed.get_node("Hint").visible and GameState.free_cat_spaces() == 0, "Reveal the kitten and its attraction score before showing a full house")
 	var baby := GameState.get_cat(GameState.last_kitten_id)
 	_check(baby.coat_variant == "星雾蓝" and baby.odd_eyes and baby.traits.has("好喂养"), "Both rolls can succeed alongside tag inheritance")
 	await _action("查看小猫档案")

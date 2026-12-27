@@ -2,28 +2,81 @@ extends RefCounted
 ## The picker and the saved job use the same one-cat quote at departure.
 
 const Economy = preload("res://scripts/cafe_economy.gd")
+const Tasks = preload("res://scripts/tasks.gd")
 const LIMIT := 3
 const GENERAL_PER_STAR := 5
 const SPECIALTY_PER_STAR := 3
+const BOND_BONUS := 5
+const DURATIONS := {
+	5: {"coins": 1, "items": 1, "cost": 5, "chance": 10},
+	30: {"coins": 5, "items": 2, "cost": 10, "chance": 20},
+	120: {"coins": 18, "items": 3, "cost": 18, "chance": 38},
+	240: {"coins": 32, "items": 4, "cost": 26, "chance": 55},
+	480: {"coins": 56, "items": 5, "cost": 36, "chance": 75}
+}
+const DEFAULT_MINUTES := 5
+# The regular's photo invitation always uses the short walk.
 const ROUTES := [
-	{"name": "街区散步", "minutes": 3, "cost": 5, "reward": 20, "food": 1, "toys": 0, "tag": "活泼"},
-	{"name": "广告拍摄", "minutes": 10, "cost": 10, "reward": 115, "food": 0, "toys": 1, "tag": "爱撒娇"},
-	{"name": "猫咪展会", "minutes": 30, "cost": 15, "reward": 480, "food": 1, "toys": 1, "tag": "亲人"}
+	{"name": "街区散步", "minutes": DEFAULT_MINUTES, "cost": 5, "reward": 32, "food": 1, "toys": 0, "tag": "活泼"},
+	{"name": "广告拍摄", "minutes": DEFAULT_MINUTES, "cost": 7, "reward": 56, "food": 0, "toys": 1, "tag": "爱撒娇"},
+	{"name": "猫咪展会", "minutes": DEFAULT_MINUTES, "cost": 9, "reward": 80, "food": 0, "toys": 0, "tag": "亲人"}
 ]
+const EXTRAS := [
+	["premium_food"],
+	["breed_boosts"],
+	["treatment_boosts", "premium_toys"]
+]
+
+static func extra_label(line: int) -> String:
+	var labels := PackedStringArray()
+	for key in EXTRAS[line]:
+		labels.append(Tasks.ITEMS[key])
+	return "或".join(labels)
+
+static func duration_label(minutes: int) -> String:
+	return "%d小时" % (minutes / 60) if minutes >= 60 and minutes % 60 == 0 else "%d分钟" % minutes
+
+static func satiety_cost(line: int, minutes: int) -> int:
+	return int(ROUTES[line].cost) + int(DURATIONS[minutes].cost) - int(DURATIONS[DEFAULT_MINUTES].cost)
 
 static func tag_rank(cat: Dictionary, tag: String) -> int:
 	if not cat.get("traits", []).has(tag) and cat.get("trait", "") != tag:
 		return 0
 	return clampi(int(cat.get("trait_ranks", {}).get(tag, 1)), 1, 5)
 
-static func quote(cat: Dictionary, line: int) -> Dictionary:
+static func base_reward(line: int, minutes: int) -> Dictionary:
+	var route: Dictionary = ROUTES[line]
+	var time: Dictionary = DURATIONS[minutes]
+	return {"food": route.food * time.items, "toys": route.toys * time.items, "reward": route.reward * time.coins}
+
+static func quote(cat: Dictionary, line: int, minutes := DEFAULT_MINUTES) -> Dictionary:
 	var route: Dictionary = ROUTES[line]
 	var mood := int(cat.get("mood", 72))
 	var bonus := 10 if mood >= 80 else (-10 if mood < 60 else 0)
 	bonus += 4 * (Economy.level(cat) - 1)
 	bonus += GENERAL_PER_STAR * tag_rank(cat, "擅长派遣") + SPECIALTY_PER_STAR * tag_rank(cat, route.tag)
-	return {"cat_id": int(cat.id), "line": line, "food": route.food, "toys": route.toys,
-		"reward": roundi(route.reward * (100 + bonus) / 100.0)}
+	if int(cat.get("bond", 0)) >= 20:
+		bonus += BOND_BONUS
+	var job := base_reward(line, minutes)
+	job.reward = roundi(job.reward * (100 + bonus) / 100.0)
+	job.cat_id = int(cat.id)
+	job.line = line
+	job.minutes = minutes
+	return job
+
+# The first job in each crew holds one sealed bonus. A reload cannot reroll it.
+static func crew_result(jobs: Array, names: PackedStringArray) -> Dictionary:
+	var first: Dictionary = jobs.front()
+	var result := {"line": int(first.line), "minutes": int(first.get("minutes", 0)),
+		"names": "、".join(names), "reward": 0, "food": 0, "toys": 0, "extra": "", "extra_key": ""}
+	for job in jobs:
+		var key: String = job.get("extra", "")
+		if key in EXTRAS[result.line]:
+			result.extra_key = key
+			result.extra = Tasks.ITEMS[key] + " ×1"
+		for field in ["reward", "food", "toys"]:
+			result[field] += int(job.get(field, 0))
+	return result
 
 static func reward_text(jobs: Array) -> String:
 	var coins := 0

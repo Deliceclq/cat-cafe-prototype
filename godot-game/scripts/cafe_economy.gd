@@ -99,12 +99,31 @@ static func preferred_guest(personality: String) -> String:
 		return "photo"
 	return ""
 
+static func efficiency(cat: Dictionary) -> int:
+	var value := int(cat.get("satiety", 70))
+	if value >= 90: return 110
+	if value >= 60: return 100
+	if value >= 30: return 90
+	return 75 if value > 0 else 60
+
+static func tip_bonus(cat: Dictionary) -> int:
+	var value := int(cat.get("mood", 72))
+	if value >= 90: return 30
+	if value >= 75: return 15
+	if value >= 50: return 0
+	return -10 if value >= 30 else -25
+
+static func bond_fee(cat: Dictionary) -> int:
+	return 10 * floori(clampf(float(cat.get("bond", 0)), 0, 100) / 20)
+
 static func attraction(cat: Dictionary, extra_levels: int = 0) -> float:
 	if cat.is_empty():
 		return 0.0
 	var base := float(ATTRACT.get(cat.get("quality", "普通"), 10)) * _initial_roll(cat)
 	var upgrades := clampi(level(cat) + extra_levels, 1, MAX_LEVEL) - 1
 	var boost := 100 + _tier_bonus(cat) + 4 * upgrades
+	if int(cat.get("bond", 0)) >= 80:
+		boost += 5
 	boost += _trait_total(cat, _trait_list(cat))
 	var health := 0.8 if int(cat.get("health", 100)) < 50 else 1.0
 	# The flat part keeps training valuable for cats with a low starting score.
@@ -117,8 +136,8 @@ static func interaction_fee(cat: Dictionary, extra_levels: int = 0) -> int:
 	if cat.is_empty():
 		return 0
 	var base := int(FEES.get(cat.get("quality", "普通"), 4))
-	var boost := 100 + _tier_bonus(cat) + 10 * floori(clampf(float(cat.get("bond", 0)), 0, 100) / 20)
+	var boost := 100 + _tier_bonus(cat) + bond_fee(cat)
 	for tag in _trait_list(cat):
 		boost += interaction_bonus(cat, tag)
-	# Even a full cafe benefits from training a cat that already works there.
-	return roundi(base * boost / 100.0) + clampi(level(cat) + extra_levels, 1, MAX_LEVEL) - 1
+	var fee := roundi(base * boost / 100.0) + clampi(level(cat) + extra_levels, 1, MAX_LEVEL) - 1
+	return roundi(fee * efficiency(cat) / 100.0)

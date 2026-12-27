@@ -1,0 +1,111 @@
+extends RefCounted
+## Task progress lives with the save, including actions performed before the
+## player first opens the panel. Only the local calendar rotates the board.
+
+const DAILY := {
+	"daily_feed": {"name": "喂食猫咪", "target": 5, "unit": "次", "icon": "bowl", "item": "food_stock", "amount": 3},
+	"daily_play": {"name": "陪猫咪玩耍", "target": 3, "unit": "次", "icon": "wand", "item": "premium_toys", "amount": 1},
+	"daily_breed": {"name": "繁育小猫", "target": 1, "unit": "只", "icon": "breed", "item": "breed_boosts", "amount": 1},
+	"daily_dispatch": {"name": "完成派遣", "target": 2, "unit": "队", "icon": "dispatch", "item": "premium_food", "amount": 2},
+	"daily_serve": {"name": "接待客人", "target": 100, "unit": "人", "icon": "cafe", "item": "coins", "amount": 120},
+	"daily_adopt": {"name": "完成领养委托", "target": 1, "unit": "单", "icon": "heart_note", "item": "premium_food", "amount": 3},
+	"daily_promo": {"name": "举办宣传活动", "target": 1, "unit": "场", "icon": "promo", "item": "toy_uses", "amount": 3},
+	"daily_letter": {"name": "处理来信", "target": 2, "unit": "封", "icon": "event", "item": "treatment_boosts", "amount": 1}
+}
+const WEEKLY := {
+	"weekly_breed": {"name": "繁育小猫", "target": 10, "step": 1, "unit": "只", "icon": "breed", "item": "breed_boosts", "amount": 4},
+	"weekly_dispatch": {"name": "完成派遣", "target": 15, "step": 2, "unit": "队", "icon": "dispatch", "item": "premium_food", "amount": 8},
+	"weekly_serve": {"name": "接待客人", "target": 1500, "step": 500, "unit": "人", "icon": "cafe", "item": "premium_toys", "amount": 5},
+	"weekly_collect": {"name": "收取猫咖收益", "target": 40000, "step": 30000, "unit": "金币", "icon": "income", "item": "breed_boosts", "amount": 3}
+}
+const ITEMS := {
+	"coins": "金币", "food_stock": "猫粮", "toy_uses": "玩具次数", "premium_food": "高级猫粮",
+	"premium_toys": "高级玩具", "breed_boosts": "繁育加速", "treatment_boosts": "治疗加速"
+}
+
+static func _daily_keys(day: int) -> Array:
+	# Keep one approachable care goal, then sample four without replacement.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = ("task-day-" + str(day)).hash()
+	var pool := DAILY.keys()
+	pool.erase("daily_feed")
+	var result := ["daily_feed"]
+	for i in 4:
+		result.append(pool.pop_at(rng.randi_range(0, pool.size() - 1)))
+	return result
+
+static func _reset(data: Dictionary, definitions: Dictionary) -> void:
+	for key in definitions:
+		data[key] = 0
+		data.erase(key + "_claimed")
+
+static func roll(store, date := Time.get_date_dict_from_system()) -> bool:
+	var today := Time.get_unix_time_from_datetime_dict(date)
+	var monday := today - posmod(int(date.weekday) - Time.WEEKDAY_MONDAY, 7) * 86400
+	var data: Dictionary = store.tasks
+	var day_changed: bool = store.last_daily_reset != today
+	var week_changed: bool = store.last_weekly_reset != monday
+	if not day_changed and not week_changed and data.has_all(["task_day", "task_week_level"]):
+		return false
+	# Preserve same-period legacy counters and claimed flags. Other features
+	# also use this dictionary for their own calendar entries.
+	if day_changed and store.last_daily_reset > 0:
+		_reset(data, DAILY)
+	if week_changed and store.last_weekly_reset > 0:
+		_reset(data, WEEKLY)
+	if day_changed or not data.has("task_day"):
+		data.task_day = _daily_keys(today)
+	if week_changed or not data.has("task_week_level"):
+		data.task_week_level = clampi(int(store.house_level), 1, 10)
+	store.last_daily_reset = today
+	store.last_weekly_reset = monday
+	return true
+
+static func count(data: Dictionary, action: String, amount := 1) -> void:
+	if amount <= 0:
+		return
+	var day_key := "daily_" + action
+	var week_key := "weekly_" + action
+	if DAILY.has(day_key):
+		data[day_key] = int(data.get(day_key, 0)) + amount
+	if WEEKLY.has(week_key):
+		data[week_key] = int(data.get(week_key, 0)) + amount
+
+static func keys(data: Dictionary, weekly: bool) -> Array:
+	return WEEKLY.keys() if weekly else data.get("task_day", [])
+
+static func definition(key: String) -> Dictionary:
+	return WEEKLY.get(key, DAILY.get(key, {}))
+
+static func target(data: Dictionary, key: String) -> int:
+	var task := definition(key)
+	var level := clampi(int(data.get("task_week_level", 1)), 1, 10)
+	return int(task.target) + (level - 1) * int(task.get("step", 0))
+
+static func claimable(data: Dictionary, key: String) -> bool:
+	if not WEEKLY.has(key) and not (DAILY.has(key) and key in keys(data, false)):
+		return false
+	return not data.get(key + "_claimed", false) and int(data.get(key, 0)) >= target(data, key)
+
+static func ready(data: Dictionary, weekly: bool) -> bool:
+	for key in keys(data, weekly):
+		if claimable(data, key):
+			return true
+	return false
+
+static func reward_text(key: String) -> String:
+	var task := definition(key)
+	return "%s ×%d" % [ITEMS[task.item], task.amount]
+
+static func reputation(key: String) -> int:
+	return 3 if WEEKLY.has(key) else 1
+
+static func claim(store, key: String) -> bool:
+	if not claimable(store.tasks, key):
+		return false
+	var task := definition(key)
+	store.tasks[key + "_claimed"] = true
+	store.set(task.item, int(store.get(task.item)) + int(task.amount))
+	store.reputation += reputation(key)
+	store.save_game()
+	return true

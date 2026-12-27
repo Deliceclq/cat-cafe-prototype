@@ -19,6 +19,7 @@ static func run(check: Callable) -> void:
 	], "Only the parents' breeds appear with independent baseline coat and eye odds")
 	check.call(state.BREEDS.all(func(kind): return not Breeding.rare_name(kind).is_empty() and Breeding.rare_color(kind) != Color.WHITE),
 		"All thirty breeds have a named rare coat and colour")
+	_check_bonuses(state, check)
 	check.call(not state.start_breeding(1, 1) and not state.start_breeding(1, 2, {"parent": 1, "tag": "贪吃"})
 		and not state.start_breeding(1, 2, {"parent": 2, "tag": "独立"}), "Reject self-pairs and forged focus tags")
 	var coins := state.coins
@@ -54,8 +55,16 @@ static func run(check: Callable) -> void:
 	check.call(state.load_game() and state.get_cat(2).dispatching and state.free_cat_spaces() == 1 and state.breeding.focus.tag == "独立",
 		"Restore a running pair, reserved capacity and selected inheritance")
 	state.breeding.finish = 0
-	check.call(state.process_breeding() and not state.process_breeding() and state.cats.size() == 3
-		and state.coins == coins and state.last_kitten_id == 3 and state.birth_unread, "Resolve a saved litter exactly once")
+	check.call(state.process_breeding() and not state.process_breeding() and state.cats.size() == 2
+		and state.coins == coins and state.last_kitten_id == 3 and state.birth_unread and state.next_cat_id() > 3,
+		"Resolve a saved litter exactly once and reserve its ID")
+	check.call(state.load_game() and state.cats.size() == 2 and state.free_cat_spaces() == 1
+		and not state.get_cat(1).breeding and not state.get_cat(2).breeding and state.birth_unread
+		and state.coat_misses["英短"] == 5 and not state.collected_eyes.has("英短") and state.tasks.daily_breed == 1,
+		"An unopened basket releases the parents without revealing the result on reload")
+	check.call(not state.start_breeding(1, 2) and state.reveal_birth() and not state.reveal_birth()
+		and state.cats.size() == 3 and not state.birth_unread and state.tasks.daily_breed == 1,
+		"An unopened kitten cannot be overwritten or collected twice")
 	var kitten := state.get_cat(3)
 	check.call(state.get_cat(2).dispatching and state.sell_cat(2) == 0, "An active dispatch prevents a sale after the birth")
 	check.call(kitten.traits == expected.traits and kitten.quality == expected.quality and kitten.trait_ranks == expected.trait_ranks
@@ -71,10 +80,13 @@ static func run(check: Callable) -> void:
 	check.call(state.start_breeding(1, 2), "Allow automatic inheritance without a focus tag")
 	state.breeding.finish = 0
 	state.breeding.odds.outcomes[0].rate = 0
-	check.call(state.process_breeding() and state.coat_misses["英短"] == 1 and state.coat_misses["橘猫"] == 2,
+	check.call(state.process_breeding() and state.reveal_birth() and state.coat_misses["英短"] == 1 and state.coat_misses["橘猫"] == 2,
 		"Only the newborn's own breed advances its guarantee after a miss")
 	state.breeding = {"first": 1, "second": 2, "finish": 0}
-	check.call(state.process_breeding() and state.cats.back().parents.size() == 2, "Resolve pre-upgrade jobs with no forecast or seed")
+	check.call(state.process_breeding() and state.reveal_birth() and state.cats.back().parents.size() == 2, "Resolve pre-upgrade jobs with no forecast or seed")
+	state.birth_unread = true
+	state.save_game()
+	check.call(state.load_game() and state.reveal_birth() and state.cats.size() == 4, "A legacy birth announcement does not duplicate its kitten")
 	check.call(not state.start_breeding(1, 2) and state.breeding.is_empty(), "A full house cannot start a new litter")
 
 	var high := state.make_cat(5, "小云", "金吉拉", "传说", 10, "擅长派遣")
@@ -95,4 +107,52 @@ static func run(check: Callable) -> void:
 			valid = false
 	check.call(valid and not odds.improve and kinds.size() == 2 and kinds.has("金吉拉") and kinds.has("沙特尔猫"),
 		"Both unlocked parent breeds can appear with six distinct tags and no quality overflow")
+	state.cats.assign([high, other])
+	check.call(state.start_breeding(5, 6) and not state.accelerate_breeding(), "An empty inventory cannot speed up a litter")
+	state.breed_boosts = 2
+	var finish := float(state.breeding.finish)
+	check.call(state.accelerate_breeding() and state.load_game() and is_equal_approx(float(state.breeding.finish), finish - 900.0)
+		and state.breed_boosts == 1, "Save one 15-minute speedup and the reduced balance")
+	state.breeding.finish = Time.get_unix_time_from_system() + 100
+	check.call(state.accelerate_breeding() and state.breed_boosts == 0 and not state.accelerate_breeding()
+		and state.breeding.is_empty() and state.reveal_birth(), "A speedup covers the final minutes without a second charge")
 	state.free()
+
+static func _check_bonuses(state, check: Callable) -> void:
+	var a: Dictionary = state.make_cat(8, "杏仁", "英短", "普通", 1, "安静")
+	var b: Dictionary = state.make_cat(9, "粉团", "橘猫", "普通", 1, "亲人")
+	var minutes := []
+	for tier in range(1, 11):
+		b.breed = state.breeds_at_tier(tier)[0]
+		minutes.append(int(Breeding.forecast(state, b, a).seconds) / 60)
+	check.call(minutes == [1, 3, 8, 15, 30, 60, 120, 180, 240, 360], "Always use the higher breed tier's wait time")
+	b.breed = "橘猫"
+	a.traits = ["安静", "独立", "活泼"]
+	b.traits = ["亲人", "安静", "爱撒娇"]
+	a.trait_ranks = {"安静": 1, "独立": 1, "活泼": 1}
+	b.trait_ranks = {"亲人": 1, "安静": 1, "爱撒娇": 1}
+	a.bond = 100
+	a.satiety = 100
+	a.mood = 100
+	var odds := Breeding.forecast(state, a, b)
+	check.call(odds.seconds == 60 and odds.quality_bonus == 0 and odds.outcomes[0].rate == 8, "One well-cared-for parent alone does not unlock shared bonuses")
+	b.bond = 60
+	b.mood = 90
+	odds = Breeding.forecast(state, a, b)
+	check.call(odds.seconds == 57 and odds.quality_bonus == 3 and odds.outcomes[0].rate == 11, "Both parents' mood and bond improve the forecast")
+	b.satiety = 90
+	b.bond = 100
+	odds = Breeding.forecast(state, a, b)
+	check.call(odds.seconds == 51 and odds.quality_bonus == 8 and odds.outcomes[0].rate == 14, "Both bonds at maximum and a full meal stack on the 60-second timer")
+	var shared := 0
+	for roll in 256:
+		var child := Breeding.newborn(state, 10, [a, b], {"roll": roll, "odds": odds})
+		if child.parents[0].tag == "安静":
+			shared += 1
+	check.call(shared > 105 and shared < 165, "A shared tag gets two entries among four for a random first inheritance")
+	a.quality = "良好"
+	odds = Breeding.forecast(state, a, b)
+	check.call(odds.quality_bonus == 8 and not odds.improve and odds.qualities == [1, 2], "A mixed pair gets a better chance to inherit the higher quality")
+	b.quality = "良好"
+	odds = Breeding.forecast(state, a, b)
+	check.call(odds.quality_bonus == 0 and not odds.improve, "Do not advertise a quality upgrade above the house cap")

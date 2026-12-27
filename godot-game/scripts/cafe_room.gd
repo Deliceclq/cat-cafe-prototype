@@ -5,8 +5,12 @@ const ENTRANCE := Vector2(88, 565)
 const FOYER := Vector2(160, 515)
 const CHECKOUT := Vector2(224, 262)
 const CAT_OFFSET := Vector2(-92, 0)
+# A seat expansion builds a new room. Each room's grid is otherwise static.
+# Bound the cache because a waiting guest may depart from a moving queue.
+const MAX_PATHS := 1024
 
 var navigation := AStarGrid2D.new()
+var _paths: Dictionary = {}
 var capacity: int = 2
 var rest_spots: Array[Vector2] = [Vector2(100, 292), Vector2(462, 222), Vector2(100, 418)]
 
@@ -39,6 +43,10 @@ static func queue_position(index: int) -> Vector2:
 	return Vector2(168 + (index % 2) * 88, 538 - int(index / 2) * 120)
 
 func path(from: Vector2, to: Vector2) -> Array[Vector2]:
+	var key := Vector4(from.x, from.y, to.x, to.y)
+	if _paths.has(key):
+		# Customer.move consumes waypoints as the guest or cat walks.
+		return _paths[key].duplicate()
 	var start := _nearest_cell(from)
 	var end := _nearest_cell(to)
 	var output: Array[Vector2] = []
@@ -46,6 +54,8 @@ func path(from: Vector2, to: Vector2) -> Array[Vector2]:
 		output.append(point)
 	if not output.is_empty():
 		output.append(to)
+		if _paths.size() < MAX_PATHS:
+			_paths[key] = output.duplicate()
 	return output
 
 func _nearest_cell(point: Vector2) -> Vector2i:

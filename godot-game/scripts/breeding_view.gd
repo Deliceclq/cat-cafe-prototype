@@ -13,6 +13,7 @@ var _hud
 var _selected := [-1, -1]
 var _focus := {}
 var _clock: Label
+var _boost: Button
 var _capacity := ""
 
 func open(main, capacity_hint: String) -> void:
@@ -20,14 +21,15 @@ func open(main, capacity_hint: String) -> void:
 	_hud = main.top_hud
 	_capacity = capacity_hint
 	_clock = null
+	_boost = null
 	_selected = [-1, -1]
 	_focus = {}
 	if not GameState.breeding.is_empty():
 		_selected = [int(GameState.breeding.first), int(GameState.breeding.second)]
 		_focus = GameState.breeding.get("focus", {})
 		_compare(true)
-	elif GameState.birth_unread and _has_kitten():
-		_birth()
+	elif GameState.birth_unread:
+		_basket()
 	else:
 		_pick()
 
@@ -35,9 +37,12 @@ func _has_kitten() -> bool:
 	return not GameState.get_cat(GameState.last_kitten_id).is_empty()
 
 func tick() -> void:
-	if is_instance_valid(_clock) and _clock.is_visible_in_tree() and not GameState.breeding.is_empty():
+	if is_instance_valid(_clock) and _clock.is_visible_in_tree() and _ui._page == "breed" and not GameState.breeding.is_empty():
 		var left := maxi(0, ceili(float(GameState.breeding.finish) - Time.get_unix_time_from_system()))
-		_clock.text = "等待小猫出生    %02d:%02d" % [left / 60, left % 60]
+		_clock.text = "已预留 1 个猫位   ·   距出生 %02d:%02d:%02d" % [left / 3600, left / 60 % 60, left % 60]
+		if is_instance_valid(_boost):
+			var effect := "立即出生" if left <= Genetics.BOOST_MINUTES * 60 else "缩短 %d 分钟" % Genetics.BOOST_MINUTES
+			_boost.text = "繁育加速  ×%d    ·    %s" % [GameState.breed_boosts, effect if GameState.breed_boosts else "去商店购买"]
 
 func _row(height: float) -> Control:
 	var row := Control.new()
@@ -120,9 +125,8 @@ func _pin(side: int, tag: String) -> void:
 	_compare(false)
 
 func _pair_art(locked: bool, compact: bool) -> void:
-	var height := 220 if compact else 424
-	if not compact and _selected.all(func(id): return GameState.get_cat(id).traits.size() <= 4):
-		height = 390
+	var three_rows := not compact and _selected.any(func(id): return GameState.get_cat(id).traits.size() > 4)
+	var height := 220 if compact else 390
 	var row := _row(height)
 	for side in 2:
 		var x := side * 298
@@ -134,7 +138,7 @@ func _pair_art(locked: bool, compact: bool) -> void:
 			_hud.image(card, Flat.icon("paw"), Rect2(103, 44, 74, 74)).modulate.a = .4
 			_text(card, "等待选择", Rect2(8, 148, 264, 46), 23, Flat.MUTED)
 			continue
-		var portrait_size := 140 if compact else 166
+		var portrait_size := 140 if compact or three_rows else 166
 		var px := (280 - portrait_size) * .5
 		_hud.plate(card, Rect2(px, 12, portrait_size, portrait_size), "fffaf0ae", 85)
 		_portrait(card, cat, Rect2(px, 6, portrait_size, portrait_size))
@@ -150,12 +154,12 @@ func _pair_art(locked: bool, compact: bool) -> void:
 			continue
 		var look := Genetics.appearance(cat)
 		if not look.is_empty():
-			_text(card, look, Rect2(22, 134, 236, 34), 19, "784f88").add_theme_stylebox_override("normal", Flat.box("fffaf0ed", 17))
+			_text(card, look, Rect2(22, portrait_size - 32, 236, 34), 19, "784f88").add_theme_stylebox_override("normal", Flat.box("fffaf0ed", 17))
 		for index in cat.traits.size():
 			var tag: String = cat.traits[index]
 			var pinned: bool = int(_focus.get("parent", -1)) == side and _focus.get("tag") == tag
-			var step := 65 if height == 390 else 55
-			var rect := Rect2(9 + index % 2 * 134, 250 + floori(index / 2.0) * step, 128, step - 5)
+			var step := 54 if three_rows else 65
+			var rect := Rect2(9 + index % 2 * 134, portrait_size + 84 + floori(index / 2.0) * step, 128, step - 5)
 			if cat.traits.size() % 2 == 1 and index == cat.traits.size() - 1:
 				rect.position.x = 76
 			var chip: Button = _hud.button(card, "Trait%d_%d" % [side, index], rect, _pin.bind(side, tag))
@@ -174,69 +178,108 @@ func _compare(waiting: bool) -> void:
 	var prompt := "各继承一个不同的标签，可点选一个必传"
 	if not _focus.is_empty():
 		prompt = "必传「%s」 · 另一只猫随机传下一个标签" % _focus.tag
-	_ui.panel_start("breed", "期待小猫" if waiting else "猫咪繁育", prompt if not waiting or not _focus.is_empty() else "已为小猫预留 1 个位置，父母暂时不能上岗")
+	_ui.panel_start("breed", "期待小猫" if waiting else "猫咪繁育", "" if waiting else prompt)
 	_pair_art(waiting, false)
 	if odds.outcomes.is_empty() and not waiting:
 		_ui.panel_line("两只猫的品种都未解锁，点右上角的叉换一只吧。")
 		return
 	_forecast(odds)
 	if waiting:
-		_clock = _ui.panel_line("")
-		_clock.add_theme_color_override("font_color", Color(GREEN))
+		_clock = _ui.feature_body
+		_boost = _ui.add_feature_button("", _speed_up, false, "shine", Flat.YELLOW)
+		_boost.name = "AccelerateBreeding"
 		tick()
 		_ui.add_feature_button("取消本次繁育", _cancel, false, "close", "ffe0d3")
 	else:
 		var full := GameState.free_cat_spaces() == 0
-		var action := "猫舍已满   ·   需要 1 个空位" if full else "确认繁育    ·    免费    ·    1 分钟"
-		var confirm: Button = _ui.add_feature_button(action, _confirm, full, "breed", Flat.YELLOW)
+		var action := "猫舍已满   ·   需要 1 个空位" if full else "确认繁育    ·    免费    ·    " + Genetics.duration_text(int(odds.seconds))
+		var confirm: Button = _ui.add_feature_button(action, _confirm.bind(odds), full, "breed", Flat.YELLOW)
 		confirm.name = "ConfirmBreeding"
 		if full:
 			_ui.add_feature_button("查看领养委托", _ui.open_action.bind("adoption"), false, "heart_note", "d9efe3")
 		_ui.add_feature_button("查看遗传规则", _rules, false, "note")
 
 func _forecast(odds: Dictionary) -> void:
-	var row := _row(217)
-	_hud.plate(row, Rect2(0, 0, 578, 217), "f4eddf", 30)
-	_hud.image(row, Flat.icon("shine"), Rect2(18, 8, 46, 46))
-	_text(row, "先确定品种，再抽限定色", Rect2(74, 8, 430, 46), 25)
+	var bonus := int(odds.get("quality_bonus", 0))
+	var boosts := PackedStringArray()
+	if odds.get("faster", 0):
+		boosts.append("用时 −%d%%" % odds.faster)
+	if bonus:
+		boosts.append("高品质 +%d%%" % bonus)
+	if odds.get("coat_bonus", 0) and odds.outcomes.any(func(item): return int(item.rate) < 100):
+		boosts.append("限定色 +%d%%" % odds.coat_bonus)
 	var outcomes: Array = odds.outcomes
+	var height := 115 + 62 * outcomes.size() + (34 if not boosts.is_empty() else 0)
+	var row := _row(height)
+	_hud.plate(row, Rect2(0, 0, 578, height), "f4eddf", 30)
+	_hud.image(row, Flat.icon("shine"), Rect2(21, 9, 39, 39))
+	_text(row, "先确定品种，再抽限定色", Rect2(74, 7, 430, 39), 24)
+	var y := 46
 	for index in outcomes.size():
 		var result: Dictionary = outcomes[index]
-		var y := 58 + index * 41
 		var shade := Genetics.rare_name(result.breed)
-		_hud.plate(row, Rect2(22, y + 9, 22, 22), Genetics.rare_color(result.breed).to_html(), 11)
+		_hud.plate(row, Rect2(22, y + 6, 22, 22), Genetics.rare_color(result.breed).to_html(), 11)
 		_text(row, "%s  %s" % [result.breed, "50%" if outcomes.size() == 2 else "100%"],
-			Rect2(56, y, 228, 39), 22).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		var chance := "保底" if int(result.rate) == 100 else "%d%%" % int(result.rate)
-		_text(row, "限定「%s」 %s" % [shade, chance], Rect2(284, y, 278, 39), 21, PEACH)
-	if outcomes.size() == 1:
-		_text(row, "仅继承已解锁的父母品种", Rect2(10, 99, 558, 39), 20, Flat.MUTED)
+			Rect2(56, y, 228, 34), 22).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_text(row, "限定「%s」 %d%%" % [shade, result.rate], Rect2(284, y, 278, 34), 21, PEACH)
+		var misses := int(GameState.coat_misses.get(result.breed, 0))
+		for marker in Genetics.GUARANTEE:
+			_hud.plate(row, Rect2(24 + marker * 37, y + 44, 31, 12), "eda542" if marker < misses else "dfd5bf", 6)
+		var label := "本次生出此品种必得限定色" if int(result.rate) == 100 else "同品种最多再生 %d 只必得" % (Genetics.GUARANTEE - misses)
+		_text(row, label, Rect2(250, y + 32, 312, 32), 19, PEACH if int(result.rate) == 100 else Flat.MUTED)
+		y += 62
 	var low := int(odds.qualities[0])
 	var high := int(odds.qualities[1])
 	var quality := GameState.quality_name(low)
 	if odds.improve:
-		quality += " 90%% · %s 10%%" % GameState.quality_name(low + 1)
+		quality += " %d%% · %s %d%%" % [90 - bonus, GameState.quality_name(low + 1), 10 + bonus]
 	elif low != high:
-		quality += " / %s 各 50%%" % GameState.quality_name(high)
-	_text(row, "品质  " + quality, Rect2(8, 143, 562, 34), 21, GREEN)
-	_text(row, "另有 %d%% 概率出现异瞳，可与限定色同时出现" % odds.eyes, Rect2(10, 177, 558, 33), 20, Flat.MUTED)
+		quality += " %d%% · %s %d%%" % [50 - bonus, GameState.quality_name(high), 50 + bonus]
+	_text(row, "品质  " + quality, Rect2(8, y + 1, 562, 34), 21, GREEN)
+	_text(row, "另有 %d%% 概率出现异瞳，可与限定色同时出现" % odds.eyes, Rect2(10, y + 33, 558, 33), 20, Flat.MUTED)
+	if not boosts.is_empty():
+		_text(row, "照护加成  ·  " + "  ".join(boosts), Rect2(12, y + 65, 554, 32), 20, GREEN)
 
 func _rules() -> void:
 	_ui.panel_start("breed", "遗传规则", "每只小猫保留父母的特点，也有自己的个性。")
 	_ui.add_feature_button("返回配对", _compare.bind(false), false, "back", Flat.MINT)
-	_ui.panel_line("品种只从已解锁的父母品种中抽取。品质从双方各取一半概率，受当前猫舍市场品质上限限制。同品质有 10% 机会提高一级，达到上限时不再提高。")
-	_ui.panel_line("父母各传下一个不同的标签，可指定其中一个。继承的星级最多比小猫品质高一星，其余标签随机生成。")
+	_ui.panel_line("繁育时间由较高的品阶决定。双方饱腹都达到 90 用时减少 10%，亲密都达到 40 再减少 5%。确认后这些加成保持不变，父母在小猫出生前不能上岗。")
+	_ui.panel_line("品种只从已解锁的父母品种中抽取。品质受当前猫舍的市场上限限制。双方同品质时有 10% 机会提高一级，达到上限时不再提高。品质不同时各占一半。")
+	_ui.panel_line("双方亲密都达到 60 或 100，提高一级或继承较高品质的概率分别增加 3 或 8 个百分点。双方亲密都达到 100、心情都达到 90，限定色概率各增加 3 个百分点。")
+	_ui.panel_line("父母各传下一个不同的标签，可指定其中一个。随机继承时，父母共有的标签权重翻倍。继承星级最多比小猫品质高一星，其余标签随机生成。")
 	_ui.panel_line("先确定品种，再抽该品种的限定色。基础 8%，同品种加 8%，双方「擅长繁育」每星加 1%，每位持有对应限定色的父母再加 12%。")
 	_ui.panel_line("同一品种连续 5 只未出限定色，第 6 只必出。其他品种单独累计，取消不计次数。")
 	_ui.panel_line("异瞳独立抽取，基础 3%，父母每有一只异瞳加 7%。限定色和异瞳仅改变外观，均可在图鉴中留念。")
 
-func _confirm() -> void:
+func _confirm(displayed: Dictionary) -> void:
+	var a := GameState.get_cat(_selected[0])
+	var b := GameState.get_cat(_selected[1])
+	if not a.is_empty() and not b.is_empty() and displayed != Genetics.forecast(GameState, a, b):
+		_compare(false)
+		_ui.show_notice("猫咪状态有变化，请确认新的繁育预览")
+		return
 	if GameState.start_breeding(_selected[0], _selected[1], _focus):
 		open(_ui, _capacity)
+		# A double tap on Confirm must not spend an item in the same spot.
+		if is_instance_valid(_boost):
+			_boost.disabled = true
+			_boost.get_tree().create_timer(.35).timeout.connect(_boost.set_disabled.bind(false))
 		_ui.refresh_ui()
 	else:
 		open(_ui, _capacity)
 		_ui.show_notice("请检查猫舍容量和猫咪状态")
+
+func _speed_up() -> void:
+	if not GameState.breed_boosts:
+		_ui.open_action("shop")
+		return
+	if GameState.accelerate_breeding():
+		if GameState.birth_unread:
+			open(_ui, _capacity)
+		else:
+			tick()
+			_ui.show_notice("已缩短 %d 分钟" % Genetics.BOOST_MINUTES)
+		_ui.refresh_ui()
 
 func _cancel() -> void:
 	if GameState.cancel_breeding():
@@ -244,25 +287,54 @@ func _cancel() -> void:
 		_ui.refresh_ui()
 		_ui.show_notice("已取消繁育，猫位已释放")
 
+func _basket() -> void:
+	var kitten := GameState.pending_kitten if not GameState.pending_kitten.is_empty() else GameState.get_cat(GameState.last_kitten_id)
+	var names := PackedStringArray()
+	for parent in kitten.get("parents", []):
+		names.append(parent.name)
+	var title := "有一只小猫在等你" if names.size() < 2 else "%s 的小猫在等你" % "和".join(names)
+	_ui.panel_start("breed", "小猫来啦", title)
+	var row := _row(343)
+	var reveal: Button = _hud.button(row, "RevealArt", Rect2(0, 0, 578, 343), _birth)
+	_hud.plate(reveal, Rect2(126, 6, 326, 326), "ffedcd", 163)
+	var basket: TextureRect = _hud.image(reveal, Flat.icon("market"), Rect2(145, 23, 288, 288))
+	basket.pivot_offset = Vector2(144, 237)
+	_hud.image(reveal, Flat.icon("heart_note"), Rect2(395, 2, 111, 111))
+	_hud.image(reveal, Flat.icon("shine"), Rect2(86, 87, 70, 70))
+	_hud.image(reveal, Flat.icon("shine"), Rect2(428, 241, 48, 48))
+	var sway := basket.create_tween().set_loops()
+	sway.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	sway.tween_property(basket, "rotation", -.065, .24)
+	sway.tween_property(basket, "rotation", .065, .4)
+	sway.tween_property(basket, "rotation", 0.0, .24)
+	sway.tween_interval(.9)
+	_ui.add_feature_button("点开猫篮    ·    看看小猫像谁", _birth, false, "paw", Flat.YELLOW).name = "RevealKitten"
+
 func _birth() -> void:
 	_selected = [-1, -1]
 	_focus = {}
+	var first_look := GameState.reveal_birth()
 	var kitten := GameState.get_cat(GameState.last_kitten_id)
 	if kitten.is_empty():
 		_pick()
 		return
-	if GameState.birth_unread:
-		GameState.birth_unread = false
-		GameState.save_game()
+	if first_look:
 		_ui.refresh_ui()
 	var look := Genetics.appearance(kitten)
-	var nameplate := "%s  ·  %d 阶  ·  %s" % [kitten.breed, kitten.tier, kitten.quality]
+	var nameplate := "%s  ·  %d 阶  ·  %s  ·  吸引力 %s" % [kitten.breed, kitten.tier, kitten.quality, Economy.attraction_text(kitten)]
 	_ui.panel_start("breed", "小猫出生啦", nameplate)
 	var row := _row(345)
-	_hud.plate(row, Rect2(133, 4, 312, 312), "f9e9c8", 156)
+	_hud.plate(row, Rect2(133, 4, 312, 312), "f4e6f6" if look else "f9e9c8", 156)
 	_portrait(row, kitten, Rect2(127, 0, 324, 324))
 	_hud.image(row, Flat.icon("shine"), Rect2(65, 59, 69, 69))
 	_hud.image(row, Flat.icon("heart_note"), Rect2(424, 16, 104, 104))
+	if first_look:
+		var portrait: TextureRect = row.get_node("Portrait")
+		portrait.pivot_offset = Vector2(162, 287)
+		portrait.scale = Vector2(.66, .66)
+		portrait.create_tween().tween_property(portrait, "scale", Vector2.ONE, .52).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+		if look:
+			_celebrate(row)
 	_text(row, look if look else "小奶猫", Rect2(120, 292, 338, 49), 25, "68486d" if look else GREEN).add_theme_stylebox_override("normal", Flat.box("f4e6f6" if look else "dbeee6", 24))
 	var family := _row(192)
 	_hud.plate(family, Rect2(0, 0, 578, 192), "f4eddf", 32)
@@ -276,3 +348,18 @@ func _birth() -> void:
 	_ui.add_feature_button("查看小猫档案", _ui.open_cat_profile.bind(int(kitten.id)), false, "note", Flat.YELLOW)
 	_ui.add_feature_button("查看领养委托", _ui.open_action.bind("adoption"), false, "heart_note", "d9efe3")
 	_ui.add_feature_button("返回繁育室", _pick, false, "back")
+
+func _celebrate(row: Control) -> void:
+	for i in 10:
+		var angle := TAU * i / 10.0
+		var direction := Vector2(cos(angle), sin(angle))
+		var pos := Vector2(268, 149) + direction * Vector2(110, 70)
+		var star: TextureRect = _hud.image(row, Flat.icon("star" if i % 2 else "love"), Rect2(pos, Vector2(42, 42)))
+		star.pivot_offset = Vector2(21, 21)
+		star.scale = Vector2.ZERO
+		var burst := star.create_tween().set_parallel()
+		var delay := .15 + .08 * (i % 3)
+		burst.tween_property(star, "position", pos + direction * Vector2(135, 74), .85).set_delay(delay).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+		burst.tween_property(star, "scale", Vector2.ONE, .26).set_delay(delay)
+		burst.tween_property(star, "modulate:a", 0.0, .35).set_delay(delay + .53)
+		burst.chain().tween_callback(star.queue_free)

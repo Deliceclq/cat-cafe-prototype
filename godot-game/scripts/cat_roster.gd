@@ -544,8 +544,8 @@ func refresh() -> void:
 		_header_attraction.text = "吸引力  %s" % CafeEconomy.attraction_text(GameState.get_cat(_current))
 	else:
 		_header_attraction.text = "吸引力  —"
-	_stock.text = "猫粮   %d 份" % GameState.food_stock
-	_toys.text = "玩具   %d 次" % GameState.toy_uses
+	_stock.text = "猫粮   %d 份" % (GameState.food_stock + GameState.premium_food)
+	_toys.text = "玩具   %d 次" % (GameState.toy_uses + GameState.premium_toys)
 	_empty.visible = count == 0
 	_detail.visible = count > 0
 	_portrait.visible = count > 0
@@ -574,7 +574,8 @@ func refresh() -> void:
 		if current:
 			var details := fields + [cat.tier, cat.quality, cat.trait, cat.satiety, cat.health,
 				cat.mood, cat.bond, cat.get("traits", []), cat.get("trait_ranks", {}), cat.get("attraction_roll", 1.0),
-				cat.get("upgrade_spent", 0), _profile.visible, GameState.food_stock, GameState.toy_uses, CafeEconomy.level(cat)]
+				cat.get("upgrade_spent", 0), _profile.visible, GameState.food_stock, GameState.toy_uses,
+				GameState.premium_food, GameState.premium_toys, CafeEconomy.level(cat)]
 			if _profile.visible:
 				details.append_array([GameState.coins, Regulars.profile(cat)])
 			if _detail.get_meta("fields", []) != details:
@@ -646,6 +647,7 @@ func _draw_selected(cat: Dictionary, states: Array) -> void:
 		_icon(gauge, stat[2], 54, 40, 49)
 		_text(gauge, str(value), Rect2(11, 53, 86, 40), 27)
 		_text(_stats, stat[1], Rect2(x - 54, 844 - CONTENT_Y, 108, 41), 23)
+		_button(_stats, "CareInfo%d" % i, Rect2(x - 66, 730 - CONTENT_Y, 132, 155), _care_info.bind(i))
 	if viewing:
 		_draw_extra(cat, states)
 
@@ -764,8 +766,8 @@ func _trait_tip(tag: String) -> void:
 
 func _draw_extra(cat: Dictionary, states: Array) -> void:
 	_clear(_extra)
-	_detail.get_node("FeedCat/Stock").text = "×%d" % GameState.food_stock
-	_detail.get_node("PlayCat/Stock").text = "×%d" % GameState.toy_uses
+	_detail.get_node("FeedCat/Stock").text = "×%d" % (GameState.food_stock + GameState.premium_food)
+	_detail.get_node("PlayCat/Stock").text = "×%d" % (GameState.toy_uses + GameState.premium_toys)
 	_plate(_extra, Rect2(65, 0, 590, 132), "f7f0e1", 35)
 	_draw_traits(cat)
 	var state_y := 106 if cat.get("traits", []).size() > 3 else 96
@@ -793,7 +795,43 @@ func _draw_extra(cat: Dictionary, states: Array) -> void:
 			line.add_theme_color_override("font_color", Color("80513b"))
 	_draw_upgrade(cat)
 	if lines.is_empty():
-		_text(_extra, "上岗接待客人，有机会收到常客来信", Rect2(60, 539, 600, 54), 22, UI.MUTED)
+		var tip := "互动效率 %d%%   ·   小费 %+d%%   ·   查看照护加成" % [CafeEconomy.efficiency(cat), CafeEconomy.tip_bonus(cat)]
+		var link := _button(_extra, "CareEffects", Rect2(58, 532, 604, 60), _care_info.bind(3))
+		_text(link, tip, Rect2(0, 0, 604, 60), 22, "276454")
+
+func _care_info(index: int) -> void:
+	var cat := GameState.get_cat(_current)
+	if cat.is_empty():
+		return
+	_hide_tip()
+	_feedback.hide()
+	_plate(_tip, Rect2(Vector2.ZERO, VIEW), "382d287c", 0)
+	_plate(_tip, Rect2(58, 216, 604, 848), UI.PAPER, 44)
+	_text(_tip, "%s的照护加成" % str(cat.name).left(7), Rect2(84, 246, 552, 57), 32)
+	_icon(_tip, "close", 610, 267, 48)
+	var bond := int(cat.bond)
+	var notes := [
+		["饱腹 %d   ·   互动效率 %d%%" % [cat.satiety, CafeEconomy.efficiency(cat)], "饱腹 90 以上互动效率 110%，双亲都达到时\n繁育时间缩短 10%。饱腹低于 60 会影响收入。"],
+		["健康 %d   ·   吸引力 %d%%" % [cat.health, 80 if cat.health < 50 else 100], "健康低于 50 时，吸引力降低 20%。\n生病后需先治疗才能回到猫咖。"],
+		["心情 %d   ·   互动小费 %+d%%" % [cat.mood, CafeEconomy.tip_bonus(cat)], "心情 75 起小费增加 15%，90 起增加 30%。\n双亲都达到 90，限定色概率提高 3 个百分点。"],
+		["亲密 %d   ·   基础互动收入 +%d%%" % [bond, CafeEconomy.bond_fee(cat)], ""]
+	]
+	for i in 4:
+		var y := 324 + i * 139
+		_plate(_tip, Rect2(85, y, 550, 128 if i < 3 else 289), "dbefe5" if i == index else "f5eddf", 26)
+		_icon(_tip, STATS[i][2], 126, y + 34, 47)
+		_text(_tip, notes[i][0], Rect2(160, y + 8, 455, 48), 24, "255d50").horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		if i < 3:
+			_text(_tip, notes[i][1], Rect2(97, y + 52, 526, 68), 21, UI.MUTED)
+	var gifts := ["派遣金币 +5%", "双亲达标，繁育时间缩短 5%", "双亲达标，品质提升概率 +3 个百分点",
+		"基础吸引力 +5%", "双亲达标，品质 +8、限定色 +3 个百分点"]
+	for i in gifts.size():
+		var level := (i + 1) * 20
+		var y := 802 + i * 43
+		_plate(_tip, Rect2(102, y, 70, 37), "ffd86b" if bond >= level else "ffffffbb", 18)
+		_text(_tip, str(level), Rect2(102, y, 70, 37), 21)
+		_text(_tip, gifts[i], Rect2(187, y, 440, 37), 20, "236950" if bond >= level else UI.MUTED).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_tip.show()
 
 func _sell_current() -> void:
 	var cat := GameState.get_cat(_current)
@@ -844,22 +882,59 @@ func _upgrade(id: int, level: int) -> void:
 		_tell("金币不足，暂时无法升级")
 	refresh()
 
-func _feed_one() -> void:
+func _choose_supply(food: bool) -> void:
+	var cat := GameState.get_cat(_current)
+	_hide_tip()
+	_feedback.hide()
+	_plate(_tip, Rect2(Vector2.ZERO, VIEW), "382d287c", 0)
+	_plate(_tip, Rect2(68, 429, 584, 422), UI.PAPER, 40)
+	_icon(_tip, "close", 599, 480, 44)
+	var value := int(cat.satiety if food else cat.mood)
+	_text(_tip, ("选择猫粮   ·   饱腹 %d" if food else "选择玩具   ·   心情 %d") % value, Rect2(96, 453, 510, 58), 30)
+	for i in 2:
+		var stock: int = [GameState.food_stock, GameState.premium_food][i] if food else [GameState.toy_uses, GameState.premium_toys][i]
+		var title: String = ["普通猫粮", "高级猫粮"][i] if food else ["普通玩具", "高级玩具"][i]
+		var after := mini(100, value + (20 if food else 12) * (1 + i))
+		var choice := _button(_tip, "UseSupply%d" % i, Rect2(98, 534 + i * 145, 524, 126), _use_supply.bind(food, i == 1))
+		choice.disabled = stock == 0
+		_plate(choice, Rect2(0, 0, 524, 126), "efe8d9" if not stock else ("fff0c7" if i == 0 else "dbefe5"), 26)
+		_icon(choice, ("bowl" if food else "wand") if not i else ("fish" if food else "yarn"), 58, 61, 78)
+		_text(choice, "%s ×%d     %d → %d" % [title, stock, value, after], Rect2(107, 10, 401, 60), 25)
+		_plate(choice, Rect2(124, 77, 360, 18), UI.PAPER, 9)
+		if after > 0:
+			_plate(choice, Rect2(124, 77, 3.6 * after, 18), "54ac8b", 9)
+		if value > 0:
+			_plate(choice, Rect2(124, 77, 3.6 * value, 18), "f0b854", 9)
+	_tip.show()
+
+func _use_supply(food: bool, premium: bool) -> void:
+	_hide_tip()
+	if food:
+		_feed_one(true, premium)
+	else:
+		_play(true, premium)
+
+func _feed_one(chosen := false, premium := false) -> void:
 	var cat := GameState.get_cat(_current)
 	if cat.is_empty():
 		return
 	var before := cat.duplicate()
 	if int(cat.satiety) >= 100:
 		_tell("%s 已经吃饱啦" % cat.name)
-	elif GameState.feed(_current):
-		_after_care("剩余猫粮 %d 份" % GameState.food_stock, before)
+	elif not chosen and GameState.premium_food > 0:
+		_choose_supply(true)
+	elif GameState.feed(_current, 20, premium):
+		_after_care("剩余猫粮 %d 份" % (GameState.food_stock + GameState.premium_food), before)
 	else:
 		_tell("猫粮不足，请前往商店补充")
 
-func _play() -> void:
+func _play(chosen := false, premium := false) -> void:
+	if not chosen and GameState.premium_toys > 0:
+		_choose_supply(false)
+		return
 	var before := GameState.get_cat(_current).duplicate()
-	if GameState.play(_current):
-		_after_care("玩具剩余 %d 次" % GameState.toy_uses, before)
+	if GameState.play(_current, premium):
+		_after_care("玩具剩余 %d 次" % (GameState.toy_uses + GameState.premium_toys), before)
 	else:
 		_tell("玩具次数不足，请前往商店补充")
 
@@ -891,14 +966,14 @@ static func feed_all() -> String:
 		return "还没有可以喂食的猫咪"
 	if hungry.is_empty():
 		return "猫咪都吃饱啦"
-	if GameState.food_stock <= 0:
+	if GameState.food_stock + GameState.premium_food <= 0:
 		return "猫粮不足，请前往商店补充"
 	var fed := 0
 	for cat in hungry:
-		if GameState.food_stock <= 0:
+		if GameState.food_stock + GameState.premium_food <= 0:
 			break
-		if GameState.feed(int(cat.id)):
+		if GameState.feed(int(cat.id), 20, GameState.food_stock <= 0):
 			fed += 1
 	if fed < hungry.size():
 		return "猫粮不足，已喂食 %d 只，还有 %d 只未喂" % [fed, hungry.size()-fed]
-	return "已喂食 %d 只猫咪，剩余猫粮 %d 份" % [fed, GameState.food_stock]
+	return "已喂食 %d 只猫咪，剩余猫粮 %d 份" % [fed, GameState.food_stock + GameState.premium_food]

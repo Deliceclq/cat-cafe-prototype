@@ -155,6 +155,59 @@ func _check_trait_chips(roster: Control, profile: Control, cat: Dictionary) -> v
 	roster.refresh()
 
 
+func _check_care_effects(roster: Control, profile: Control, cat: Dictionary) -> void:
+	var tip := roster.get_node("CloseTraitTip") as Button
+	var cash := GameState.coins
+	var titles := ["饱腹 %d   ·   互动效率 %d%%" % [cat.satiety, CafeEconomy.efficiency(cat)],
+		"健康 %d   ·   吸引力 100%%" % cat.health,
+		"心情 %d   ·   互动小费 %+d%%" % [cat.mood, CafeEconomy.tip_bonus(cat)],
+		"亲密 %d   ·   基础互动收入 +%d%%" % [cat.bond, CafeEconomy.bond_fee(cat)]]
+	for i in 4:
+		await _press(profile.find_child("CareInfo%d" % i, true, false), "Inspect care gauge %d" % i)
+		var captions := tip.find_children("*", "Label", true, false).map(func(node): return node.text)
+		_check(tip.visible and captions.has(titles[i]) and captions.has("派遣金币 +5%")
+			and captions.has("基础吸引力 +5%"), "Show the current care value, effects and bond milestones")
+		await _press(tip, "Dismiss care effects")
+	await _press(profile.find_child("CareEffects", true, false), "Open care effects from the profile footer")
+	_check(tip.visible and GameState.coins == cash and CafeEconomy.level(cat) == 1,
+		"Inspecting the care footer never upgrades the cat")
+	await _press(tip, "Close care effects from the footer")
+
+
+func _check_supplies(roster: Control, cat: Dictionary) -> void:
+	cat.satiety = 50
+	cat.mood = 45
+	GameState.premium_food = 1
+	GameState.premium_toys = 1
+	GameState.toy_uses = 0
+	roster.refresh()
+	var tip := roster.get_node("CloseTraitTip") as Button
+	var food := GameState.food_stock
+	var meals := int(GameState.tasks.daily_feed)
+	var plays := int(GameState.tasks.daily_play)
+	await _press(roster.find_child("FeedCat", true, false), "Choose between regular and premium food")
+	var captions := tip.find_children("*", "Label", true, false).map(func(node): return node.text)
+	_check(tip.visible and captions.any(func(line): return "50 → 70" in line)
+		and captions.any(func(line): return "50 → 90" in line), "Preview both meals before consuming one")
+	await _touch(Vector2(49, 290), true)
+	await _touch(Vector2(49, 290), false)
+	await _settle()
+	_check(not tip.visible and GameState.premium_food == 1 and GameState.food_stock == food and cat.satiety == 50,
+		"Dismiss the chooser without consuming a meal")
+	await _press(roster.find_child("FeedCat", true, false), "Reopen the food chooser")
+	await _press(tip.get_node("UseSupply1"), "Serve premium food")
+	_check(not tip.visible and GameState.premium_food == 0 and GameState.food_stock == food
+		and GameState.tasks.daily_feed == meals + 1 and cat.satiety == 90 and CafeEconomy.efficiency(cat) == 110,
+		"Spend just the chosen meal, gain 40 satiety and count one meal")
+	await _press(roster.find_child("PlayCat", true, false), "Choose a premium toy")
+	captions = tip.find_children("*", "Label", true, false).map(func(node): return node.text)
+	_check(tip.visible and tip.get_node("UseSupply0").disabled and captions.any(func(line): return "48 → 72" in line),
+		"Preview the premium toy and disable empty regular stock")
+	await _press(tip.get_node("UseSupply1"), "Use the premium toy")
+	_check(not tip.visible and GameState.premium_toys == 0 and GameState.toy_uses == 0
+		and GameState.tasks.daily_play == plays + 1 and cat.mood == 72, "Spend one premium toy use for 24 mood")
+
+
 func _run() -> void:
 	# Use non-sequential IDs and names that don't appear in the sample artwork.
 	GameState.cats.assign([
@@ -232,6 +285,7 @@ func _run() -> void:
 		return
 	_check(_has_coat(profile, "orange"), "Keep the orange cat in its profile")
 	await _check_trait_chips(roster, profile, selected)
+	await _check_care_effects(roster, profile, selected)
 	_check_attraction(profile, selected)
 	var next_value := CafeEconomy.attraction_text(selected, 1)
 	var fee := CafeEconomy.interaction_fee(selected)
@@ -361,6 +415,7 @@ func _run() -> void:
 	if not await _press(roster.find_child("FeedCat", true, false), "Feed when five points short of full"):
 		return
 	_check("饱腹 +5" in roster.find_child("CareFeedback", true, false).text and GameState.get_cat(108).satiety == 100, "Show capped gains")
+	await _check_supplies(roster, GameState.get_cat(108))
 
 	GameState.cats.assign([GameState.get_cat(108)])
 	roster.refresh()
@@ -438,7 +493,7 @@ func _expanded_breeds(main) -> void:
 	if not _check(GameState.start_breeding(20, 21), "New breeds can start breeding"):
 		return
 	GameState.breeding.finish = 0
-	_check(GameState.process_breeding() and GameState.cats.back().breed in ["临清狮子猫", "孟加拉豹猫"],
+	_check(GameState.process_breeding() and GameState.reveal_birth() and GameState.cats.back().breed in ["临清狮子猫", "孟加拉豹猫"],
 		"A kitten inherits a parent's breed")
 	var kitten: Dictionary = GameState.cats.back()
 	_check(kitten.tier == GameState.breed_tier(kitten.breed), "Kitten tier follows the chosen breed")
@@ -555,7 +610,7 @@ func _capacity_rules(main) -> void:
 	_check(GameState.free_cat_spaces() == 0 and GameState.cats.size() == 3 and not GameState.buy_market_cat(0)
 		and GameState.coins == 5000 and not GameState.tasks.has("stray_day"), "Reserved kitten space blocks purchase and adoption after reload")
 	GameState.breeding.finish = 0
-	_check(GameState.process_breeding() and GameState.cats.back().breed == "英短" and GameState.cats.size() == 4
+	_check(GameState.process_breeding() and GameState.reveal_birth() and GameState.cats.back().breed == "英短" and GameState.cats.size() == 4
 		and not GameState.start_breeding(1, 2), "A gifted cat cannot pass a locked breed or exceed capacity")
 	GameState.cats.append(GameState.make_cat(5, "老猫", "暹罗", "稀有", 1, "亲人"))
 	GameState.market_cats.assign([{"id": 44, "name": "小黑", "breed": "奶牛猫", "tier": 1, "quality": 1, "price": 180}])

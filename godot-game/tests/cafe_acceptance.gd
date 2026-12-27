@@ -63,11 +63,13 @@ func _run() -> void:
 		preload("res://tests/breeding_rules.gd").run(check)
 		preload("res://tests/adoption_rules.gd").run(check)
 		preload("res://tests/regular_rules.gd").run(check)
+		preload("res://tests/tasks_rules.gd").run(check)
 		_roster_rules()
 		_economy_rules()
 		_expansion_rules()
 		_interaction_rules()
 		_run_rules()
+		_return_rules()
 		_seed_restart()
 	for state in stores:
 		state.free()
@@ -443,6 +445,61 @@ func _run_rules() -> void:
 	queue_service.tick(.25)
 	check(queue_service.daily["served"] == 0 and queue_service.daily.cats.is_empty() and queue_service.totals == before_day, "daily totals reset at day boundary while lifetime totals remain")
 
+func _return_rules() -> void:
+	var rested := fresh()
+	rested.offline_care(599)
+	check(rested.cats[0].satiety == 70 and rested.cats[0].mood == 72, "short absences retain fractional care intervals")
+	rested.offline_care(301)
+	check(rested.cats[0].satiety == 69 and rested.cats[0].mood == 71, "offline hunger and mood use separate 10 and 15 minute clocks")
+	rested.cats[1].satiety = 5
+	rested.cats[1].mood = 8
+	rested.offline_care(43200)
+	check(rested.cats[0].satiety == 30 and rested.cats[0].mood == 40 and not rested.cats[0].sick,
+		"overnight care has floors and cannot cause illness")
+	check(rested.cats[1].satiety == 5 and rested.cats[1].mood == 8, "the floors do not restore existing low needs")
+	for row in [[100,110,30],[90,110,30],[75,100,15],[60,100,0],[50,90,0],[30,90,-10],[1,75,-25],[0,60,-25]]:
+		var cat := {"mood":row[0], "satiety":row[0]}
+		check(Economy.efficiency(cat) == row[1] and Economy.tip_bonus(cat) == row[2], "care brackets at %d" % row[0])
+	var state := fresh()
+	state.cafe_level = 4
+	for id in [3, 4, 5]:
+		state.cats.append(state.make_cat(id, "布丁%d" % id, "英短", "良好", 1, "亲人"))
+		state.cafe_slots.append(id)
+	state.last_saved_at = 100000
+	var copy := fresh()
+	copy.cafe_level = state.cafe_level
+	copy.cats = state.cats.duplicate(true)
+	copy.cafe_slots.assign(state.cafe_slots)
+	copy.last_saved_at = state.last_saved_at
+	var direct := Service.new(state)
+	var full := direct.start(101800)
+	var staged := Service.new(copy)
+	var report := staged.start(101800, true)
+	check(staged.settling_offline and report.is_empty() and staged.settlement_percent() == 0, "long returns defer simulation until the scene has drawn")
+	var frames := 0
+	while staged.settling_offline and frames < 100:
+		report = staged.advance_settlement(1)
+		frames += 1
+	check(frames > 1 and full == report and state.cafe_pending == copy.cafe_pending and state.cats == copy.cats,
+		"splitting a return into short frames preserves the complete report, income and cats")
+	check(report.letters == 3 and copy.events.size() == 3 and copy.events.all(func(event): return event.status == "待处理"),
+		"an extended absence queues at most three real letters without answering them")
+	check(report.star.fees == staged.cat_stats(report.star.id).fees and report.star.visits > 0 and report.star.rating > 0,
+		"the star uses actual completed interactions during this absence")
+	var income: int = copy.cafe_pending
+	check(staged.resume(101800).is_empty() and staged.advance_settlement().is_empty() and copy.cafe_pending == income,
+		"a repeated resume at the same time cannot add pending revenue")
+	var cross := fresh()
+	var offset := int(Time.get_time_zone_from_system().bias) * 60
+	var midnight := 172800
+	cross.last_daily_reset = midnight + offset
+	cross.last_weekly_reset = midnight + offset - 86400
+	cross.last_saved_at = midnight - 300
+	var late := Service.new(cross)
+	var overnight := late.start(midnight + 300)
+	check(cross.tasks.daily_serve == late.daily.served and cross.tasks.weekly_serve == overnight.served
+		and cross.tasks.daily_serve < cross.tasks.weekly_serve, "overnight guests count in the correct task periods")
+
 func _tap(control: Control) -> void:
 	var position := control.get_global_rect().get_center()
 	var down := InputEventScreenTouch.new()
@@ -496,6 +553,8 @@ func _restart_and_ui() -> void:
 	var close: Button = main.feature_panel.find_child("CloseFeature", true, false)
 	var service = main.cafe_service
 	await _tap(main.login_panel.find_children("*", "Button", true, false)[0])
+	check(main._page == "return" and actions.has_node("WelcomeCollect"), "login shows the return receipt with a collect button")
+	await _tap(close)
 	check(main.top_hud.buttons.report.get_node("Hint").is_visible_in_tree(), "an unread offline report lights up the cafe shortcut after login")
 	await _tap(main.top_hud.buttons.report)
 	check(main._page == "report" and main.feature_panel.visible, "the report shortcut opens the offline report")
@@ -554,6 +613,43 @@ func _restart_and_ui() -> void:
 	await _tap(buttons.shift)
 	await _tap(actions.get_node("CafeSlot0"))
 	check(not state.get_cat(1)["at_cafe"] and not service.cat_actors.has(1), "visible cat removal releases its scene actor")
+	service.clock = Time.get_unix_time_from_system() - 900
+	state.cafe_operation.last_settled_at = service.clock
+	main._process(900.0)
+	check(service.settling_offline and main._settling.visible, "return progress covers the active panel until the receipt is ready")
+	while service.settling_offline:
+		main._process(.01)
+	for frame in 3:
+		await get_tree().process_frame
+	check(main._page == "shift" and state.cafe_pending > 0, "resuming does not dismiss an active player choice")
+	await _tap(close)
+	main._process(0.0)
+	check(main._page == "return" and int(state.cafe_operation.last_report.away_seconds) == 900,
+		"a suspended browser gets one deferred report for the time not simulated")
+	var due: int = state.cafe_pending
+	for frame in 4:
+		await get_tree().process_frame
+	var receipt := actions.get_node("WelcomeCollect") as Button
+	await _tap(receipt)
+	await _tap(receipt)
+	check(receipt.disabled and state.coins == coins + pending + due and state.cafe_pending == 0, "the receipt can credit the wallet only once")
+	await _tap(close)
+	main._process(.25)
+	check(not main.feature_panel.visible and state.cafe_pending == 0, "closing a receipt does not repeat the settlement")
+	state.start_dispatch_team([1, 2], 1, 30)
+	for job in state.dispatches:
+		job.finish = 0
+	var wallet: int = state.coins
+	service.clock = Time.get_unix_time_from_system() - 160
+	state.cafe_operation.last_settled_at = service.clock
+	main._process(.1)
+	for frame in 4:
+		await get_tree().process_frame
+	var credited: int = state.coins
+	check(credited > wallet and actions.has_node("WelcomeTrips") and state.cafe_pending > 0, "trips credit the wallet independently of cafe earnings")
+	await _tap(actions.get_node("WelcomeTrips"))
+	check(main.feature_title.text == "派遣收获" and state.coins == credited and state.process_dispatches() == 0,
+		"opening a returned crew's breakdown from the cafe cannot pay the crew twice")
 	main.queue_free()
 
 func _seed_recovery() -> void:

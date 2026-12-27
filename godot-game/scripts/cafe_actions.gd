@@ -88,9 +88,9 @@ func _shift(main, slot := -1) -> void:
 			var treat := GameState.can_treat_for_cafe(cat)
 			var action := "上岗" if reason.is_empty() else reason
 			if treat:
-				action = "免费治疗并上岗"
+				action = "加速上岗 ×1"
 			elif reason == "生病":
-				action = "生病 · 治疗室已满"
+				action = "生病 · 请送治" if GameState.treatment_boosts <= 0 else "生病 · 床位已满"
 			var label := "%s  Lv.%d  ·  %d阶%s  ·  %s\n吸引力 %s    ·    互动 %d 金币/次" % [
 				cat.name, Economy.level(cat), cat.tier, cat.quality, action, Economy.attraction_text(cat), Economy.interaction_fee(cat)]
 			var choose: Button = main.add_feature_button(label, _assign.bind(main, slot, int(cat.id), treat),
@@ -111,16 +111,16 @@ func _shift(main, slot := -1) -> void:
 	for cat in main.cafe_service.active_cats():
 		if int(cat.satiety) < 15:
 			main.add_feature_button("喂食%s  ·  消耗 1 份猫粮" % cat.name, _feed.bind(main, int(cat.id)),
-				GameState.food_stock < 1, "bowl", Flat.YELLOW).name = "CafeFeed%d" % cat.id
+				GameState.food_stock + GameState.premium_food < 1, "bowl", Flat.YELLOW).name = "CafeFeed%d" % cat.id
 	if GameState.room_cleanliness < 20:
 		var cost := GameState.cleaning_cost()
 		main.add_feature_button("清洁房间  ·  %d 金币" % cost, _clean.bind(main),
 			GameState.coins < cost, "clean", Flat.MINT).name = "CafeClean"
-	main.panel_line("在档案升级可提升吸引力，每级互动多赚 1 金币。\n撤下全部猫咪后，猫咖会停止接待。")
+	main.panel_line("饱腹影响互动收入，心情影响小费。\n点猫咪档案的状态圆环查看加成。")
 
 func _feed(main, id: int) -> void:
 	var cat := GameState.get_cat(id)
-	if cat.get("at_cafe", false) and GameState.feed(id):
+	if cat.get("at_cafe", false) and GameState.feed(id, 20, GameState.food_stock <= 0):
 		main.show_notice("%s 的饱腹度已恢复至 %d" % [cat.name, cat.satiety])
 	main.refresh_ui()
 	_shift(main)
@@ -218,8 +218,13 @@ func _report(main) -> void:
 		main.panel_line("离开满一分钟后再回来，可查看离线收益。")
 	else:
 		main.panel_line("上次离线 %d 分钟  ·  接待 %d 人  ·  收入 %d 金币\n其中互动 %d 金币    小费 %d 金币" % [
-			int(report.get("seconds", 0))/60, report.get("served", 0), report.get("income", 0),
+			int(report.get("away_seconds", report.get("seconds", 0)))/60, report.get("served", 0), report.get("income", 0),
 			report.get("fees", 0), report.get("tips", 0)])
+		var star: Dictionary = report.get("star", {})
+		if not star.is_empty():
+			main.panel_line("营业之星  ·  %s   互动 %d 次，赚取 %d 金币" % [star.name, star.visits, star.fees])
+		if int(report.get("regular_tips", 0)) > 0:
+			main.panel_line("其中常客指名小费 %d 金币" % report.regular_tips)
 		if report.get("capped", false):
 			main.panel_line("本次已结算 12 小时，达到离线收益上限。")
 	_cat_report = main.panel_line(_cat_breakdown(main.cafe_service))
@@ -262,7 +267,7 @@ func _manage(main) -> void:
 			main.add_feature_button("查看营业阵容", open.bind("shift", main), false, "shift")
 		else:
 			var treat := GameState.can_treat_for_cafe(cat)
-			var label := "免费治疗%s并上岗" % cat.name if treat else "安排%s上岗" % cat.name
+			var label := "治疗%s并上岗 · 加速 ×1" % cat.name if treat else "安排%s上岗" % cat.name
 			label += "\nLv.%d   ·   吸引力 %s" % [Economy.level(cat), Economy.attraction_text(cat)]
 			var quick_shift: Button = main.add_feature_button(label, _assign.bind(main, GameState.cafe_slots.find(-1), int(cat.id), treat),
 				false, "", Flat.SOFT, Roster.coat_for(cat))

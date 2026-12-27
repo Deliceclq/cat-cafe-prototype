@@ -273,8 +273,8 @@ func _refresh_shift_action(is_open: bool) -> void:
 		shift_message.text = "猫咪暂时都在忙，稍后再来安排吧。"
 		shift_button.text = "查看猫咪状态"
 	elif shift_treatment:
-		shift_message.text = "%s正在治疗，免费加速即可上岗。" % cat.name if cat.get("treatment", false) else "猫咪生病了，治疗后才能接待客人。"
-		shift_button.text = "免费治疗%s并上岗" % cat.name
+		shift_message.text = "%s正在治疗，使用加速即可上岗。" % cat.name if cat.get("treatment", false) else "猫咪生病了，治疗后才能接待客人。"
+		shift_button.text = "治疗%s并上岗 · 加速 ×1" % cat.name
 	else:
 		shift_message.text = "安排一只猫咪，客人就会自动进店。" if is_open else "安排好猫咪后，点击右上角「开始营业」。"
 		shift_button.text = "安排%s上岗" % cat.name
@@ -399,14 +399,14 @@ func _action(text: String, action: Callable, node_name: String, fill := Flat.MIN
 
 func show_assignment(slot: int) -> void:
 	_open("安排营业猫咪", Flat.icon("shift"))
-	_line("猫咪上岗后会主动接近客人。免费治疗会使用治疗室的加速功能，康复后立即上岗。")
+	_line("猫咪上岗后会主动接近客人。立即康复并上岗会消耗 1 份治疗加速。")
 	for cat in service.store.cats:
 		var id := int(cat["id"])
 		var reason: String = "已上岗" if cat.at_cafe else service.store.cat_unavailable_reason(cat)
 		var treat: bool = service.store.can_treat_for_cafe(cat)
 		var action := "上岗" if reason.is_empty() else reason
 		if treat:
-			action = "%s · 免费治疗并上岗" % reason
+			action = "%s · 加速上岗 ×1" % reason
 		elif reason == "生病":
 			action = "生病 · 治疗室已满"
 		var node := _action("%s · %s · %s" % [cat.name, cat.quality, action], _assign.bind(id, slot, treat), "CafeAssign%d" % id)

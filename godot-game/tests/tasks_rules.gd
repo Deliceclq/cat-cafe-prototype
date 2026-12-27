@@ -1,0 +1,64 @@
+extends RefCounted
+## The acceptance runner uses a private user:// save for the restart checks.
+
+const State = preload("res://scripts/game_state.gd")
+const Tasks = preload("res://scripts/tasks.gd")
+
+static func run(check: Callable) -> void:
+	var store := State.new()
+	var sunday := {"year": 2026, "month": 12, "day": 27, "weekday": Time.WEEKDAY_SUNDAY}
+	var monday := {"year": 2026, "month": 12, "day": 28, "weekday": Time.WEEKDAY_MONDAY}
+	var friday := {"year": 2027, "month": 1, "day": 1, "weekday": Time.WEEKDAY_FRIDAY}
+	store.house_level = 2
+	store.tasks = {"daily_feed": 4, "daily_play": 1, "weekly_collect": 800, "market_day": "2026-12-27"}
+	Tasks.roll(store, sunday)
+	var day := Tasks.keys(store.tasks, false)
+	var unique := {}
+	for key in day:
+		unique[key] = true
+	check.call(day.size() == 5 and unique.size() == 5 and day[0] == "daily_feed",
+		"Five distinct daily goals include a care activity")
+	check.call(store.tasks.daily_feed == 4 and store.tasks.weekly_collect == 800 and not Tasks.ready(store.tasks, false),
+		"Keep the legacy counters on the first board without granting unearned rewards")
+	var peer := State.new()
+	Tasks.roll(peer, sunday)
+	check.call(day == Tasks.keys(peer.tasks, false), "A local date produces a stable daily board")
+	peer.free()
+	var food := store.food_stock
+	store.tasks.daily_feed += 1
+	check.call(Tasks.ready(store.tasks, false) and Tasks.claim(store, "daily_feed") and not Tasks.claim(store, "daily_feed")
+		and store.food_stock == food + 3 and store.reputation == 1 and not Tasks.ready(store.tasks, false),
+		"Claim the daily meal reward and its reputation exactly once")
+	for key in Tasks.DAILY:
+		if key not in day:
+			store.tasks[key] = 500
+			check.call(not Tasks.claim(store, key), "Cannot claim an unlisted daily goal")
+			break
+	Tasks.count(store.tasks, "dispatch", 2)
+	Tasks.count(store.tasks, "breed")
+	Tasks.count(store.tasks, "serve", 120)
+	check.call(store.tasks.weekly_dispatch == 2 and store.tasks.weekly_breed == 1 and store.tasks.weekly_serve == 120,
+		"Count teams, births and guests toward weekly goals before opening the panel")
+	store.house_level = 4
+	check.call(not Tasks.roll(store, sunday) and Tasks.target(store.tasks, "weekly_collect") == 70000,
+		"An upgrade cannot move an existing weekly target")
+	Tasks.roll(store, monday)
+	check.call(store.tasks.daily_feed == 0 and not store.tasks.has("daily_feed_claimed")
+		and store.tasks.weekly_dispatch == 0 and store.tasks.weekly_collect == 0 and store.tasks.market_day == "2026-12-27",
+		"Monday resets both task periods without modifying the independent market schedule")
+	check.call(Tasks.target(store.tasks, "weekly_dispatch") == 21 and Tasks.target(store.tasks, "weekly_serve") == 3000,
+		"Lock the new week's targets to the new cattery level")
+	Tasks.count(store.tasks, "breed", 13)
+	var before := store.breed_boosts
+	check.call(Tasks.ready(store.tasks, true) and Tasks.claim(store, "weekly_breed") and store.breed_boosts == before + 4
+		and store.reputation == 4, "Weekly item rewards and reputation reach the player's inventory")
+	var restored := State.new()
+	check.call(restored.load_game() and not Tasks.roll(restored, monday) and not Tasks.claim(restored, "weekly_breed")
+		and restored.breed_boosts == before + 4, "Reloading does not reroll a board or pay twice")
+	restored.house_level = 6
+	Tasks.roll(restored, friday)
+	check.call(restored.tasks.daily_breed == 0 and restored.tasks.weekly_breed == 13
+		and restored.tasks.weekly_breed_claimed and Tasks.target(restored.tasks, "weekly_breed") == 13,
+		"The new calendar year is not a weekly reset until Monday")
+	restored.free()
+	store.free()

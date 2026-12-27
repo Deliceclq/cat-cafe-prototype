@@ -5,6 +5,8 @@ const Flat = preload("res://scripts/flat_ui.gd")
 const Roster = preload("res://scripts/cat_roster.gd")
 const Economy = preload("res://scripts/cafe_economy.gd")
 const Dispatch = preload("res://scripts/dispatch.gd")
+const TRIP_ICONS := ["leaf", "camera", "star"]
+const TRIP_COLORS := ["ffedc3", "d5eddf", "dcedf3"]
 const Nursery = preload("res://scripts/breeding_view.gd")
 const RESCUE_NAMES := [
 	"蓝莓", "云朵", "小麦", "花卷", "可可", "芝麻", "松果", "桃酥",
@@ -43,6 +45,8 @@ func _countdown(text: String, finish: float) -> void:
 
 func _remaining(text: String, finish: float) -> String:
 	var seconds := maxi(0, ceili(finish - Time.get_unix_time_from_system()))
+	if seconds >= 3600:
+		return "%s   ·   %d:%02d:%02d" % [text, seconds / 3600, seconds % 3600 / 60, seconds % 60]
 	return "%s   ·   %02d:%02d" % [text, floori(seconds / 60.0), seconds % 60]
 
 func tick() -> void:
@@ -67,7 +71,8 @@ func _clinic() -> void:
 	for job in GameState.treatment_slots:
 		var id := int(job.cat_id)
 		_countdown("%s 正在治疗" % _cat_name(id), float(job.finish))
-		_ui.add_feature_button("免费加速  ·  %s" % _cat_name(id), _boost.bind(id), false, "health", Flat.MINT)
+		var label := "立即康复  ·  消耗 1 份加速  ·  持有 %d" % GameState.treatment_boosts if GameState.treatment_boosts else "去商店补充治疗加速"
+		_ui.add_feature_button(label, _boost.bind(id), false, "health", Flat.MINT)
 	var waiting := 0
 	for cat in GameState.cats:
 		if cat.sick and not cat.get("treatment", false):
@@ -88,6 +93,9 @@ func _treat(id: int) -> void:
 	_done("clinic", "%s 已入住治疗室" % _cat_name(id) if started else "暂时无法送治")
 
 func _boost(id: int) -> void:
+	if GameState.treatment_boosts <= 0:
+		_ui.open_action("shop")
+		return
 	if GameState.use_treatment_boost(id):
 		GameState.process_treatments()
 		_done("clinic", "%s 已恢复健康" % _cat_name(id))
@@ -100,31 +108,68 @@ func _active_route(line: int) -> Array:
 
 func _dispatch() -> void:
 	_timers.clear()
-	_ui.panel_start("dispatch", "派遣任务", "每队 1 至 3 只，出发扣饱腹，完成自动入账。\n派遣不影响营业、繁育和治疗，期间不能出售。")
+	_ui.panel_start("dispatch", "派遣任务", "每队 1 至 3 只   ·   5 分钟至 8 小时可选\n派遣不影响营业、繁育和治疗，期间不能出售。")
 	for line in Dispatch.ROUTES.size():
 		var route: Dictionary = Dispatch.ROUTES[line]
 		var jobs := _active_route(line)
 		if jobs.is_empty():
-			var label := "%s  ·  %d 分钟  ·  饱腹 −%d\n%s" % [route.name, route.minutes, route.cost, Dispatch.reward_text([route])]
+			var label := "%s   ·   选择时长与猫咪\n每只 5 分钟   %s" % [route.name, Dispatch.reward_text([route])]
 			_ui.add_feature_button(label, _choose.bind(line, []), false,
-				["leaf", "camera", "star"][line], ["ffedc3", "d5eddf", "dcedf3"][line])
+				TRIP_ICONS[line], TRIP_COLORS[line])
 			continue
 		var names := PackedStringArray()
 		var finish := 0.0
 		for job in jobs:
 			names.append(_cat_name(int(job.cat_id)))
 			finish = maxf(finish, float(job.finish))
-		_countdown("%s  ·  %s" % [route.name, "、".join(names)], finish)
-		_ui.panel_line("预计  " + Dispatch.reward_text(jobs))
-	if not GameState.last_dispatch_reward.is_empty():
-		_ui.panel_line("上次带回  " + GameState.last_dispatch_reward)
+		var row := _trip_card(line, "、".join(names), "预计   " + Dispatch.reward_text(jobs))
+		var clock: Label = _ui.top_hud.text(row, _remaining("还剩", finish), Rect2(322, 12, 238, 40), 22, "945132")
+		_timers.append({"label": clock, "text": "还剩", "finish": finish})
+	if not GameState.dispatch_history.is_empty():
+		_ui.add_feature_button("查看各队上次带回的奖励   ·   已入账", _history, false, "bag", Flat.MINT).name = "TripHistory"
 
-func _trip_reward(line: int, selected: Array) -> String:
+func _trip_card(line: int, names: String, rewards: String) -> Control:
+	var row := Control.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.custom_minimum_size = Vector2(578, 144)
+	row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_ui.feature_actions.add_child(row)
+	var hud = _ui.top_hud
+	hud.plate(row, Rect2(Vector2.ZERO, row.custom_minimum_size), TRIP_COLORS[line], 30)
+	hud.plate(row, Rect2(14, 25, 94, 94), Flat.PAPER, 47)
+	hud.image(row, Flat.icon(TRIP_ICONS[line]), Rect2(23, 34, 76, 76))
+	hud.text(row, Dispatch.ROUTES[line].name, Rect2(125, 12, 188, 40), 26).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var cats: Label = hud.text(row, names, Rect2(125, 53, 432, 37), 22, Flat.MUTED)
+	cats.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	cats.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	hud.text(row, rewards, Rect2(125, 91, 432, 42), 22, "266552").horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	return row
+
+func show_history(main) -> void:
+	_ui = main
+	_history()
+
+func _history() -> void:
+	_timers.clear()
+	_ui.panel_start("dispatch", "派遣收获", "每条路线保留最近一次结果，奖励已自动入账。")
+	for line in Dispatch.ROUTES.size():
+		var result: Dictionary = GameState.dispatch_history.get(str(line), {})
+		if result.is_empty():
+			continue
+		var row := _trip_card(line, result.names, Dispatch.reward_text([result]))
+		if int(result.minutes) > 0:
+			_ui.top_hud.text(row, Dispatch.duration_label(int(result.minutes)), Rect2(237, 12, 89, 40), 19, Flat.MUTED)
+		if not result.extra.is_empty():
+			_ui.top_hud.plate(row, Rect2(336, 10, 226, 46), Flat.PAPER, 23)
+			_ui.top_hud.text(row, "额外  " + result.extra, Rect2(336, 10, 226, 46), 21, "a4492d")
+	_ui.add_feature_button("返回路线列表", _dispatch, false, "back", Flat.MINT)
+
+func _trip_reward(line: int, selected: Array, minutes: int) -> String:
 	var jobs := []
 	for id in selected:
 		var cat := GameState.get_cat(int(id))
 		if not cat.is_empty():
-			jobs.append(Dispatch.quote(cat, line))
+			jobs.append(Dispatch.quote(cat, line, minutes))
 	return Dispatch.reward_text(jobs)
 
 func _trip_slots(selected: Array) -> void:
@@ -143,18 +188,46 @@ func _trip_slots(selected: Array) -> void:
 		var name: Label = _ui.top_hud.text(card, cat.get("name", "空位"), Rect2(72, 7, 98, 62), 22, Flat.MUTED)
 		name.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 
-func _choose(line: int, selected: Array) -> void:
+func _duration_picker(line: int, selected: Array, current: int) -> void:
+	var row := Control.new()
+	row.name = "TripDurations"
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.custom_minimum_size = Vector2(578, 91)
+	row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	_ui.feature_actions.add_child(row)
+	var x := 0
+	for minutes in Dispatch.DURATIONS:
+		var active: bool = minutes == current
+		var action: Button = _ui.top_hud.button(row, "Minutes%d" % minutes, Rect2(x, 0, 110, 91),
+			_set_duration.bind(line, selected, minutes))
+		_ui.top_hud.plate(action, Rect2(0, 0, 110, 91), Flat.MINT if active else Flat.SOFT, 26)
+		_ui.top_hud.text(action, Dispatch.duration_label(minutes), Rect2(0, 8, 110, 38), 23)
+		_ui.top_hud.text(action, "金币 ×%d" % Dispatch.DURATIONS[minutes].coins, Rect2(0, 45, 110, 34), 19,
+			"205844" if active else Flat.MUTED)
+		x += 117
+
+func _set_duration(line: int, selected: Array, minutes: int) -> void:
+	var valid := selected.filter(func(id): return GameState.dispatch_unavailable_reason(
+		GameState.get_cat(int(id)), line, minutes).is_empty())
+	_choose(line, valid, minutes)
+	if valid.size() != selected.size():
+		_ui.show_notice("已移除饱腹不足或无法出发的猫咪")
+
+func _choose(line: int, selected: Array, minutes := Dispatch.DEFAULT_MINUTES) -> void:
 	var route: Dictionary = Dispatch.ROUTES[line]
-	var prompt := "已选 %d / %d  ·  %d 分钟  ·  每只饱腹 −%d\n等级、心情、擅长派遣和%s影响金币" % [
-		selected.size(), Dispatch.LIMIT, route.minutes, route.cost, route.tag]
+	var prompt := "已选 %d / %d  ·  %s  ·  每只饱腹 −%d\n整队 %d%% 概率带回%s" % [
+		selected.size(), Dispatch.LIMIT, Dispatch.duration_label(minutes), Dispatch.satiety_cost(line, minutes),
+		Dispatch.DURATIONS[minutes].chance, Dispatch.extra_label(line)]
 	_ui.panel_start("dispatch", route.name, prompt)
-	var preview := _trip_reward(line, selected)
-	_ui.add_feature_button("确认派遣\n" + preview if not selected.is_empty() else "确认派遣  ·  请选择猫咪",
-		_send.bind(line, selected, preview), selected.is_empty(), "dispatch", Flat.YELLOW)
+	var preview := _trip_reward(line, selected, minutes)
+	var base := Dispatch.base_reward(line, minutes)
+	_ui.add_feature_button("确认派遣\n" + preview if not selected.is_empty() else "请选择猫咪\n每只基础   " + Dispatch.reward_text([base]),
+		_send.bind(line, selected, preview, minutes), selected.is_empty(), "dispatch", Flat.YELLOW)
 	_trip_slots(selected)
+	_duration_picker(line, selected, minutes)
 	for cat in GameState.cats:
 		var id := int(cat.id)
-		var reason := GameState.dispatch_unavailable_reason(cat, line)
+		var reason := GameState.dispatch_unavailable_reason(cat, line, minutes)
 		var chosen := selected.has(id)
 		if not chosen and reason.is_empty() and selected.size() >= Dispatch.LIMIT:
 			reason = "队伍已满"
@@ -171,24 +244,27 @@ func _choose(line: int, selected: Array) -> void:
 			action = primary + "  ·  " + action
 		var label := "%s  Lv.%d   ·   %s\n饱腹 %d  ·  心情 %d" % [cat.name, Economy.level(cat), action, cat.satiety, cat.mood]
 		if reason.is_empty():
-			label += "  ·  %d 金币" % Dispatch.quote(cat, line).reward
+			label += "  ·  %d 金币" % Dispatch.quote(cat, line, minutes).reward
 			var matches := PackedStringArray()
 			for tag in ["擅长派遣", route.tag]:
 				if Dispatch.tag_rank(cat, tag) > 0:
 					matches.append(tag)
+			if int(cat.bond) >= 20:
+				matches.append("亲密")
 			if not matches.is_empty():
 				label += "\n" + "、".join(matches) + " 加成"
-		var button: Button = _ui.add_feature_button(label, _choose.bind(line, updated), not chosen and not reason.is_empty(),
+		var button: Button = _ui.add_feature_button(label, _choose.bind(line, updated, minutes), not chosen and not reason.is_empty(),
 			"", Flat.MINT if chosen else "f8ebce", Roster.coat_for(cat))
 		Roster.tint_button_icon(button, cat)
+	_ui.panel_line("等级、心情、亲密、擅长派遣和%s影响金币。" % route.tag)
 	_ui.add_feature_button("返回路线列表", _dispatch, false, "back")
 
-func _send(line: int, selected: Array, preview: String) -> void:
-	if preview != _trip_reward(line, selected):
-		_choose(line, selected)
+func _send(line: int, selected: Array, preview: String, minutes: int) -> void:
+	if preview != _trip_reward(line, selected, minutes):
+		_set_duration(line, selected, minutes)
 		_ui.show_notice("猫咪状态变化，已更新预计奖励")
 		return
-	var sent := GameState.start_dispatch_team(selected, line)
+	var sent := GameState.start_dispatch_team(selected, line, minutes)
 	_done("dispatch", "已派遣 %d 只猫咪" % selected.size() if sent else "请检查猫咪状态或路线")
 
 func market_free() -> bool:
@@ -202,7 +278,7 @@ func _market() -> void:
 	var full := GameState.free_cat_spaces() == 0
 	var space := "剩余空位 %d" % GameState.free_cat_spaces()
 	if full:
-		space = "已为幼猫预留空位" if not GameState.breeding.is_empty() else "猫舍已满"
+		space = "已为幼猫预留空位" if not GameState.breeding.is_empty() or not GameState.pending_kitten.is_empty() else "猫舍已满"
 	_ui.panel_start("market", "宠物市场", "%s   ·   金币 %d\n开放至 %d 阶   ·   今日付费刷新 %d / 10" % [space, GameState.coins, GameState.house_level, count])
 	var label := "免费刷新一次" if free else "刷新市场   ·   %d 金币" % [100 * (count + 1)]
 	_ui.add_feature_button("今日刷新次数已用完" if count >= 10 else label, _refresh_offers.bind(free), count >= 10, "arrow", Flat.YELLOW)
@@ -281,6 +357,8 @@ func _house() -> void:
 	_ui.panel_line("房间清洁度 %d / 100   ·   治疗床位 %d 个" % [GameState.room_cleanliness, GameState.treatment_capacity()])
 	if not GameState.breeding.is_empty():
 		_ui.panel_line("已为繁育中的小猫预留 1 个位置")
+	elif not GameState.pending_kitten.is_empty():
+		_ui.add_feature_button("小猫已出生    ·    点开猫篮", _ui.open_action.bind("breed"), false, "breed", Flat.YELLOW)
 	if GameState.cats.size() > capacity:
 		_ui.panel_line("原有猫咪可继续照顾，腾出空位后可再接新猫。")
 	if level >= GameState.MAX_TIER:
@@ -319,7 +397,7 @@ func care_count() -> int:
 	return GameState.cats.filter(_needs_care).size()
 
 func _care() -> void:
-	_ui.panel_start("care", "今日照护", "需要照护 %d 只   ·   猫粮 %d 份   ·   玩具 %d 次" % [care_count(), GameState.food_stock, GameState.toy_uses])
+	_ui.panel_start("care", "今日照护", "需要照护 %d 只   ·   猫粮 %d 份   ·   玩具 %d 次" % [care_count(), GameState.food_stock + GameState.premium_food, GameState.toy_uses + GameState.premium_toys])
 	_ui.add_feature_button("一键全员喂食", func(): _done("care", Roster.feed_all()), false, "bowl", Flat.YELLOW)
 	_ui.panel_line("生病或饱腹、心情、健康低于 60 的猫咪")
 	var cats := GameState.cats.filter(_needs_care)
