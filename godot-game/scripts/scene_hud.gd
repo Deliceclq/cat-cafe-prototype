@@ -3,9 +3,9 @@ extends Control
 signal chosen(key: String)
 
 const LEFT := ["event", "bag", "album", "adoption"]
-const MANAGEMENT := ["menu", "promo", "report"]
-const RIGHT := {"cafe": ["shift", "cafe"],
-	"house": ["clinic", "dispatch", "market", "clean", "house"]}
+const MANAGEMENT := {"cafe": ["menu", "promo", "report"], "house": ["clean", "decor"]}
+const RIGHT := {"cafe": ["shift", "cafe", "decor"],
+	"house": ["clinic", "dispatch", "market", "house"]}
 const QUICK_Y := 993
 const QUICK_HEIGHT := 108
 const BOTTOM := ["cats", "breed", "task", "shop"]
@@ -52,8 +52,6 @@ func _ready() -> void:
 	for side in RIGHT:
 		for i in RIGHT[side].size():
 			_shortcut(RIGHT[side][i], Vector2(595, 207 + i * 129))
-	# One shared entry below the room-specific management actions.
-	_shortcut("decor", Vector2(595, 207 + RIGHT.cafe.size() * 129))
 	for side in ["left", "right"]:
 		var x := 27 if side == "left" else 613
 		var fold := button(self, "fold_" + side, Rect2(x, 128, 80, 77), _fold.bind(side))
@@ -118,7 +116,7 @@ func _shortcut(key: String, pos: Vector2) -> void:
 	var caption := text(node, LABELS[key], Rect2(0, 78, 116, 37), 23, INK)
 	caption.add_theme_color_override("font_outline_color", Color(PAPER))
 	caption.add_theme_constant_override("outline_size", 7)
-	if key in ["event", "shift", "clinic", "clean", "market", "dispatch", "cafe", "adoption"]:
+	if key in ["event", "shift", "clinic", "house", "market", "dispatch", "cafe", "adoption"]:
 		_badge(node, key, Vector2(114, -13) if key == "market" else Vector2(111, -8))
 
 func _action_button(parent: Node, key: String, area: Rect2) -> Button:
@@ -215,7 +213,6 @@ func _fold(side: String) -> void:
 func _update_sides() -> void:
 	for key in LEFT:
 		buttons[key].visible = GameState.settings.left
-	buttons.decor.visible = GameState.settings.right
 	for side in RIGHT:
 		for key in RIGHT[side]:
 			buttons[key].visible = side == _room and GameState.settings.right
@@ -250,7 +247,6 @@ func refresh(room: String, care: int, free_market: bool, reward: bool, notices: 
 		total_attraction: float = 0.0) -> void:
 	if _room != room:
 		_room = room
-		buttons.decor.position.y = 207 + RIGHT[room].size() * 129
 		_switch.get_node("Destination").texture = Flat.icon("to_house" if room == "cafe" else "to_cafe")
 		_switch.get_node("Go").text = "去猫舍" if room == "cafe" else "去猫咖"
 		_update_sides()
@@ -279,7 +275,7 @@ func refresh(room: String, care: int, free_market: bool, reward: bool, notices: 
 	_hint("task", "领" if reward else "")
 	_hint("shift", "+" if GameState.cafe_slots.has(-1) else "")
 	_hint("market", "免费" if free_market else "")
-	_hint("clean", "!" if GameState.room_cleanliness < 20 else "")
+	_hint("house", "!" if GameState.room_cleanliness < 20 else "")
 	var sick := GameState.cats.filter(func(cat): return cat.sick and not cat.get("treatment",false)).size()
 	_hint("clinic", str(sick) if sick else "")
 	_hint("care", str(care) if care else "")

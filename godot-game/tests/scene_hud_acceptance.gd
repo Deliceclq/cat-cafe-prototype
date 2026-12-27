@@ -1,9 +1,9 @@
 extends Node
 
-const SHARED := ["manager", "event", "bag", "album", "decor", "breed", "task", "shop", "adoption"]
-const CAFE := ["shift", "cafe"]
-const MANAGEMENT := ["menu", "promo", "report"]
-const HOUSE := ["clinic", "dispatch", "market", "clean", "house"]
+const SHARED := ["manager", "event", "bag", "album", "breed", "task", "shop", "adoption"]
+const CAFE := ["shift", "cafe", "decor"]
+const HOUSE := ["clinic", "dispatch", "market", "house"]
+const MANAGEMENT := {"cafe": ["menu", "promo", "report"], "house": ["clean", "decor"]}
 const CafeEconomy := preload("res://scripts/cafe_economy.gd")
 
 var checks := 0
@@ -66,14 +66,14 @@ func _tap(button: BaseButton) -> void:
 
 
 func _open(key: String) -> bool:
-	if key in MANAGEMENT:
-		await _tap(buttons.cafe)
+	if key in MANAGEMENT[main.scene_mode]:
+		await _tap(buttons[main.scene_mode])
 		await _tap(main.feature_actions.get_node("ManagementLinks/" + key))
 		return _check(main.feature_panel.visible and main._page == key and main._back_management.is_visible_in_tree()
 			and not main.feature_title.text.is_empty(), "Open management detail " + key)
 	await _tap(buttons[key])
 	var icon := main._feature_icon.get_child(0) as TextureRect if main._feature_icon.get_child_count() else null
-	return _check(main.feature_panel.is_visible_in_tree() and main._page == key and
+	return _check(main.feature_panel.is_visible_in_tree() and main._page == key and not main._back_management.visible and
 		not main.feature_title.text.is_empty() and icon != null and icon.texture != null and
 		icon.texture == buttons[key].get_node("Icon").texture,
 		"Open %s in %s with a title and icon" % [key, main.scene_mode])
@@ -102,21 +102,25 @@ func _room(room: String) -> void:
 		await _tap(preference)
 		_check(main._page == "cafe", "Guest group leads to management")
 		await _close()
-		for key in MANAGEMENT:
-			_check(not buttons.has(key), "Remove duplicate " + key + " shortcuts from the scene")
-			if not await _open(key):
-				return
-			if key == "promo":
-				var back := InputEventAction.new()
-				back.action = "ui_cancel"
-				back.pressed = true
-				main._unhandled_key_input(back)
-				await _settle()
-			else:
-				await _tap(main._back_management)
-			_check(main._page == "cafe" and main.feature_actions.has_node("ManagementLinks") and
-				not main._back_management.visible, "Navigate back to cafe management from " + key)
-			await _close()
+	for key in MANAGEMENT[room]:
+		_check(not buttons.has(key) or not buttons[key].is_visible_in_tree(),
+			"Hide the duplicate %s shortcut in %s" % [key, room])
+		if not await _open(key):
+			return
+		if key in ["promo", "decor"]:
+			var back := InputEventAction.new()
+			back.action = "ui_cancel"
+			back.pressed = true
+			main._unhandled_key_input(back)
+			await _settle()
+		else:
+			await _tap(main._back_management)
+		_check(main._page == room and main.feature_actions.has_node("ManagementLinks/" + key) and
+			not main._back_management.visible, "Navigate back to %s management from %s" % [room, key])
+		if not cafe:
+			await _tap(main.feature_actions.get_node("ManagementLinks/" + key))
+			_check(main._page == key, "Reopen " + key + " before closing directly to the cattery")
+		await _close()
 	_check(main.room_cats.is_visible_in_tree() and _room_ids() == ([2] if cafe else [1, 3]),
 		"Only show the cats present in " + room)
 	_check(buttons.switch.get_node("Go").text == ("去猫舍" if cafe else "去猫咖"), "Show destination in " + room)
@@ -126,10 +130,11 @@ func _room(room: String) -> void:
 		toggle.end.x < get_viewport().get_visible_rect().get_center().x and toggle.end.x < quick.position.x and
 		toggle.get_center().y == quick.get_center().y and toggle.end.y < main.bottom_nav.global_position.y,
 		"Keep a large room switch on the lower left opposite the quick action in " + room)
-	var decor: Rect2 = buttons.decor.get_global_rect()
-	var management: Rect2 = buttons[room].get_global_rect()
-	_check(decor.get_center().x == management.get_center().x and decor.position.y > management.end.y and
-		decor.end.y < quick.position.y, "Keep decor below the management shortcut in " + room)
+	if cafe:
+		var decor: Rect2 = buttons.decor.get_global_rect()
+		var management: Rect2 = buttons.cafe.get_global_rect()
+		_check(decor.get_center().x == management.get_center().x and decor.position.y > management.end.y and
+			decor.end.y < quick.position.y, "Keep decor below the management shortcut in the cafe")
 	var attraction := main.top_hud.find_child("CafeTotalAttraction", true, false) as Label
 	_check(attraction != null and attraction.visible == cafe and
 		(not cafe or attraction.text.begins_with("吸引力 ")),
@@ -183,8 +188,8 @@ func _folds() -> void:
 	_check(main.scene_mode == "house" and not buttons.clinic.visible and not buttons.event.visible and not buttons.decor.visible,
 		"Retain folded sides on entering the cattery")
 	await _tap(right)
-	_check(buttons.clinic.visible and buttons.decor.visible and not buttons.shift.visible and not buttons.event.visible,
-		"Expand the cattery shortcuts and decor on the right")
+	_check(buttons.clinic.visible and buttons.house.visible and not buttons.decor.visible
+		and not buttons.shift.visible and not buttons.event.visible, "Expand only the cattery shortcuts on the right")
 	await _tap(left)
 	_check(buttons.event.visible and buttons.clinic.visible, "Restore both sides")
 
@@ -402,11 +407,14 @@ func _reminders() -> void:
 	GameState.add_event("常客来信", "邀请拍摄明信片", 45)
 	GameState.tasks.daily_feed = 5
 	GameState.tasks.daily_letter = 0
-	GameState.room_cleanliness = 12
+	GameState.room_cleanliness = 20
+	main.refresh_ui()
+	_check(not buttons.house.get_node("Hint").visible, "No cattery warning at the cleanliness threshold")
+	GameState.room_cleanliness = 19
 	GameState.get_cat(1).sick = true
 	main.refresh_ui()
 	_check(buttons.event.get_node("Hint").visible and buttons.task.get_node("Hint").visible
-		and buttons.clean.get_node("Hint").visible and buttons.clinic.get_node("Hint").visible,
+		and buttons.house.get_node("Hint").is_visible_in_tree() and buttons.clinic.get_node("Hint").visible,
 		"Show outstanding events, rewards, low cleanliness and untreated illness")
 	var coins := GameState.coins
 	var reputation := GameState.reputation
@@ -432,10 +440,17 @@ func _reminders() -> void:
 	await _close()
 	coins = GameState.coins
 	var cost := GameState.cleaning_cost()
-	await _open("clean")
+	await _open("house")
+	var warning := main.feature_actions.get_node_or_null("ManagementLinks/clean/NeedsCleaning") as Control
+	_check(warning != null and warning.is_visible_in_tree(), "Low cleanliness also marks the cleaning card")
+	await _tap(main.feature_actions.get_node("ManagementLinks/clean"))
 	await _action("清洁至")
 	_check(GameState.coins == coins - cost and GameState.room_cleanliness == 100
-		and not buttons.clean.get_node("Hint").visible, "Cleaning charges the displayed cost and clears its reminder")
+		and not buttons.house.get_node("Hint").visible, "Cleaning charges the displayed cost and clears its reminder")
+	await _tap(main._back_management)
+	warning = main.feature_actions.get_node_or_null("ManagementLinks/clean/NeedsCleaning") as Control
+	_check(main._page == "house" and (warning == null or not warning.is_visible_in_tree()),
+		"Returning to cattery management clears the cleaning card warning")
 	await _close()
 	GameState.treatment_boosts = 0
 	await _open("clinic")
@@ -881,7 +896,9 @@ func _furniture_limits() -> void:
 func _table_layout() -> void:
 	var editor = main.editor
 	var original := GameState.room_layouts.duplicate(true)
-	main.begin_decor()
+	if not await _open("decor"):
+		return
+	await _tap(main.feature_actions.get_child(0))
 	var table: Button = main._tools.get_node("Tray/coffee_table")
 	_check("可放 2" in table.get_node("Count").text, "The tray excludes the table already on the floor")
 	await _tap(table)

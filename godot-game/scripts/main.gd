@@ -372,9 +372,10 @@ func open_action(key: String) -> void:
 	_pending_room = ""
 	_reset_input()
 	notice_label.hide()
-	if (key in SceneHUD.RIGHT.cafe or key in SceneHUD.MANAGEMENT) and scene_mode != "cafe":
+	# Furniture layout is shared, even though the shortcuts differ by room.
+	if key != "decor" and key in SceneHUD.RIGHT.house + SceneHUD.MANAGEMENT.house and scene_mode != "house":
 		return
-	if key in SceneHUD.RIGHT.house and scene_mode != "house":
+	if key != "decor" and key in SceneHUD.RIGHT.cafe + SceneHUD.MANAGEMENT.cafe and scene_mode != "cafe":
 		return
 	if key in _notices:
 		_notices[key] = false
@@ -421,6 +422,9 @@ func open_cat_profile(id: int) -> void:
 	_open_cat_menu()
 	cat_roster.show_profile(id)
 
+func _return_to_management() -> void:
+	open_action(scene_mode)
+
 func _build_panel() -> void:
 	feature_panel.name = "FeaturePanel"
 	feature_panel.size = PORTRAIT_VIEWPORT
@@ -436,7 +440,7 @@ func _build_panel() -> void:
 	feature_title = top_hud.text(_sheet, "", Rect2(152, 39, 356, 73), 41)
 	feature_title.add_theme_font_override("font", Flat.display_font())
 	top_hud.place(_sheet, _feature_icon, Rect2(36, 30, 106, 106))
-	_back_management = top_hud.button(_sheet, "BackToManagement", Rect2(8, 20, 145, 101), open_action.bind("cafe"))
+	_back_management = top_hud.button(_sheet, "BackToManagement", Rect2(8, 20, 145, 101), _return_to_management)
 	top_hud.plate(_back_management, Rect2(10, 21, 119, 60), Flat.PAPER, 30)
 	top_hud.image(_back_management, Flat.icon("back"), Rect2(17, 29, 45, 45))
 	top_hud.text(_back_management, "管理", Rect2(60, 22, 58, 58), 22)
@@ -472,7 +476,7 @@ func panel_start(key: String, title: String, description: String) -> void:
 		child.queue_free()
 	_page = key
 	var kind := 0
-	if key in SceneHUD.RIGHT.cafe or key in SceneHUD.MANAGEMENT or key == "return":
+	if key in ["shift", "cafe", "return"] or key in SceneHUD.MANAGEMENT.cafe:
 		kind = 1
 	elif key in ["breed", "care", "clinic", "adoption"]:
 		kind = 2
@@ -485,7 +489,7 @@ func panel_start(key: String, title: String, description: String) -> void:
 	for child in _feature_icon.get_children():
 		_feature_icon.remove_child(child)
 		child.queue_free()
-	_back_management.visible = key in SceneHUD.MANAGEMENT
+	_back_management.visible = key in SceneHUD.MANAGEMENT[scene_mode]
 	_feature_icon.visible = not _back_management.visible
 	if key == "return":
 		top_hud.image(_feature_icon, Flat.icon("report"), Rect2(0, 0, 106, 106))
@@ -704,8 +708,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	if _editing:
 		_end_decor(false)
-	elif feature_panel.visible and _page in SceneHUD.MANAGEMENT:
-		open_action("cafe")
+	elif feature_panel.visible and _page in SceneHUD.MANAGEMENT[scene_mode]:
+		_return_to_management()
 	elif feature_panel.visible and _page == "event" and feature_actions.has_node("VisitBack"):
 		open_action("event")
 	elif feature_panel.visible:

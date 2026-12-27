@@ -18,6 +18,7 @@ var _ui
 var _timers: Array[Dictionary] = []
 var _nursery := Nursery.new()
 var _adoption := preload("res://scripts/adoption_view.gd").new()
+var _shown_cleanliness := -1
 
 func open(key: String, main) -> void:
 	_ui = main
@@ -57,6 +58,8 @@ func _remaining(text: String, finish: float) -> String:
 func tick() -> void:
 	_nursery.tick()
 	_adoption.tick()
+	if is_instance_valid(_ui) and _ui._page in ["clean", "house"] and _shown_cleanliness != GameState.room_cleanliness:
+		open(_ui._page, _ui)
 	for timer in _timers:
 		if is_instance_valid(timer.label) and timer.label.is_visible_in_tree():
 			timer.label.text = _remaining(timer.text, timer.finish)
@@ -346,6 +349,7 @@ func _rescue(today: String, cat: Dictionary) -> void:
 	_done("market", "%s 到家了，快去照顾它吧" % cat.name)
 
 func _clean() -> void:
+	_shown_cleanliness = GameState.room_cleanliness
 	_ui.panel_start("clean", "清洁房间", "当前清洁度   %d / 100" % GameState.room_cleanliness)
 	_ui.meter("清洁度低于 20 时，猫咪会持续掉健康。", GameState.room_cleanliness, 100, "clean")
 	_ui.panel_line("猫舍 %d 级   ·   %d 只猫   ·   持有 %d 金币" % [GameState.house_level, GameState.cats.size(), GameState.coins])
@@ -356,11 +360,35 @@ func _clean_room() -> void:
 	if GameState.room_cleanliness < 100:
 		_done("clean", "房间已清洁" if GameState.clean_room() else "金币不足")
 
+func _management_links() -> void:
+	var hud = _ui.top_hud
+	var row := Control.new()
+	row.name = "ManagementLinks"
+	row.custom_minimum_size = Vector2(578, 120)
+	row.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui.feature_actions.add_child(row)
+	var placed: int = GameState.room_layouts.house.size()
+	for i in hud.MANAGEMENT.house.size():
+		var key: String = hud.MANAGEMENT.house[i]
+		var cleaning := key == "clean"
+		var card: Button = hud.button(row, key, Rect2(296 * i, 0, 282, 120), _ui.open_action.bind(key))
+		hud.plate(card, Rect2(0, 0, 282, 120), "d9efe5" if cleaning else "fee9c0", 26)
+		hud.image(card, Flat.icon(key), Rect2(12, 18, 84, 84))
+		hud.text(card, "清洁房间" if cleaning else "家具布局", Rect2(92, 16, 174, 45), 25)
+		var caption := "清洁度 %d / 100" % _shown_cleanliness if cleaning else "已摆放 %d 件" % placed
+		var dirty := cleaning and _shown_cleanliness < 20
+		hud.text(card, caption, Rect2(92, 61, 174, 40), 20, "a13c26" if dirty else Flat.MUTED)
+		if dirty and GameState.settings.badges:
+			hud.plate(card, Rect2(249, 10, 21, 21), Flat.CORAL, 11).name = "NeedsCleaning"
+
 func _house() -> void:
+	_shown_cleanliness = GameState.room_cleanliness
 	var level := GameState.house_level
 	var capacity := GameState.house_capacity()
-	_ui.panel_start("house", "猫舍管理", "猫舍 %d 级   ·   已养 %d / %d 只   ·   %d 金币\n猫咖总吸引力 +%d%%" % [level, GameState.cats.size(), capacity, GameState.coins, Progression.house_bonus(level)])
-	_ui.panel_line("房间清洁度 %d / 100   ·   治疗床位 %d 个" % [GameState.room_cleanliness, GameState.treatment_capacity()])
+	_ui.panel_start("house", "猫舍管理", "猫舍 %d 级   ·   已养 %d / %d 只   ·   %d 金币\n猫咖总吸引力 +%d%%   ·   治疗床位 %d 个" % [
+		level, GameState.cats.size(), capacity, GameState.coins, Progression.house_bonus(level), GameState.treatment_capacity()])
+	_management_links()
 	if not GameState.breeding.is_empty():
 		_ui.panel_line("已为繁育中的小猫预留 1 个位置")
 	elif not GameState.pending_kitten.is_empty():
@@ -383,8 +411,6 @@ func _house() -> void:
 		_ui.panel_line(details)
 		_ui.meter("扩建资金   %d / %d" % [mini(cost, GameState.coins), cost], mini(cost, GameState.coins), cost, "coin")
 		_ui.add_feature_button("升级猫舍   ·   %d 金币" % cost, _upgrade_house.bind(level), false, "plus", Flat.YELLOW)
-	_ui.add_feature_button("查看房间清洁", _clean, false, "clean", "ddf0e4")
-	_ui.add_feature_button("前往治疗室", _clinic, false, "clinic", "ffe1d6")
 
 func _upgrade_house(level: int) -> void:
 	if level != GameState.house_level or level >= Progression.RELEASE_LEVEL:

@@ -277,8 +277,8 @@ func _management_links(main) -> void:
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	main.feature_actions.add_child(row)
 	var hud = main.top_hud
-	for i in hud.MANAGEMENT.size():
-		var key: String = hud.MANAGEMENT[i]
+	for i in hud.MANAGEMENT.cafe.size():
+		var key: String = hud.MANAGEMENT.cafe[i]
 		var card: Button = hud.button(row, key, Rect2(196 * i, 0, 186, 120), main.open_action.bind(key))
 		hud.plate(card, Rect2(0, 0, 186, 120), ["fee9c0", "ffdcd2", "d9efe5"][i], 26)
 		hud.image(card, Flat.icon(key), Rect2(58, 3, 70, 70))
