@@ -96,11 +96,11 @@ static func sheet_for(index: int, action: String, phase: float) -> Texture2D:
 	return SHEETS[floori(float(slot) / SHEET_CAPACITY)]
 
 static func paint(canvas: Control, pos: Vector2, coat: String, action: String, facing: float,
-		phase: float, scale_factor := 1.0) -> void:
+		phase: float, scale_factor := 1.0, tint := Color.WHITE) -> void:
 	var index := maxi(0, COATS.find(coat))
 	var sheet := sheet_for(index, action, phase)
 	var cell := Vector2(cell_for(index, action, phase))
 	var breath := 1.0 if action in ["walk", "stand"] else 1.0 + .009 * sin(phase * 3.5)
 	canvas.draw_set_transform(pos, 0.0, Vector2(facing, breath) * scale_factor * DRAW_SCALE)
-	canvas.draw_texture_rect_region(sheet, Rect2(-ANCHOR, CELL), Rect2(cell * CELL, CELL))
+	canvas.draw_texture_rect_region(sheet, Rect2(-ANCHOR, CELL), Rect2(cell * CELL, CELL), tint)
 	canvas.draw_set_transform(Vector2.ZERO)

@@ -6,6 +6,7 @@ signal guest_selected(customer_id: int)
 const Room = preload("res://scripts/cafe_room.gd")
 const Customer = preload("res://scripts/cafe_customer.gd")
 const Cat = preload("res://scripts/cat_sprite.gd")
+const Roster = preload("res://scripts/cat_roster.gd")
 const Flat = preload("res://scripts/flat_ui.gd")
 const WINDOW = preload("res://assets/ui/flat_hud/window.png")
 var service
@@ -239,10 +240,10 @@ func _draw_cat(pos: Vector2, actor: Dictionary) -> void:
 	var motion: Dictionary = cat_motion.get("cat-%d" % int(actor.id),
 		{"action": "sit", "phase": 0.0, "facing": actor.facing})
 	var zoom := _cat_scale()
-	var coat := preload("res://scripts/cat_roster.gd").coat_for(cat)
+	var coat := Roster.coat_for(cat)
 	_ellipse(Rect2(pos - Vector2(33, 6), Vector2(66, 13)), Color("53271522"))
 	Cat.paint(self, origin + pos * scene_scale,
-		coat, motion.action, motion.facing, motion.phase, zoom * scene_scale)
+		coat, motion.action, motion.facing, motion.phase, zoom * scene_scale, Roster.tint_for(cat))
 	_world_transform()
 	_caption(String(cat.get("name", "猫咪")), pos, "34685c")
 	if motion.action == "pet":

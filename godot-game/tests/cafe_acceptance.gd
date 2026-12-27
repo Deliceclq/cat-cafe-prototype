@@ -62,6 +62,7 @@ func _run() -> void:
 	else:
 		_roster_rules()
 		_economy_rules()
+		_expansion_rules()
 		_interaction_rules()
 		_run_rules()
 		_seed_restart()
@@ -133,11 +134,13 @@ func _economy_rules() -> void:
 	check(Economy.attraction(cat, 1) > Economy.attraction(cat), "next level increases the rolled attraction")
 	state.coins = 99
 	check(not state.upgrade_cat(2, 1) and not state.upgrade_cat(77, 1) and state.coins == 99, "insufficient funds and missing IDs are safe")
-	state.coins = 10000
+	state.coins = 550000
 	state.put_at_cafe(2, 0)
 	var service = model(state)
 	var old_interval: float = service.arrival_interval()
-	check(state.upgrade_cat(2, 1) and not state.upgrade_cat(2, 1) and state.coins == 9900, "stale confirmations cannot charge twice")
+	var original_fee := Economy.interaction_fee(cat)
+	var original_sale := Economy.sell_price(cat)
+	check(state.upgrade_cat(2, 1) and not state.upgrade_cat(2, 1) and state.coins == 549900, "stale confirmations cannot charge twice")
 	check(service.arrival_interval() < old_interval and is_equal_approx(service.total_attraction(), Economy.attraction(cat)), "only working cats attract more visitors after upgrading")
 	var remaining: int = state.coins
 	for lvl in range(2, Economy.MAX_LEVEL):
@@ -148,6 +151,13 @@ func _economy_rules() -> void:
 	state.load_game()
 	cat = state.get_cat(2)
 	check(cat.level == Economy.MAX_LEVEL and state.coins == remaining and state.cafe_slots[0] == 2, "upgrade, payment and assignment survive reloading")
+	check(cat.upgrade_spent == 546800 and Economy.sell_price(cat) == original_sale + 273400,
+		"selling refunds half the actual cost of training to level ten")
+	var legacy_cat := cat.duplicate()
+	legacy_cat.upgrade_spent = 8200
+	check(Economy.sell_price(legacy_cat) == original_sale + 4100,
+		"previously trained cats use actual spending instead of the new training prices")
+	check(Economy.interaction_fee(cat) == original_fee + 9, "every upgrade adds one coin per completed interaction")
 	var healthy_attraction := Economy.attraction(cat)
 	cat.health = 49
 	check(absf(Economy.attraction(cat) - healthy_attraction * 0.8) < 0.02, "low health scales the rolled score")
@@ -170,21 +180,77 @@ func _economy_rules() -> void:
 	var acquired_id := int(acquired.id)
 	var sale_base := Economy.sell_price(acquired)
 	check(state.sell_cat(acquired_id) >= sale_base and state.get_cat(acquired_id).is_empty(), "cats can be sold and leave the roster")
+	# Compare the cats at identical individual rolls, health and trait bonuses.
+	var trained := {"quality": "普通", "tier": 1, "level": 5, "attraction_roll": 1.0}
+	var newcomer := {"quality": "良好", "tier": 4, "level": 1, "attraction_roll": 1.0}
+	check(is_equal_approx(Economy.attraction(trained), 19.6) and is_equal_approx(Economy.attraction(newcomer), 17.92)
+		and Economy.interaction_fee(trained) > Economy.interaction_fee(newcomer),
+		"a level-five starter remains competitive with a new tier-four good cat")
+	var high := {"quality": "普通", "tier": 10, "level": 1}
+	var limits := Economy.attraction_range(high)
+	check(is_equal_approx(limits[0], 8.1) and is_equal_approx(limits[1], 11.9)
+		and is_equal_approx(Economy.attraction(high), 13.6) and Economy.sell_price(high) == 516,
+		"tier ten has its own attraction spread, bonus and sale price")
+	check(Economy.attraction(trained) > Economy.attraction(high),
+		"upgrading a starter outweighs a higher tier alone")
 	var starter := _trial("团子", 1)
 	var staffed := _trial("开局三只", 3)
 	var common := _trial("普通", 3)
 	var legendary := _trial("传说", 3)
 	check(starter >= 650 and staffed > starter and legendary > common, "a staffed first half hour funds expansion and rewards stronger teams")
 
+func _expansion_rules() -> void:
+	var state := fresh(false)
+	var service = model(state)
+	state.coins = 649
+	check(not service.expand() and state.coins == 649 and state.cafe_level == 1, "insufficient funds leave the cafe unchanged")
+	state.coins = 5904650
+	for next_level in range(2, Service.MAX_LEVEL + 1):
+		var cost: int = service.expansion_cost()
+		var expected: int = 650 if next_level == 2 else 1800 * int(pow(3, next_level - 3))
+		var more_slots: bool = service.expansion_adds_slot()
+		var slots: int = state.cafe_slots.size()
+		var balance: int = state.coins
+		check(cost == expected and service.expand() and state.coins == balance - cost
+			and state.cafe_level == next_level and more_slots == (next_level % 2 == 0)
+			and state.cafe_slots.size() == slots + int(more_slots), "cafe expansion charges the preview and adds the advertised slots at level %d" % next_level)
+	check(state.coins == 0 and service.expansion_cost() == 0 and not service.expand()
+		and state.cafe_slots.size() == 8 and service.seat_capacity() == 6, "max cafe has eight hosts and six guest seats")
+	var legacy := fresh()
+	legacy.cafe_level = 7
+	legacy.cafe_slots.assign([1, 2, -1, -1, -1, -1, -1, -1, -1])
+	var existing: Array = legacy.cafe_slots.duplicate()
+	var existing_service = model(legacy)
+	legacy.coins = existing_service.expansion_cost()
+	check(not existing_service.expansion_adds_slot() and existing_service.expand() and legacy.cafe_slots == existing,
+		"legacy cafes keep all their purchased slots without double-counting capacity")
+
+	# A developed cafe uses the same 30-minute settlement as the starting trials.
+	state.house_level = 10
+	state.cats.clear()
+	for index in state.cafe_slots.size():
+		var cat: Dictionary = state.make_cat(index + 1, "猫", "金吉拉", "稀有", 10, "擅长猫咖")
+		cat.level = 7
+		cat.bond = 60
+		state.cats.append(cat)
+		state.put_at_cafe(index + 1, index)
+	service.refresh_configuration()
+	service.tick(1800)
+	print("BALANCE 成熟猫咖 30min=", state.cafe_pending, " served=", service.daily.served, " fees=", service.daily.fees)
+	check(state.cafe_pending > 0 and state.cafe_pending < Service.EXPANSION_COSTS.back(),
+		"a developed cafe cannot fund the final expansion in half an hour")
+
 func _trial(label: String, count: int) -> int:
 	var state := fresh(false)
-	state.cats.assign([state.make_cat(1, "团子", "布偶", "良好", 2, "擅长猫咖"),
-		state.make_cat(2, "奶糖", "英短", "普通", 1, "好喂养"),
+	# Keep starter IDs and shift order aligned with the new-game save so the
+	# random rolls match the ones a player actually receives.
+	state.cats.assign([state.make_cat(2, "团子", "布偶", "良好", 2, "擅长猫咖"),
+		state.make_cat(1, "奶糖", "英短", "普通", 1, "好喂养"),
 		state.make_cat(3, "橘宝", "橘猫", "普通", 1, "亲人")])
 	for i in count:
 		if label in ["普通", "传说"]:
-			state.cats[i] = state.make_cat(i+1, "猫", "英短", label, 1, "好喂养")
-		state.put_at_cafe(i+1, i)
+			state.cats[i] = state.make_cat(state.cats[i].id, "猫", "英短", label, 1, "好喂养")
+		state.put_at_cafe(state.cats[i].id, i)
 	state.last_saved_at = 100000
 	var service = model(state)
 	var estimate: int = service.estimated_income()

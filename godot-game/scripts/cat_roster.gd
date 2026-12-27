@@ -6,11 +6,26 @@ signal care_changed
 const SHEET := preload("res://assets/ui/cat_roster/roster.png")
 const REGIONS := preload("res://assets/ui/cat_roster/regions.gd").REGIONS
 const COATS := {
-	"英短": "brit", "蓝猫": "brit", "布偶": "rag", "橘猫": "orange", "橘狸": "orange",
-	"暹罗": "siam", "缅因": "coon", "金渐层": "gold", "三花": "calico",
-	"奶牛": "tux", "黑白": "tux", "燕尾服": "tux",
-	"银渐层": "silver", "孟加拉": "bengal", "玳瑁": "tortie",
-	"临清狮子": "lion", "土耳其梵": "van",
+	"英短": "brit", "橘猫": "orange", "三花": "calico",
+	"布偶": "rag", "金渐层": "gold", "银渐层": "silver",
+	"缅因": "coon", "孟加拉豹猫": "bengal", "土耳其梵猫": "van",
+	"暹罗": "siam", "奶牛猫": "tux", "玳瑁猫": "tortie",
+	"临清狮子猫": "lion", "美短": "silver", "俄罗斯蓝猫": "brit",
+	"挪威森林猫": "coon", "波斯猫": "lion", "伯曼猫": "rag",
+	"阿比西尼亚猫": "gold", "雪鞋猫": "rag", "英国长毛猫": "brit",
+	"西伯利亚猫": "silver", "索马里猫": "orange", "土耳其安哥拉猫": "lion",
+	"尼伯龙猫": "brit", "埃及猫": "bengal", "褴褛猫": "calico",
+	"沙特尔猫": "silver", "拉邦猫": "tortie", "金吉拉": "lion",
+}
+# Portraits and every animated pose use the same coat and colour variant.
+# Keep these separate from breed IDs so no new motion sheets need downloading.
+const TINTS := {
+	"美短": Color("c2c6c8"), "俄罗斯蓝猫": Color("b1cff9"),
+	"挪威森林猫": Color("cbd8ee"), "波斯猫": Color("f4d2ba"), "伯曼猫": Color("ffcfa6"),
+	"阿比西尼亚猫": Color("cf9c80"), "雪鞋猫": Color("c7defe"), "英国长毛猫": Color("ffd1b9"),
+	"西伯利亚猫": Color("f9c896"), "索马里猫": Color("d88470"), "土耳其安哥拉猫": Color("daeafa"),
+	"尼伯龙猫": Color("919fc6"), "埃及猫": Color("a6c8ed"), "褴褛猫": Color("c0d2f0"),
+	"沙特尔猫": Color("8499b1"), "拉邦猫": Color("caaca9"), "金吉拉": Color("ffe2a1"),
 }
 const QUALITIES := ["普通", "良好", "稀有", "臻品", "传说"]
 const CafeEconomy := preload("res://scripts/cafe_economy.gd")
@@ -207,9 +222,9 @@ func _build_header() -> void:
 	_plate(_profile, Rect2(240, 221, 240, 240), "ffefcd", 120)
 	var title := _text(_profile, "猫咪档案", Rect2(226, 96, 268, 76), 46)
 	title.add_theme_font_override("font", _display)
-	_sell_button = _button(_profile, "SellCat", Rect2(526, 168, 132, 58), _sell_current)
-	_plate(_sell_button, Rect2(0, 0, 132, 58), "f3c7b6", 29)
-	_sell_label = _text(_sell_button, "出售", Rect2(4, 0, 124, 58), 22, "7d3429")
+	_sell_button = _button(_profile, "SellCat", Rect2(500, 168, 158, 58), _sell_current)
+	_plate(_sell_button, Rect2(0, 0, 158, 58), "f3c7b6", 29)
+	_sell_label = _text(_sell_button, "出售", Rect2(4, 0, 150, 58), 22, "7d3429")
 	for pane in [_list, _profile]:
 		var key := "BackToList" if pane == _profile else "CloseRoster"
 		var back := _button(pane, key, Rect2(52, 89, 96, 96) if pane == _profile else Rect2(13, 20, 96, 96), _back)
@@ -304,7 +319,7 @@ func _show_page(viewing: bool) -> void:
 	_profile.visible = viewing
 	_list.visible = not viewing
 	_feedback.hide()
-	_feedback.position.y = 174 if viewing else 111
+	_feedback.position.y = 72 if viewing else 111
 	var parent := _profile if viewing else _list
 	if _portrait.get_parent() != parent:
 		_portrait.reparent(parent, false)
@@ -431,10 +446,21 @@ func _clear(parent: Node) -> void:
 		child.queue_free()
 
 static func coat_for(cat: Dictionary) -> String:
-	for breed in COATS:
-		if String(cat.breed).contains(breed):
-			return COATS[breed]
-	return ["calico", "tux", "brit", "orange"][posmod(int(cat.id), 4)]
+	var breed := GameState.canonical_breed(str(cat.get("breed", "")))
+	if COATS.has(breed):
+		return COATS[breed]
+	return ["calico", "tux", "brit", "orange"][posmod(int(cat.get("id", 0)), 4)]
+
+static func tint_for(cat: Dictionary) -> Color:
+	return TINTS.get(cat.get("breed", ""), Color.WHITE)
+
+static func tint_button_icon(button: Button, cat: Dictionary) -> void:
+	var tint := tint_for(cat)
+	if tint == Color.WHITE:
+		return
+	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled", "focus"]:
+		var key := "icon_%s_color" % state
+		button.add_theme_color_override(key, button.get_theme_color(key) * tint)
 
 func _states(cat: Dictionary) -> Array:
 	var states := []
@@ -479,7 +505,7 @@ func refresh() -> void:
 		return
 	var cats := GameState.cats
 	var count := cats.size()
-	_capacity.text = "%d / %d" % [count, 4 + GameState.house_level]
+	_capacity.text = "%d / %d" % [count, GameState.house_capacity()]
 	if count > 0 and not GameState.get_cat(_current).is_empty():
 		_header_attraction.text = "吸引力  %s" % CafeEconomy.attraction_text(GameState.get_cat(_current))
 	else:
@@ -525,7 +551,7 @@ func _draw_row(row: Button, cat: Dictionary, current: bool, state: Array) -> voi
 		_put(row, Marker.new(), Rect2(Vector2.ZERO, AVATAR_SIZE))
 	else:
 		_plate(row, Rect2(16, 29, 100, 100), UI.PAPER, 50)
-	_art(row, _tex(coat_for(cat)), Rect2(17, 26, 98, 99))
+	_art(row, _tex(coat_for(cat)), Rect2(17, 26, 98, 99)).self_modulate = tint_for(cat)
 	var label := str(cat.name)
 	if UI.font().get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x > 124:
 		label = label.left(4) + "…"
@@ -539,7 +565,7 @@ func _draw_selected(cat: Dictionary, states: Array) -> void:
 	_clear(_portrait_art)
 	_clear(_stats)
 	var coat := coat_for(cat)
-	_art(_portrait_art, _tex(coat), Rect2(7, 27, 418, 423))
+	_art(_portrait_art, _tex(coat), Rect2(7, 27, 418, 423)).self_modulate = tint_for(cat)
 	_icon(_portrait_art, "shine", 50, 94, 39)
 	_icon(_portrait_art, "heart_note", 385, 61, 116).name = "HeartNote"
 	var title := str(cat.name)
@@ -615,15 +641,20 @@ func _draw_extra(cat: Dictionary, states: Array) -> void:
 		var tag := String(item)
 		var rank := clampi(int(ranks.get(tag, 1)), 1, 5)
 		tag_parts.append("%s %s" % [tag, "★".repeat(rank)])
-	var tag_text := "  ·  ".join(tag_parts)
-	var tag_label := _text(_extra, tag_text, Rect2(76, 2, 568, 66), 18)
+	# Keep a tag and its stars together, including six five-star traits.
+	var columns := 2 if tag_parts.size() == 4 else 3
+	var rows := PackedStringArray()
+	for start in range(0, tag_parts.size(), columns):
+		rows.append("  ·  ".join(tag_parts.slice(start, start + columns)))
+	var tag_text := "\n".join(rows)
+	var pts := 19
+	while pts > 14 and UI.font().get_multiline_string_size(tag_text, HORIZONTAL_ALIGNMENT_CENTER, -1, pts).x > 506:
+		pts -= 1
+	var tag_label := _text(_extra, tag_text, Rect2(102, 2, 516, 66), pts)
 	tag_label.name = "PersonalityTags"
-	tag_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	tag_label.clip_text = false
 	tag_label.add_theme_constant_override("line_spacing", 0)
-	var half := minf(244, UI.font().get_string_size(tag_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 23).x / 2)
-	_icon(_extra, "leaf", 360 - half - 34, 36, 43).flip_h = true
-	_icon(_extra, "leaf", 360 + half + 34, 36, 43)
+	_icon(_extra, "leaf", 87, 36, 39).flip_h = true
+	_icon(_extra, "leaf", 633, 36, 39)
 	for i in states.size():
 		var x := 360 - states.size() * 74 + i * 148
 		var state: Array = states[i]
@@ -657,14 +688,17 @@ func _draw_upgrade(cat: Dictionary) -> void:
 	_text(_extra, "Lv.%d" % level, Rect2(80, 425, 100, 43), 29).name = "CatLevel"
 	_icon(_extra, "coin", 207, 446, 37)
 	_text(_extra, str(GameState.coins), Rect2(235, 425, 135, 43), 24, UI.MUTED).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var fee := CafeEconomy.interaction_fee(cat)
 	if cost == 0:
-		_text(_extra, "吸引力已达等级上限", Rect2(76, 467, 294, 43), 23, UI.MUTED)
+		_text(_extra, "互动  %d 金币/次" % fee, Rect2(76, 467, 294, 43), 23, UI.MUTED)
 		_text(_extra, "已满级", Rect2(380, 432, 257, 76), 28, "28594b").name = "MaxLevel"
 		return
 	_text(_extra, "下级吸引力  %s" % CafeEconomy.attraction_text(cat, 1), Rect2(76, 467, 294, 43), 24, "28594b").name = "NextAttraction"
 	var upgrade := _button(_extra, "UpgradeCat", Rect2(380, 432, 257, 76), _upgrade.bind(int(cat.id), level))
 	_plate(upgrade, Rect2(0, 0, 257, 76), UI.YELLOW if GameState.coins >= cost else "e7dfcf", 38)
-	_text(upgrade, "升级  ·  %d 金币" % cost, Rect2(4, 4, 249, 68), 25)
+	_text(upgrade, "升级  ·  %d 金币" % cost, Rect2(4, 4, 249, 36), 23)
+	var next_fee := CafeEconomy.interaction_fee(cat, 1)
+	_text(upgrade, "互动 %d → %d 金币/次" % [fee, next_fee], Rect2(4, 39, 249, 30), 18, UI.MUTED).name = "NextFee"
 
 func _upgrade(id: int, level: int) -> void:
 	if not _profile.visible or _current != id:

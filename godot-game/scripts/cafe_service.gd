@@ -10,6 +10,7 @@ const MAX_OFFLINE_SECONDS := 43200
 const STEP := .25
 const FIRST_ARRIVAL := 1.5
 const MAX_LEVEL := 10
+const EXPANSION_COSTS := [650, 1800, 5400, 16200, 48600, 145800, 437400, 1312200, 3936600]
 const MENUS := {
 	"standard": {"label": "标准菜单", "price": 12, "demand": 1.0, "description": "12 金币 / 单 · 稳定客流"},
 	"dessert": {"label": "甜点菜单", "price": 18, "demand": .78, "description": "18 金币 / 单 · 较低客流"},
@@ -178,17 +179,23 @@ func _refresh_room() -> void:
 	effects = furniture_effects()
 
 func expansion_cost() -> int:
-	if store.cafe_level >= MAX_LEVEL:
+	if store.cafe_level < 1 or store.cafe_level >= MAX_LEVEL:
 		return 0
-	return roundi(650.0 * pow(1.3, store.cafe_level - 1))
+	return EXPANSION_COSTS[store.cafe_level - 1]
+
+func expansion_adds_slot() -> bool:
+	# Older saves may already own more slots than the new progression allows.
+	var next_level: int = store.cafe_level + 1
+	return next_level <= MAX_LEVEL and next_level % 2 == 0 and store.cafe_slots.size() < store.CAFE_SLOT_COUNT + next_level / 2
 
 func expand() -> bool:
 	var cost := expansion_cost()
 	if cost <= 0 or store.coins < cost:
 		return false
 	store.coins -= cost
+	if expansion_adds_slot():
+		store.cafe_slots.append(-1)
 	store.cafe_level += 1
-	store.cafe_slots.append(-1)
 	refresh_configuration()
 	store.save_game()
 	return true

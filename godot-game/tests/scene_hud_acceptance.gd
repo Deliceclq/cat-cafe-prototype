@@ -91,6 +91,16 @@ func _room(room: String) -> void:
 	_check(main.room_cats.is_visible_in_tree() and _room_ids() == ([2] if cafe else [1, 3]),
 		"Only show the cats present in " + room)
 	_check(buttons.switch.get_node("Go").text == ("去猫舍" if cafe else "去猫咖"), "Show destination in " + room)
+	var toggle: Rect2 = buttons.switch.get_global_rect()
+	var quick: Rect2 = (buttons.income if cafe else buttons.care).get_global_rect()
+	_check(toggle.size.x >= 236 and toggle.size.y >= 108 and
+		toggle.end.x < get_viewport().get_visible_rect().get_center().x and toggle.end.x < quick.position.x and
+		toggle.get_center().y == quick.get_center().y and toggle.end.y < main.bottom_nav.global_position.y,
+		"Keep a large room switch on the lower left opposite the quick action in " + room)
+	var decor: Rect2 = buttons.decor.get_global_rect()
+	var management: Rect2 = buttons[room].get_global_rect()
+	_check(decor.get_center().x == management.get_center().x and decor.position.y > management.end.y and
+		decor.end.y < quick.position.y, "Keep decor below the management shortcut in " + room)
 	var attraction := main.top_hud.find_child("CafeTotalAttraction", true, false) as Label
 	_check(attraction != null and attraction.visible == cafe and
 		(not cafe or attraction.text.begins_with("吸引力 ")),
@@ -136,14 +146,16 @@ func _folds() -> void:
 	var left := main.top_hud.find_child("fold_left", true, false) as Button
 	var right := main.top_hud.find_child("fold_right", true, false) as Button
 	await _tap(left)
-	_check(not buttons.event.visible and buttons.shift.visible, "Collapse only the shared shortcuts")
+	_check(not buttons.event.visible and buttons.shift.visible and buttons.decor.visible, "Collapse only the left shortcuts")
 	await _tap(right)
-	_check(not buttons.shift.visible and buttons.income.visible and buttons.shop.visible, "Keep quick actions when folded")
+	_check(not buttons.shift.visible and not buttons.decor.visible and buttons.switch.visible and
+		buttons.income.visible and buttons.shop.visible, "Keep quick actions when folded")
 	await _tap(buttons.switch)
-	_check(main.scene_mode == "house" and not buttons.clinic.visible and not buttons.event.visible,
+	_check(main.scene_mode == "house" and not buttons.clinic.visible and not buttons.event.visible and not buttons.decor.visible,
 		"Retain folded sides on entering the cattery")
 	await _tap(right)
-	_check(buttons.clinic.visible and not buttons.shift.visible and not buttons.event.visible, "Expand only the cattery shortcuts")
+	_check(buttons.clinic.visible and buttons.decor.visible and not buttons.shift.visible and not buttons.event.visible,
+		"Expand the cattery shortcuts and decor on the right")
 	await _tap(left)
 	_check(buttons.event.visible and buttons.clinic.visible, "Restore both sides")
 
@@ -153,13 +165,16 @@ func _pan() -> void:
 	var background: Vector2 = main.art_scene.position
 	var shared: Vector2 = buttons.event.global_position
 	var shortcut: Vector2 = buttons.report.global_position
+	var toggle: Rect2 = buttons.switch.get_global_rect()
 	await _drag(start, Vector2(120, 0))
 	_check(main.art_scene.position.x > background.x and buttons.event.global_position == shared and
-		buttons.report.global_position == shortcut, "Pan the background while keeping both sets of buttons fixed")
+		buttons.report.global_position == shortcut and buttons.switch.get_global_rect() == toggle,
+		"Pan the background while keeping shortcuts and the room switch fixed")
 	var anchor := start - Vector2(100, 0)
 	await _touch(anchor, true)
 	await _drag(start, Vector2(100, 0), 1)
-	_check(main.art_zoom > 1.0 and buttons.report.global_position == shortcut, "Pinch only zooms the panorama")
+	_check(main.art_zoom > 1.0 and buttons.report.global_position == shortcut and
+		buttons.switch.get_global_rect() == toggle, "Pinch only zooms the panorama")
 	await _drag(start, Vector2(-75, 0), 1)
 	await _touch(anchor, false)
 	_check(main.art_zoom == 1.0 and main.art_scene.get_global_rect().encloses(get_viewport().get_visible_rect()),
@@ -179,6 +194,16 @@ func _income() -> void:
 	_check(main.scene_mode == "cafe" and main._page == "report" and GameState.cafe_pending == 117,
 		"Modal shields both the room switch and income shortcut")
 	await _close()
+	var toggle: Rect2 = buttons.switch.get_global_rect()
+	for destination in ["house", "cafe"]:
+		var point := toggle.get_center()
+		point.x = toggle.end.x - 3 if destination == "house" else toggle.position.x + 3
+		await _touch(point, true)
+		await _touch(point, false)
+		await _settle()
+		_check(main.scene_mode == destination and buttons.switch.get_global_rect() == toggle and
+			not main.feature_panel.visible and GameState.coins == coins and GameState.cafe_pending == 117,
+			"Tap the edge of the switch to enter %s without triggering a nearby action" % destination)
 	var strip: Vector2 = main.top_hud._action_info.get_global_rect().get_center()
 	await _touch(strip, true)
 	await _touch(strip, false)
@@ -376,10 +401,18 @@ func _room_navigation() -> void:
 func _cat_stride() -> void:
 	const Cat = preload("res://scripts/cat_sprite.gd")
 	const Roster = preload("res://scripts/cat_roster.gd")
-	var coats := []
+	var coats := Cat.COATS
+	var variants := {}
 	for breed in GameState.BREEDS:
-		coats.append(Roster.coat_for({"id": 1, "breed": breed}))
-	_check(Cat.COATS == coats and Roster.REGIONS.keys() == coats, "Match every breed to its portrait and animation")
+		var sample := {"breed": breed}
+		var coat := Roster.coat_for(sample)
+		var tint := Roster.tint_for(sample)
+		_check(Roster.COATS.has(breed) and coat in coats and Roster.REGIONS.has(coat)
+			and coat == Roster.coat_for({"id": 79, "breed": breed}) and tint.a == 1.0,
+			"Use a consistent portrait and animated coat for " + breed)
+		variants[coat + tint.to_html()] = true
+	_check(variants.size() == GameState.BREEDS.size(), "All breeds have a distinct coat and tint combination")
+	_check(Roster.REGIONS.keys() == coats, "Use the same order for the portrait and animation sheets")
 	_check(Cat.STAND.get_size() == Cat.CELL * Vector2(10, ceili(coats.size()/2.0)), "Each coat has five standing frames")
 	_check(Cat.SHEETS.size() == 6, "Load all movement sheets")
 	for index in coats.size():

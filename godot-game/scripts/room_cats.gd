@@ -96,6 +96,7 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 			cat.first_walk = index == 0 and room == "cafe"
 			cat.partner = -1
 		cat.coat = Roster.coat_for(data)
+		cat.tint = Roster.tint_for(data)
 		cat.unwell = bool(data.sick)
 		_visible_cats.append(cat)
 	queue_redraw()
@@ -352,7 +353,7 @@ func _draw() -> void:
 		var feline := obj.has("coat")
 		_shadow(pos, (53 if feline else 42) * zoom)
 		if feline:
-			Cat.paint(self, pos, obj.coat, obj.action, obj.facing, obj.phase, zoom)
+			Cat.paint(self, pos, obj.coat, obj.action, obj.facing, obj.phase, zoom, obj.tint)
 			if obj.action == "pet":
 				var t := fposmod(obj.phase, 1.16) / 1.16
 				var center := pos + Vector2(-obj.facing * 18, -146 * zoom - 32 * t)

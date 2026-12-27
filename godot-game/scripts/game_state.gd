@@ -5,20 +5,33 @@ const CafeEconomy = preload("res://scripts/cafe_economy.gd")
 const SAVE_PATH := "user://cat_cafe_save.json"
 const APP_VERSION := "godot-0.1.0"
 const CAFE_SLOT_COUNT := 3
+const MAX_TIER := CafeEconomy.MAX_TIER
+const HOUSE_CAPACITIES := [4, 4, 5, 5, 6, 6, 7, 7, 8, 9]
+# The first two expansions fit a new player's budget. After the 12,000-coin
+# step to level four, each expansion costs triple the previous one.
+const HOUSE_COSTS := [500, 1500, 12000, 36000, 108000, 324000, 972000, 2916000, 8748000]
+const BREEDS_PER_TIER := 3
+# Ordered in groups of three. This is the shared unlock order for every source.
 const BREEDS := [
-	"英短", "布偶", "橘猫", "三花", "暹罗", "奶牛猫", "缅因", "金渐层",
-	"银渐层", "孟加拉豹猫", "玳瑁猫", "临清狮子猫", "土耳其梵猫"
+	"英短", "橘猫", "三花",
+	"布偶", "金渐层", "银渐层",
+	"缅因", "孟加拉豹猫", "土耳其梵猫",
+	"暹罗", "奶牛猫", "玳瑁猫",
+	"临清狮子猫", "美短", "俄罗斯蓝猫",
+	"挪威森林猫", "波斯猫", "伯曼猫",
+	"阿比西尼亚猫", "雪鞋猫", "英国长毛猫",
+	"西伯利亚猫", "索马里猫", "土耳其安哥拉猫",
+	"尼伯龙猫", "埃及猫", "褴褛猫",
+	"沙特尔猫", "拉邦猫", "金吉拉"
 ]
-# 品阶由品种决定，避免同一品种在市场、救助和繁育后出现不同阶级。
-# 1 阶是常见家猫，2 阶是稀有花色，3 阶是体型或花纹更特殊的品种。
-const BREED_TIERS := {
-	"英短": 1, "蓝猫": 1, "橘猫": 1, "橘狸": 1, "三花": 1, "暹罗": 1,
-	"奶牛猫": 1, "奶牛": 1, "黑白": 1, "燕尾服": 1,
-	"布偶": 2, "金渐层": 2, "银渐层": 2, "玳瑁": 2, "玳瑁猫": 2,
-	"临清狮子猫": 2, "临清狮子": 2,
-	"缅因": 3, "缅因猫": 3, "孟加拉": 3, "孟加拉豹猫": 3, "土耳其梵猫": 3
+const BREED_ALIASES := {
+	"蓝猫": "英短", "橘狸": "橘猫", "奶牛": "奶牛猫", "黑白": "奶牛猫",
+	"燕尾服": "奶牛猫", "玳瑁": "玳瑁猫", "临清狮子": "临清狮子猫",
+	"缅因猫": "缅因", "孟加拉": "孟加拉豹猫", "土耳其梵": "土耳其梵猫"
 }
 const MARKET_NAMES := ["云朵", "小麦", "星河", "焦糖", "芝士", "薄荷"]
+const MARKET_PRICES := [180, 980, 9800, 98000, 980000]
+const MARKET_QUALITY_CAPS := [2, 2, 3, 3, 3, 4, 4, 4, 5, 5]
 # Every cat carries three to six personality tags.  The first tag remains in
 # `trait` for old scripts, while `traits` and `trait_ranks` hold the complete
 # profile used by new UI and economy code.  Rank 1..5 maps to the five quality
@@ -36,6 +49,7 @@ var cafe_level: int = 1
 var food_stock: int = 12
 var toy_uses: int = 5
 var cats: Array[Dictionary] = []
+var collected_breeds: Dictionary = {}
 var cafe_slots: Array[int] = [-1, -1, -1]
 var cafe_pending: int = 0
 var cafe_operation: Dictionary = {}
@@ -59,8 +73,7 @@ var room_cleanliness: int = 100
 var room_clean_cost: int = 20
 
 func _ready() -> void:
-	load_game()
-	if cats.is_empty():
+	if not load_game():
 		cats = [
 			make_cat(1, "奶糖", "英短", "普通", 1, "好喂养"),
 			make_cat(2, "团子", "布偶", "良好", 2, "擅长猫咖"),
@@ -89,10 +102,45 @@ func make_cat(cat_id: int, cat_name: String, breed: String, quality: String, tie
 	ensure_traits(cat)
 	return cat
 
-## Return the canonical tier for a breed. Unknown or legacy aliases stay at tier 1.
+func canonical_breed(breed: String) -> String:
+	return BREED_ALIASES.get(breed, breed)
+
 func breed_tier(breed: String) -> int:
-	var value := int(BREED_TIERS.get(breed, 1))
-	return clampi(value, 1, 3)
+	var index := BREEDS.find(canonical_breed(breed))
+	return 1 + floori(float(maxi(0, index)) / BREEDS_PER_TIER)
+
+func breeds_at_tier(tier: int) -> Array:
+	if tier < 1 or tier > MAX_TIER:
+		return []
+	return BREEDS.slice((tier - 1) * BREEDS_PER_TIER, tier * BREEDS_PER_TIER)
+
+func unlocked_breeds() -> Array:
+	return BREEDS.slice(0, house_level * BREEDS_PER_TIER)
+
+func record_owned_breeds() -> void:
+	for cat in cats:
+		var breed := canonical_breed(String(cat.get("breed", "")))
+		if breed in BREEDS:
+			collected_breeds[breed] = true
+
+func house_capacity(at_level: int = house_level) -> int:
+	return HOUSE_CAPACITIES[clampi(at_level, 1, MAX_TIER) - 1]
+
+func free_cat_spaces() -> int:
+	# An in-progress litter reserves its slot even across a reload.
+	return maxi(0, house_capacity() - cats.size() - int(not breeding.is_empty()))
+
+func house_upgrade_cost() -> int:
+	return HOUSE_COSTS[house_level - 1] if house_level < MAX_TIER else 0
+
+func upgrade_house(expected_level: int) -> bool:
+	var cost := house_upgrade_cost()
+	if house_level != expected_level or cost <= 0 or coins < cost:
+		return false
+	coins -= cost
+	house_level += 1
+	_save_now()
+	return true
 
 ## Apply the breed rule to a cat loaded from an old save or created by a system flow.
 func normalize_cat_tier(cat: Dictionary) -> void:
@@ -105,7 +153,7 @@ func normalize_cat_tier(cat: Dictionary) -> void:
 	ensure_traits(cat)
 
 func _roll_attraction(cat: Dictionary) -> float:
-	var tier := clampi(int(cat.get("tier", breed_tier(String(cat.get("breed", ""))))), 1, 3)
+	var tier := clampi(int(cat.get("tier", 1)), 1, MAX_TIER)
 	var spread := float(CafeEconomy.ATTRACT_VARIANCE.get(tier, 0.08))
 	var rng := RandomNumberGenerator.new()
 	rng.seed = (str(cat.get("id", 0)) + str(cat.get("name", "")) + str(cat.get("breed", "")) + str(cat.get("quality", ""))).hash()
@@ -128,9 +176,8 @@ func ensure_traits(cat: Dictionary) -> void:
 		primary = "亲人"
 	if not saved.has(primary):
 		saved.push_front(primary)
-	var tier := breed_tier(String(cat.get("breed", "")))
 	var quality := String(cat.get("quality", "普通"))
-	var target := clampi(3 + mini(2, tier - 1) + (1 if quality_rank(quality) >= 4 else 0), 3, 6)
+	var target := trait_count(cat)
 	if saved.size() < target:
 		saved = _generate_traits(cat, target, saved)
 	elif saved.size() > 6:
@@ -156,16 +203,20 @@ func quality_rank(quality: String) -> int:
 func trait_count(cat: Dictionary) -> int:
 	if cat.is_empty():
 		return 0
-	return clampi(3 + mini(2, breed_tier(String(cat.get("breed", ""))) - 1) + (1 if quality_rank(String(cat.get("quality", "普通"))) >= 4 else 0), 3, 6)
+	var tier := breed_tier(String(cat.get("breed", "")))
+	var extra := int(quality_rank(String(cat.get("quality", "普通"))) >= 4)
+	return mini(6, 3 + int(tier >= 3) + int(tier >= 6) + int(tier >= 9) + extra)
 
 func _trait_roll_rank(cat: Dictionary, index: int) -> int:
 	var seed := (str(cat.get("id", 0)) + str(cat.get("breed", "")) + str(index)).hash()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed
-	var rank := quality_rank(String(cat.get("quality", "普通"))) + rng.randi_range(-1, 1)
-	if breed_tier(String(cat.get("breed", ""))) >= 2 and rng.randf() < 0.35:
+	var quality := quality_rank(String(cat.get("quality", "普通")))
+	var rank := quality + rng.randi_range(-1, 1)
+	var tier := breed_tier(String(cat.get("breed", "")))
+	if rng.randf() < (tier - 1) * 0.08:
 		rank += 1
-	return clampi(rank, 1, 5)
+	return clampi(rank, 1, mini(5, quality + 1))
 
 func _generate_traits(cat: Dictionary, target: int, current: Array) -> Array:
 	var result := current.duplicate()
@@ -302,17 +353,22 @@ func remove_from_cafe(slot: int) -> void:
 		_save_now()
 
 func start_breeding(first_id: int, second_id: int) -> bool:
-	if not breeding.is_empty() or first_id == second_id:
+	if not breeding.is_empty() or free_cat_spaces() == 0 or first_id == second_id:
 		return false
 	var first := get_cat(first_id)
 	var second := get_cat(second_id)
 	if not cat_unavailable_reason(first).is_empty() or not cat_unavailable_reason(second).is_empty() or bool(first.at_cafe) or bool(second.at_cafe):
+		return false
+	if not _can_pass_breed(first) and not _can_pass_breed(second):
 		return false
 	first.breeding = true
 	second.breeding = true
 	breeding = {"first": first_id, "second": second_id, "finish": Time.get_unix_time_from_system() + 60}
 	_save_now()
 	return true
+
+func _can_pass_breed(parent: Dictionary) -> bool:
+	return breed_tier(String(parent.breed)) <= house_level
 
 func process_breeding() -> bool:
 	if breeding.is_empty() or Time.get_unix_time_from_system() < int(breeding.finish):
@@ -324,7 +380,12 @@ func process_breeding() -> bool:
 	var new_id := 1
 	for cat in cats:
 		new_id = maxi(new_id, int(cat.id) + 1)
-	var breed: String = String(first.breed if randf() < 0.5 else second.breed)
+	# A gifted or legacy cat may be above the current unlock tier. In that
+	# case inherit the other parent's breed. Honor already-started legacy pairs.
+	var parents := [first, second].filter(_can_pass_breed)
+	if parents.is_empty():
+		parents = [first, second]
+	var breed := String(parents.pick_random().breed)
 	var kitten := make_cat(new_id, "小奶猫", breed, "普通", breed_tier(breed), "亲人")
 	var inherited: Array = []
 	for parent in [first, second]:
@@ -357,6 +418,7 @@ func sell_cat(cat_id: int) -> int:
 	var cat := get_cat(cat_id)
 	if cat.is_empty() or not cat_unavailable_reason(cat).is_empty():
 		return 0
+	record_owned_breeds()
 	var price := CafeEconomy.sell_price(cat)
 	for slot in cafe_slots.size():
 		if cafe_slots[slot] == cat_id:
@@ -394,36 +456,43 @@ func refresh_market(free_refresh: bool = false) -> bool:
 		if coins < cost: return false
 		coins -= cost
 		market_refreshes += 1
-	# Deal six at a time from one shuffled deck per day. Buying a cat or
-	# reopening the game cannot bring it back in the next batch.
-	# Only offer breeds unlocked by the cattery level.  A breed's tier remains
-	# canonical even when it becomes available at a later house level.
-	# House level 1 can show common tier 1 breeds. Tier 2 unlocks at level 2,
-	# while the rarest tier 3 requires the previously promised level 3 cattery.
-	var unlocked_tier := clampi(house_level, 1, 3)
-	var breeds: Array = BREEDS.filter(func(item: String) -> bool: return breed_tier(item) <= unlocked_tier)
-	if breeds.is_empty():
-		breeds = [BREEDS[0]]
+	market_cats = _market_batch()
+	_save_now()
+	return true
+
+func _market_batch() -> Array[Dictionary]:
+	# Deal six from a daily shuffle. Even with only three available breeds
+	# each refresh rotates the names and generates six new individual rolls.
+	var breeds := unlocked_breeds()
 	var rng := RandomNumberGenerator.new()
-	rng.seed = Time.get_date_string_from_system().hash()
+	var day := Time.get_date_string_from_system()
+	rng.seed = day.hash()
 	for i in range(breeds.size() - 1, 0, -1):
 		var j := rng.randi_range(0, i)
 		var swap: String = breeds[i]
 		breeds[i] = breeds[j]
 		breeds[j] = swap
 	var offset := market_refreshes * MARKET_NAMES.size()
-	market_cats.clear()
+	rng.seed = (day + ":" + str(market_refreshes)).hash()
+	var highest: int = MARKET_QUALITY_CAPS[house_level - 1]
+	var qualities := [1, 1, 1, 2, maxi(2, highest - 1), highest]
+	var batch: Array[Dictionary] = []
 	for index in MARKET_NAMES.size():
-		var selected_breed: String = breeds[(offset + index) % breeds.size()]
-		var sample := make_cat(100 + index, MARKET_NAMES[index], selected_breed, quality_name(1 + index % 4), breed_tier(selected_breed), "亲人")
-		market_cats.append({
-			"id": 100 + index, "name": MARKET_NAMES[index], "breed": selected_breed,
-			"quality": 1 + index % 4, "tier": breed_tier(selected_breed),
-			"price": 180 + index * 80, "trait": sample.trait, "traits": sample.traits,
+		var position := (index + market_refreshes) % MARKET_NAMES.size()
+		var breed: String = breeds[(offset + position) % breeds.size()]
+		var tier := breed_tier(breed)
+		var quality: int = qualities[index]
+		var price: int = MARKET_PRICES[quality - 1] + 100 * (tier - 1) ** 3
+		var id := rng.randi_range(100, 1000000)
+		var tag: String = PERSONALITY_TAGS[rng.randi_range(0, PERSONALITY_TAGS.size() - 1)]
+		var sample := make_cat(id, MARKET_NAMES[index], breed, quality_name(quality), tier, tag)
+		batch.append({
+			"id": id, "name": sample.name, "breed": breed,
+			"quality": quality, "tier": tier,
+			"price": price, "trait": sample.trait, "traits": sample.traits,
 			"trait_ranks": sample.trait_ranks, "attraction_roll": sample.attraction_roll
 		})
-	_save_now()
-	return true
+	return batch
 
 func market_preview(offer: Dictionary, id := 0) -> Dictionary:
 	var breed := String(offer.breed)
@@ -442,10 +511,11 @@ func market_preview(offer: Dictionary, id := 0) -> Dictionary:
 	return cat
 
 func buy_market_cat(index: int) -> bool:
-	if index < 0 or index >= market_cats.size() or cats.size() >= 4 + house_level:
+	if index < 0 or index >= market_cats.size() or free_cat_spaces() == 0:
 		return false
 	var offer: Dictionary = market_cats[index]
-	if coins < int(offer.price): return false
+	if breed_tier(offer.breed) > house_level or coins < int(offer.price):
+		return false
 	var new_id := 1
 	for cat in cats: new_id = maxi(new_id, int(cat.id) + 1)
 	var purchased := market_preview(offer, new_id)
@@ -621,9 +691,11 @@ func buy_toys(amount: int = 3) -> bool:
 	return true
 
 func _save_now() -> void:
+	record_owned_breeds()
 	last_saved_at = Time.get_unix_time_from_system()
 	var payload := {"version": APP_VERSION, "coins": coins, "reputation": reputation, "house_level": house_level,
 		"cafe_level": cafe_level, "food_stock": food_stock, "toy_uses": toy_uses, "cats": cats,
+		"collected_breeds": collected_breeds.keys(),
 		"cafe_slots": cafe_slots, "breeding": breeding, "last_saved_at": last_saved_at,
 		"cafe_pending": cafe_pending, "cafe_operation": cafe_operation,
 		"market_refreshes": market_refreshes, "market_cats": market_cats, "events": events,
@@ -639,20 +711,20 @@ func _save_now() -> void:
 	if file:
 		file.store_string(JSON.stringify(payload))
 
-func load_game() -> void:
+func load_game() -> bool:
 	if not FileAccess.file_exists(SAVE_PATH):
-		return
+		return false
 	var file := FileAccess.open(SAVE_PATH, FileAccess.READ)
 	if not file:
-		return
+		return false
 	var data = JSON.parse_string(file.get_as_text())
 	if not data is Dictionary or data.get("version", "") != APP_VERSION:
-		return
+		return false
 	if not data.get("cats", []) is Array:
-		return
+		return false
 	coins = int(data.get("coins", coins))
 	reputation = int(data.get("reputation", reputation))
-	house_level = int(data.get("house_level", house_level))
+	house_level = clampi(int(data.get("house_level", house_level)), 1, MAX_TIER)
 	cafe_level = int(data.get("cafe_level", cafe_level))
 	clinic_beds = clampi(int(data.get("clinic_beds", 3)), 3, 5)
 	if data.get("settings") is Dictionary:
@@ -676,6 +748,13 @@ func load_game() -> void:
 			saved_cat.level = CafeEconomy.level(saved_cat)
 			normalize_cat_tier(saved_cat)
 			cats.append(saved_cat)
+	collected_breeds.clear()
+	if data.get("collected_breeds") is Array:
+		for item in data.collected_breeds:
+			var breed := canonical_breed(str(item))
+			if breed in BREEDS:
+				collected_breeds[breed] = true
+	record_owned_breeds()
 	var saved_slots = data.get("cafe_slots", [])
 	cafe_slots.clear()
 	if saved_slots is Array:
@@ -684,8 +763,16 @@ func load_game() -> void:
 	breeding = data.get("breeding", breeding)
 	market_refreshes = int(data.get("market_refreshes", market_refreshes))
 	market_cats.clear()
+	var replacements: Array[Dictionary] = []
 	for offer in data.get("market_cats", []):
 		if not offer is Dictionary or not offer.has_all(["name", "breed", "quality", "price"]):
+			continue
+		# Only replace legacy listings that moved above this player's tier.
+		# Don't refill sold slots, spend coins or advance the refresh counter.
+		if breed_tier(offer.breed) > house_level:
+			if replacements.is_empty():
+				replacements = _market_batch()
+			market_cats.append(replacements[market_cats.size() % replacements.size()])
 			continue
 		var preview := market_preview(offer)
 		for field in ["tier", "trait", "traits", "trait_ranks", "attraction_roll"]:
@@ -724,3 +811,4 @@ func load_game() -> void:
 	room_cleanliness = int(data.get("room_cleanliness", room_cleanliness))
 	last_daily_reset = int(data.get("last_daily_reset", last_daily_reset))
 	last_weekly_reset = int(data.get("last_weekly_reset", last_weekly_reset))
+	return true

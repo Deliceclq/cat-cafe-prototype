@@ -91,10 +91,12 @@ func _shift(main, slot := -1) -> void:
 				action = "免费治疗并上岗"
 			elif reason == "生病":
 				action = "生病 · 治疗室已满"
-			var label := "%s  Lv.%d  ·  %s  ·  %s\n吸引力 %s    ·    互动 %d 金币/次" % [
-				cat.name, Economy.level(cat), cat.quality, action, Economy.attraction_text(cat), Economy.interaction_fee(cat)]
-			main.add_feature_button(label, _assign.bind(main, slot, int(cat.id), treat),
-				not reason.is_empty() and not treat, "", "ffedb8", Roster.coat_for(cat)).name = "CafeAssign%d" % cat.id
+			var label := "%s  Lv.%d  ·  %d阶%s  ·  %s\n吸引力 %s    ·    互动 %d 金币/次" % [
+				cat.name, Economy.level(cat), cat.tier, cat.quality, action, Economy.attraction_text(cat), Economy.interaction_fee(cat)]
+			var choose: Button = main.add_feature_button(label, _assign.bind(main, slot, int(cat.id), treat),
+				not reason.is_empty() and not treat, "", "ffedb8", Roster.coat_for(cat))
+			choose.name = "CafeAssign%d" % cat.id
+			Roster.tint_button_icon(choose, cat)
 		return
 	main.panel_start("shift", "营业阵容", _shift_summary(main.cafe_service))
 	for index in slots.size():
@@ -104,6 +106,7 @@ func _shift(main, slot := -1) -> void:
 		else:
 			var caption := _shift_cat(main.cafe_service, index, cat)
 			_watch = main.add_feature_button(caption, _remove.bind(main, index, int(cat.id)), false, "", "f6e9cc", Roster.coat_for(cat))
+			Roster.tint_button_icon(_watch, cat)
 		_watch.name = "CafeSlot%d" % index
 	for cat in main.cafe_service.active_cats():
 		if int(cat.satiety) < 15:
@@ -113,7 +116,7 @@ func _shift(main, slot := -1) -> void:
 		var cost := GameState.cleaning_cost()
 		main.add_feature_button("清洁房间  ·  %d 金币" % cost, _clean.bind(main),
 			GameState.coins < cost, "clean", Flat.MINT).name = "CafeClean"
-	main.panel_line("在猫咪档案里花金币升级可提升吸引力。\n撤下全部猫咪后，猫咖会停止接待。")
+	main.panel_line("在档案升级可提升吸引力，每级互动多赚 1 金币。\n撤下全部猫咪后，猫咖会停止接待。")
 
 func _feed(main, id: int) -> void:
 	var cat := GameState.get_cat(id)
@@ -261,16 +264,20 @@ func _manage(main) -> void:
 			var treat := GameState.can_treat_for_cafe(cat)
 			var label := "免费治疗%s并上岗" % cat.name if treat else "安排%s上岗" % cat.name
 			label += "\nLv.%d   ·   吸引力 %s" % [Economy.level(cat), Economy.attraction_text(cat)]
-			main.add_feature_button(label, _assign.bind(main, GameState.cafe_slots.find(-1), int(cat.id), treat),
-				false, "", Flat.SOFT, Roster.coat_for(cat)).name = "CafeQuickShift"
+			var quick_shift: Button = main.add_feature_button(label, _assign.bind(main, GameState.cafe_slots.find(-1), int(cat.id), treat),
+				false, "", Flat.SOFT, Roster.coat_for(cat))
+			quick_shift.name = "CafeQuickShift"
+			Roster.tint_button_icon(quick_shift, cat)
 	var cost: int = service.expansion_cost()
 	if cost <= 0:
 		main.panel_line("猫咖已满级，营业位 %d 个。" % GameState.cafe_slots.size())
 		return
-	var extra := "营业位 +1  ·  客流 +5%"
+	var extra := "客流 +5%"
+	if service.expansion_adds_slot():
+		extra += "  ·  营业位 +1"
 	if service.seat_capacity() < 6:
 		extra += "  ·  客座 +1"
-	main.panel_line("升级后    %s\n持有 %d 金币" % [extra, GameState.coins])
+	main.panel_line("升至 %d 级    %s\n持有 %d 金币" % [GameState.cafe_level + 1, extra, GameState.coins])
 	main.add_feature_button("扩张猫咖    ·    %d 金币" % cost, _expand.bind(main), GameState.coins < cost, "plus", Flat.YELLOW)
 
 func _toggle(main) -> void:
@@ -280,7 +287,11 @@ func _toggle(main) -> void:
 	_manage(main)
 
 func _expand(main) -> void:
+	var previous_slots := GameState.cafe_slots.size()
 	if main.cafe_service.expand():
-		main.show_notice("猫咖升至 %d 级，新增一个营业位" % GameState.cafe_level)
+		var message := "猫咖升至 %d 级" % GameState.cafe_level
+		if GameState.cafe_slots.size() > previous_slots:
+			message += "，新增一个营业位"
+		main.show_notice(message)
 		main.refresh_ui()
 	_manage(main)

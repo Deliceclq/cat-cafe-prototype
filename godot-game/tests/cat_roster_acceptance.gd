@@ -171,6 +171,9 @@ func _run() -> void:
 	_check(_has_coat(profile, "orange"), "Keep the orange cat in its profile")
 	_check_attraction(profile, selected)
 	var next_value := CafeEconomy.attraction_text(selected, 1)
+	var fee := CafeEconomy.interaction_fee(selected)
+	_check(profile.find_child("NextFee", true, false).text == "互动 %d → %d 金币/次" % [fee, fee + 1],
+		"Preview the cat's next interaction fee on its upgrade button")
 	_check(profile.find_child("NextAttraction", true, false).text.ends_with(next_value),
 		"Preview the selected cat's next attraction before spending")
 	var balance := GameState.coins
@@ -182,6 +185,7 @@ func _run() -> void:
 		"Charge the displayed price once without a second confirmation")
 	_check_attraction(profile, selected)
 	_check(CafeEconomy.attraction_text(selected) == next_value, "Match the preview after a fractional attraction gain")
+	_check(CafeEconomy.interaction_fee(selected) == fee + 1, "The upgraded cat earns its advertised fee")
 	if not await _press(profile.find_child("UpgradeCat", true, false), "Try to upgrade with an empty wallet"):
 		return
 	_check(GameState.coins == 0 and selected.level == 2 and "金币不足" in roster.find_child("CareFeedback", true, false).text,
@@ -309,9 +313,11 @@ func _expanded_breeds(main) -> void:
 	GameState.reconcile_cafe_slots()
 	GameState.house_level = 1
 	GameState.coins = 1000
+	GameState.collected_breeds.clear()
 	main.open_action("market")
 	await _settle()
 	var seen := {}
+	var last_batch := []
 	for batch in 3:
 		if batch > 0:
 			if not await _press(main.feature_actions.get_child(0), "Refresh the market with coins"):
@@ -323,7 +329,9 @@ func _expanded_breeds(main) -> void:
 		_check(offered.size() == 6 and offered.all(func(b): return GameState.breed_tier(b) <= GameState.house_level),
 			"Six market offers stay within the cattery's unlocked tier")
 		_check(GameState.market_cats.all(func(offer): return offer.tier == 1), "Market tiers respect a level-one cattery")
-	_check(seen.size() <= 6 and seen.keys().all(func(b): return GameState.breed_tier(b) == 1),
+		_check(offered != last_batch, "Even a deck of three rotates after paying for new listings")
+		last_batch = offered
+	_check(seen.size() == 3 and seen.keys().all(func(b): return GameState.breed_tier(b) == 1),
 		"Level-one market only offers canonical tier-one breeds")
 	_check(GameState.coins == 700, "One free refresh followed by 100 and 200 coins")
 	var rescue := main.feature_actions.get_child(2) as Button
@@ -352,6 +360,8 @@ func _expanded_breeds(main) -> void:
 			"Market offer tier always matches its breed")
 	_check(has_tier_three, "A full deck at level three includes tier-three breeds")
 	await _legacy_market(main)
+	GameState.collected_breeds.clear()
+	GameState.house_level = 5
 	GameState.cats.assign([
 		GameState.make_cat(20, "雪团", "临清狮子猫", "普通", 1, "亲人"),
 		GameState.make_cat(21, "星星", "孟加拉豹猫", "普通", 1, "亲人")
@@ -361,6 +371,12 @@ func _expanded_breeds(main) -> void:
 	GameState.breeding.finish = 0
 	_check(GameState.process_breeding() and GameState.cats.back().breed in ["临清狮子猫", "孟加拉豹猫"],
 		"A kitten inherits a parent's breed")
+	var kitten: Dictionary = GameState.cats.back()
+	_check(kitten.tier == GameState.breed_tier(kitten.breed), "Kitten tier follows the chosen breed")
+	GameState.cats.append(GameState.make_cat(23, "毛球", "美短", "普通", 1, "亲人"))
+	GameState.save_game()
+	GameState.sell_cat(23)
+	GameState.load_game()
 	main.open_action("album")
 	await _settle()
 	var tier_headers := []
@@ -370,11 +386,126 @@ func _expanded_breeds(main) -> void:
 			tier_headers.append(child.text)
 		if child is GridContainer:
 			grids.append(child)
-	_check(tier_headers.size() == 3 and tier_headers[0].begins_with("1 阶") and tier_headers[1].begins_with("2 阶")
-		and tier_headers[2].begins_with("3 阶") and grids.size() == 3,
+	_check(tier_headers.size() == 10 and grids.size() == 10,
 		"The album groups breeds into ordered tier sections")
-	_check(main.feature_body.text.contains("2 / 13"),
-		"The album shows thirteen breeds and counts each owned breed only once")
+	for index in grids.size():
+		var cards: Array = grids[index].get_children()
+		_check(tier_headers[index].begins_with("%d 阶" % (index + 1)) and cards.size() == 3 and
+			cards.map(func(card): return String(card.name).trim_prefix("Breed_")) == GameState.breeds_at_tier(index + 1),
+			"Tier %d has exactly three named cards in catalogue order" % (index + 1))
+	_check("3 / 30" in main.feature_body.text and "当前持有 2 种" in main.feature_body.text,
+		"The album remembers sold breeds and ignores duplicate cats")
+	var sold: Control = main.feature_actions.find_child("Breed_美短", true, false)
+	var locked: Control = main.feature_actions.find_child("Breed_西伯利亚猫", true, false)
+	_check(sold.find_children("*", "TextureRect", true, false)[0].self_modulate != Color.BLACK
+		and locked.find_children("*", "TextureRect", true, false)[0].self_modulate == Color.BLACK,
+		"Sharing a coat does not unlock another breed, and a sold breed stays lit")
+	main._scroll.scroll_vertical = 10000
+	await _settle()
+	_check(main._scroll.get_global_rect().encloses(grids.back().get_global_rect()), "Tier ten is reachable on the portrait display")
+	await _house_progression(main)
+	_capacity_rules(main)
+
+
+func _house_progression(main) -> void:
+	GameState.house_level = 1
+	GameState.coins = 2000
+	main.open_action("house")
+	await _settle()
+	for cost in [500, 1500, 12000]:
+		var upgrade: Button = main.feature_actions.get_children().filter(func(n): return n is Button and "升级猫舍" in n.text).front()
+		var next := GameState.house_level + 1
+		var list := "、".join(GameState.breeds_at_tier(next))
+		_check(str(cost) in upgrade.text and main.feature_actions.get_children().any(func(n): return n is Label and list in n.text),
+			"Show the next three breeds and the exact price before upgrading")
+		if not await _press(upgrade, "Request an upgrade from the house panel"):
+			return
+	_check(GameState.coins == 0 and GameState.house_level == 3 and GameState.house_capacity() == 5,
+		"The first 2,000 coins reach level three but cannot buy another level")
+	GameState.load_game()
+	_check(GameState.coins == 0 and GameState.house_level == 3, "Cattery spending survives a reload")
+	var capacities := [4, 4, 5, 5, 6, 6, 7, 7, 8, 9]
+	var unique := {}
+	var spent := 2000
+	for tier in range(1, 11):
+		GameState.house_level = tier
+		var breeds := GameState.breeds_at_tier(tier)
+		_check(breeds.size() == 3 and GameState.house_capacity() == capacities[tier - 1]
+			and GameState.unlocked_breeds().size() == tier * 3, "Stagger capacity while unlocking three breeds at level %d" % tier)
+		for breed in breeds:
+			unique[breed] = true
+			var cat := GameState.make_cat(tier, "学徒", breed, "普通", 1, "亲人")
+			var limits := CafeEconomy.attraction_range(cat)
+			_check(cat.tier == tier and cat.traits.size() == [3,3,4,4,4,5,5,5,6,6][tier - 1]
+				and cat.trait_ranks.size() == cat.traits.size() and cat.trait_ranks.values().max() <= 2
+				and cat.attraction_roll * 10.0 >= limits[0] - 0.001 and cat.attraction_roll * 10.0 <= limits[1] + 0.001,
+				"Breed, traits and initial attraction for " + breed)
+		var deck := {}
+		var valid := true
+		GameState.market_refreshes = 0
+		GameState.coins = 5500
+		for batch in 11:
+			valid = valid and GameState.refresh_market(batch == 0) and GameState.market_cats.size() == 6
+			for offer in GameState.market_cats:
+				deck[offer.breed] = true
+				var sample := GameState.market_preview(offer)
+				valid = valid and sample.tier <= tier and offer.quality <= [2,2,3,3,3,4,4,4,5,5][tier - 1] \
+					and CafeEconomy.sell_price(sample) < offer.price
+		_check(valid and deck.size() == tier * 3 and GameState.coins == 0 and not GameState.refresh_market(),
+			"Ten paid refreshes cover all eligible breeds, without instant resale profit, at level %d" % tier)
+		if tier >= 3 and tier < 10:
+			var cost := 12000 * int(pow(3, tier - 3))
+			GameState.coins = cost - 1
+			_check(GameState.house_upgrade_cost() == cost and not GameState.upgrade_house(tier) and GameState.coins == cost - 1,
+				"Each late cattery upgrade triples and rejects an underpayment")
+			GameState.coins = cost
+			_check(GameState.upgrade_house(tier) and not GameState.upgrade_house(tier) and GameState.coins == 0
+				and GameState.house_level == tier + 1, "Charge one exact payment per expansion")
+			spent += cost
+	_check(spent == 13118000 and GameState.house_upgrade_cost() == 0 and not GameState.upgrade_house(10),
+		"Cattery stops at level ten after 13,118,000 coins")
+	_check(unique.size() == 30 and GameState.BREEDS.size() == 30 and GameState.breed_tier("蓝猫") == 1
+		and GameState.breed_tier("银渐层") == 2 and GameState.breed_tier("奶牛") == GameState.breed_tier("奶牛猫"),
+		"Thirty distinct breeds with stable legacy aliases")
+
+
+func _capacity_rules(main) -> void:
+	GameState.house_level = 1
+	GameState.coins = 5000
+	GameState.market_refreshes = 0
+	GameState.tasks.erase("stray_day")
+	GameState.cats.assign([GameState.make_cat(1, "蓝蓝", "英短", "普通", 1, "安静"),
+		GameState.make_cat(2, "团子", "布偶", "良好", 2, "擅长猫咖"),
+		GameState.make_cat(3, "小黑", "奶牛猫", "普通", 1, "独立")])
+	GameState.refresh_market(true)
+	_check(not GameState.start_breeding(2, 3) and GameState.start_breeding(1, 2), "New litters need an unlocked parental breed")
+	GameState.load_game()
+	var today := Time.get_date_string_from_system()
+	var stray: Dictionary = main.house_actions._rescue_cat(["云朵", "橘猫"])
+	main.house_actions._rescue(today, stray)
+	_check(GameState.free_cat_spaces() == 0 and GameState.cats.size() == 3 and not GameState.buy_market_cat(0)
+		and GameState.coins == 5000 and not GameState.tasks.has("stray_day"), "Reserved kitten space blocks purchase and adoption after reload")
+	GameState.breeding.finish = 0
+	_check(GameState.process_breeding() and GameState.cats.back().breed == "英短" and GameState.cats.size() == 4
+		and not GameState.start_breeding(1, 2), "A gifted cat cannot pass a locked breed or exceed capacity")
+	GameState.cats.append(GameState.make_cat(5, "老猫", "暹罗", "稀有", 1, "亲人"))
+	GameState.market_cats.assign([{"id": 44, "name": "小黑", "breed": "奶牛猫", "tier": 1, "quality": 1, "price": 180}])
+	var old_cat := GameState.get_cat(5)
+	old_cat.level = 9
+	old_cat.upgrade_spent = 5800
+	old_cat.tier = 1
+	GameState.save_game()
+	GameState.load_game()
+	var saved := GameState.get_cat(5)
+	_check(GameState.cats.size() == 5 and saved.tier == 4 and saved.level == 9 and saved.upgrade_spent == 5800
+		and is_equal_approx(saved.attraction_roll, old_cat.attraction_roll) and GameState.free_cat_spaces() == 0,
+		"Over-capacity saves keep all cats, their training and individual rolls")
+	_check(GameState.market_cats.size() == 1 and GameState.market_cats[0].tier == 1 and GameState.market_refreshes == 0
+		and GameState.coins == 5000, "Repair a reclassified listing without charging or refilling sold slots")
+	GameState.cats.clear()
+	GameState.save_game()
+	GameState._ready()
+	_check(GameState.cats.is_empty() and GameState.collected_breeds.has("暹罗"), "Reloading an empty roster never awards a second starter team")
 
 
 func _legacy_market(main) -> void:

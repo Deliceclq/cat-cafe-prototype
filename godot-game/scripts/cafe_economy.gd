@@ -2,10 +2,14 @@ extends RefCounted
 ## Shared by the profile, staffing preview and the live/offline cafe.
 
 const MAX_LEVEL := 10
-const COSTS := [100, 180, 300, 460, 680, 960, 1320, 1800, 2400]
+const MAX_TIER := 10
+const COSTS := [100, 200, 500, 1500, 4500, 13500, 40500, 121500, 364500]
 const ATTRACT := {"普通": 10, "良好": 16, "稀有": 25, "臻品": 38, "传说": 55}
 const FEES := {"普通": 4, "良好": 6, "稀有": 9, "臻品": 13, "传说": 18}
-const ATTRACT_VARIANCE := {1: 0.08, 2: 0.10, 3: 0.12}
+const ATTRACT_VARIANCE := {
+	1: 0.08, 2: 0.10, 3: 0.12, 4: 0.13, 5: 0.14,
+	6: 0.15, 7: 0.16, 8: 0.17, 9: 0.18, 10: 0.19
+}
 const SELL_BASE := {"普通": 140, "良好": 260, "稀有": 480, "臻品": 820, "传说": 1320}
 
 static func level(cat: Dictionary) -> int:
@@ -15,8 +19,11 @@ static func upgrade_cost(cat: Dictionary) -> int:
 	var current := level(cat)
 	return COSTS[current - 1] if current < MAX_LEVEL else 0
 
+static func _tier(cat: Dictionary) -> int:
+	return clampi(int(cat.get("tier", 1)), 1, MAX_TIER)
+
 static func _tier_bonus(cat: Dictionary) -> int:
-	return 10 * (clampi(int(cat.get("tier", 1)), 1, 3) - 1)
+	return 4 * (_tier(cat) - 1)
 
 static func _initial_roll(cat: Dictionary) -> float:
 	# New cats store this value so their individual score stays stable after
@@ -29,8 +36,7 @@ static func attraction_range(cat: Dictionary) -> Array[float]:
 	if cat.is_empty():
 		return [0.0, 0.0]
 	var base := float(ATTRACT.get(cat.get("quality", "普通"), 10))
-	var tier := clampi(int(cat.get("tier", 1)), 1, 3)
-	var spread := float(ATTRACT_VARIANCE.get(tier, 0.08))
+	var spread := float(ATTRACT_VARIANCE[_tier(cat)])
 	return [snapped(base * (1.0 - spread), 0.01), snapped(base * (1.0 + spread), 0.01)]
 
 static func attraction_range_text(cat: Dictionary) -> String:
@@ -41,7 +47,7 @@ static func sell_price(cat: Dictionary) -> int:
 	if cat.is_empty():
 		return 0
 	var base := int(SELL_BASE.get(cat.get("quality", "普通"), 140))
-	base += 80 * (clampi(int(cat.get("tier", 1)), 1, 3) - 1)
+	base += 80 * (_tier(cat) - 1)
 	# Upgrades are refundable at a 50% discount so replacing a trained cat
 	# remains useful without creating an infinite coin loop.
 	return maxi(1, roundi(base * 0.6 + int(cat.get("upgrade_spent", 0)) * 0.5))
@@ -82,16 +88,17 @@ static func attraction(cat: Dictionary, extra_levels: int = 0) -> float:
 	if cat.is_empty():
 		return 0.0
 	var base := float(ATTRACT.get(cat.get("quality", "普通"), 10)) * _initial_roll(cat)
-	var rank := clampi(level(cat) + extra_levels, 1, MAX_LEVEL)
-	var boost := 100 + _tier_bonus(cat) + 2 * (rank - 1)
+	var upgrades := clampi(level(cat) + extra_levels, 1, MAX_LEVEL) - 1
+	var boost := 100 + _tier_bonus(cat) + 4 * upgrades
 	boost += _trait_total(cat, _trait_list(cat))
 	var health := 0.8 if int(cat.get("health", 100)) < 50 else 1.0
-	return roundi(base * boost * health) / 100.0
+	# The flat part keeps training valuable for cats with a low starting score.
+	return snappedf((base * boost / 100.0 + 2 * upgrades) * health, 0.01)
 
 static func attraction_text(cat: Dictionary, extra_levels: int = 0) -> String:
 	return String.num(attraction(cat, extra_levels), 2).trim_suffix(".0")
 
-static func interaction_fee(cat: Dictionary) -> int:
+static func interaction_fee(cat: Dictionary, extra_levels: int = 0) -> int:
 	if cat.is_empty():
 		return 0
 	var base := int(FEES.get(cat.get("quality", "普通"), 4))
@@ -103,4 +110,5 @@ static func interaction_fee(cat: Dictionary) -> int:
 		boost += _trait_bonus(cat, "爱撒娇")
 	if tags.has("擅长猫咖"):
 		boost += 15 + _trait_bonus(cat, "擅长猫咖")
-	return roundi(base * boost / 100.0)
+	# Even a full cafe benefits from training a cat that already works there.
+	return roundi(base * boost / 100.0) + clampi(level(cat) + extra_levels, 1, MAX_LEVEL) - 1

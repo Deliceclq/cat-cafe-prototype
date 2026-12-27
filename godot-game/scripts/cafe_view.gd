@@ -266,6 +266,7 @@ func refresh() -> void:
 			Flat.skin(node, Flat.PAPER, 22, 42)
 			_button_icon(node, _portrait(cat) if not cat.is_empty() else Flat.icon("plus"), 84 if not cat.is_empty() else 48)
 			if not cat.is_empty():
+				Roster.tint_button_icon(node, cat)
 				node.pressed.connect(func() -> void: show_cat(cat_id))
 			else:
 				node.pressed.connect(func() -> void: show_assignment(index))
@@ -370,6 +371,7 @@ func _open(title: String, texture: Texture2D) -> void:
 	modal_title.text = title
 	modal_title.add_theme_font_size_override("font_size", 28 if title.length() > 10 else 36)
 	modal_icon.texture = texture
+	modal_icon.self_modulate = Color.WHITE
 	modal_scroll.scroll_vertical = 0
 	modal.show()
 
@@ -417,6 +419,7 @@ func show_assignment(slot: int) -> void:
 			action = "生病 · 治疗室已满"
 		var node := _action("%s · %s · %s" % [cat.name, cat.quality, action], _assign.bind(id, slot, treat), "CafeAssign%d" % id)
 		_button_icon(node, _portrait(cat), 76)
+		Roster.tint_button_icon(node, cat)
 		node.disabled = slot < 0 or (not reason.is_empty() and not treat)
 
 func show_cat(id: int) -> void:
@@ -424,6 +427,7 @@ func show_cat(id: int) -> void:
 	if cat.is_empty():
 		return
 	_open("%s · 营业猫咪" % cat["name"], _portrait(cat))
+	modal_icon.self_modulate = Roster.tint_for(cat)
 	_section("%s   ·   %s" % [cat.breed, cat.quality])
 	_line("健康   %d      心情   %d      饱腹   %d\n亲密度   %d      疲劳   %d      房间清洁   %d" % [
 		int(cat["health"]), int(cat["mood"]), int(cat["satiety"]), int(cat["bond"]),

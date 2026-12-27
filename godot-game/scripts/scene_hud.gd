@@ -5,6 +5,8 @@ signal chosen(key: String)
 const LEFT := ["event", "bag", "album"]
 const RIGHT := {"cafe": ["shift", "menu", "promo", "report", "cafe"],
 	"house": ["clinic", "dispatch", "market", "clean", "house"]}
+const QUICK_Y := 993
+const QUICK_HEIGHT := 108
 const BOTTOM := ["cats", "breed", "task", "shop"]
 const LABELS := {
 	"event":"事件", "bag":"物品", "album":"图鉴", "decor":"家具布局",
@@ -44,12 +46,14 @@ func _ready() -> void:
 	for side in RIGHT:
 		for i in RIGHT[side].size():
 			_shortcut(RIGHT[side][i], Vector2(595, 207 + i * 129))
+	# One shared entry below the room-specific management actions.
+	_shortcut("decor", Vector2(595, 207 + RIGHT.cafe.size() * 129))
 	for side in ["left", "right"]:
 		var x := 27 if side == "left" else 613
 		var fold := button(self, "fold_" + side, Rect2(x, 128, 80, 77), _fold.bind(side))
 		plate(fold, Rect2(13, 18, 54, 41), PAPER, 21)
 		_folds[side] = image(fold, Flat.icon("fold"), Rect2(16, 14, 48, 48))
-	_shortcut("decor", Vector2(10, 978))
+	_build_switch()
 	_build_quick("income", YELLOW)
 	_build_quick("care", MINT)
 	_build_bottom()
@@ -136,12 +140,6 @@ func _build_top() -> void:
 	plate(manager, Rect2(99, 61, 80, 10), "e4ddd0", 5)
 	_xp = plate(manager, Rect2(99, 61, 1, 10), "e9ac31", 5)
 
-	_switch = button(self, "switch", Rect2(247, 19, 226, 94), chosen.emit.bind("switch"))
-	buttons["switch"] = _switch
-	plate(_switch, Rect2(5, 10, 216, 74), PAPER, 37)
-	image(_switch, null, Rect2(14, 12, 70, 70)).name = "Destination"
-	text(_switch, "", Rect2(81, 15, 90, 62), 27, INK).name = "Go"
-	image(_switch, Flat.icon("arrow"), Rect2(162, 20, 54, 54))
 	plate(self, Rect2(513, 17, 187, 64), PAPER, 32).name = "CoinPlate"
 	image(self, Flat.icon("coin"), Rect2(514, 18, 62, 62)).name = "CoinIcon"
 	_money = text(self, "", Rect2(575, 28, 109, 42), 27, INK)
@@ -150,6 +148,14 @@ func _build_top() -> void:
 	_attraction_plate.name = "CafeTotalAttractionPlate"
 	_attraction = text(self, "", Rect2(520, 89, 173, 38), 21, "305f53")
 	_attraction.name = "CafeTotalAttraction"
+
+func _build_switch() -> void:
+	_switch = button(self, "switch", Rect2(18, QUICK_Y, 244, QUICK_HEIGHT), chosen.emit.bind("switch"))
+	buttons["switch"] = _switch
+	plate(_switch, Rect2(4, 6, 236, 96), PAPER, 48)
+	image(_switch, null, Rect2(10, 12, 84, 84)).name = "Destination"
+	text(_switch, "", Rect2(90, 20, 96, 68), 29, INK).name = "Go"
+	image(_switch, Flat.icon("arrow"), Rect2(181, 27, 54, 54))
 
 func _build_bottom() -> void:
 	image(self, PAPER_STRIP, Rect2(0, 1120, 720, 160))
@@ -168,7 +174,7 @@ func _build_bottom() -> void:
 			_badge(item, key, Vector2(174, -10) if key == "breed" else Vector2(155, 5))
 
 func _build_quick(key: String, color: String) -> void:
-	var node := _action_button(self, key, Rect2(481, 993, 217, 108))
+	var node := _action_button(self, key, Rect2(481, QUICK_Y, 217, QUICK_HEIGHT))
 	node.tooltip_text = "今日照护" if key == "care" else "收取收益"
 	plate(node, Rect2(0, 6, 217, 96), color, 48)
 	image(node, Flat.icon(key), Rect2(5, 9, 88, 88)).name = "Icon"
@@ -191,6 +197,7 @@ func _fold(side: String) -> void:
 func _update_sides() -> void:
 	for key in LEFT:
 		buttons[key].visible = GameState.settings.left
+	buttons.decor.visible = GameState.settings.right
 	for side in RIGHT:
 		for key in RIGHT[side]:
 			buttons[key].visible = side == _room and GameState.settings.right
