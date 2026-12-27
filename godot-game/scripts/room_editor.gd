@@ -23,6 +23,7 @@ const WIDTH := {
 }
 const NO_POINTER := -2
 const MOUSE_POINTER := -1
+const WebArt := preload("res://scripts/web_art.gd")
 
 var _room := ""
 var _saved: Dictionary = {}
@@ -30,6 +31,7 @@ var _draft: Dictionary = {}
 var _textures: Dictionary = {}
 var _masks: Dictionary = {}
 var _bounds: Dictionary = {}
+var _upgrading := {}
 var _editing := false
 var _selected := ""
 var _pointer := NO_POINTER
@@ -60,19 +62,16 @@ func setup(scene: String, placements: Dictionary) -> void:
 	_selected = ""
 	_pointer = NO_POINTER
 	_draft = {}
+	var files = JavaScriptBridge.get_interface("catFurniture") if scene == "house" and OS.has_feature("web") else null
 	for key: String in ROOMS.get(scene, []):
 		var path := "res://assets/ui/room_furniture/%s.png" % key
 		if not _textures.has(key) and ResourceLoader.exists(path):
 			var texture := load(path) as Texture2D
 			if texture:
-				_textures[key] = texture
-				var pixels := texture.get_image()
-				var mask := BitMap.new()
-				mask.create_from_image_alpha(pixels, 0.15)
-				_masks[key] = mask
-				var bounds := Rect2(pixels.get_used_rect())
-				var ratio := float(WIDTH[key]) / pixels.get_width()
-				_bounds[key] = Rect2(bounds.position * ratio, bounds.size * ratio)
+				_textures[key] = ImageTexture.create_from_image(texture.get_image()) if files != null else texture
+				_update_mask(key)
+		if files != null and _textures.has(key) and not _upgrading.has(key):
+			_upgrade_furniture(key, str(files[key]))
 	for key in placements:
 		if not key is String or not _valid_instance(key):
 			continue
@@ -86,6 +85,23 @@ func setup(scene: String, placements: Dictionary) -> void:
 			_draft[key] = [cell.x, cell.y]
 	_saved = _draft.duplicate(true)
 	queue_redraw()
+
+func _update_mask(key: String) -> void:
+	var pixels: Image = _textures[key].get_image()
+	var mask := BitMap.new()
+	mask.create_from_image_alpha(pixels, 0.15)
+	_masks[key] = mask
+	var bounds := Rect2(pixels.get_used_rect())
+	var ratio := float(WIDTH[key]) / pixels.get_width()
+	_bounds[key] = Rect2(bounds.position * ratio, bounds.size * ratio)
+
+func _upgrade_furniture(key: String, url: String) -> void:
+	_upgrading[key] = true
+	if await WebArt.upgrade(url, _textures[key], Vector2i(512, 512)):
+		_update_mask(key)
+		queue_redraw()
+	else:
+		_upgrading.erase(key)
 
 func begin_edit() -> void:
 	_editing = true

@@ -6,6 +6,7 @@ const Flat = preload("res://scripts/flat_ui.gd")
 const Cat = preload("res://scripts/cat_sprite.gd")
 const Guest = preload("res://scripts/guest_sprite.gd")
 const Paths = preload("res://scripts/room_paths.gd")
+const WebArt := preload("res://scripts/web_art.gd")
 const ICONS = preload("res://assets/ui/flat_hud/icons.png")
 const IconMap = preload("res://assets/ui/flat_hud/regions.gd")
 const CENTER := 1138.0
@@ -30,6 +31,9 @@ var _coins: Array[Dictionary] = []
 var _time := 0.0
 var _rng := RandomNumberGenerator.new()
 var _join_visit := false
+var _motion_requests := {}
+var _motion_attempts := {}
+var _motion_retry_at := {}
 
 func _ready() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
@@ -58,6 +62,8 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 		_join_visit = true
 		if changed:
 			_visible_cats.clear()
+			_motion_attempts.clear()
+			_motion_retry_at.clear()
 		else:
 			for cat in _visible_cats:
 				cat.pos = _nav.nearest(cat.pos)
@@ -101,8 +107,48 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 		cat.rare = Roster.variant_for(data)
 		cat.eyes = Roster.eye_layer_for(data)
 		cat.unwell = bool(data.sick)
+		if Cat.motion_files != null:
+			cat.waiting = []
+			for page in Cat.pages_for(cat.coat):
+				if Cat.SHEETS[page] == null:
+					cat.waiting.append(page)
+					_request_motion(page)
+			if not cat.waiting.is_empty():
+				# Frame zero is the seated pose in every coat's stand strip.
+				# Use its matching eyes and markings until all poses are ready.
+				cat.action = "stand"
+				cat.phase = 0.0
 		_visible_cats.append(cat)
 	queue_redraw()
+
+# refresh() runs once per second as well as on roster changes. Retry only
+# sheets still needed in this room, with at most three attempts per visit.
+func _request_motion(page: int) -> void:
+	var attempts := int(_motion_attempts.get(page, 0))
+	if _motion_requests.has(page) or attempts >= 3 or _time < _motion_retry_at.get(page, 0.0):
+		return
+	_motion_attempts[page] = attempts + 1
+	var request := HTTPRequest.new()
+	request.timeout = 40.0
+	request.body_size_limit = 2 * 1024 * 1024
+	add_child(request)
+	_motion_requests[page] = request
+	request.request_completed.connect(_on_motion.bind(page))
+	if request.request(str(Cat.motion_files["m%d" % page])) != OK:
+		_on_motion(-1, 0, [], PackedByteArray(), page)
+
+func _on_motion(result: int, code: int, _headers: PackedStringArray, bytes: PackedByteArray, page: int) -> void:
+	_motion_requests[page].queue_free()
+	_motion_requests.erase(page)
+	var slots := mini(Cat.SHEET_CAPACITY, Cat.COATS.size() * Cat.FRAMES_PER_COAT - page * Cat.SHEET_CAPACITY)
+	var size := Vector2i(Cat.CELL * Vector2(Cat.COLUMNS, ceili(float(slots) / Cat.COLUMNS)))
+	var image := WebArt.decode(result, code, bytes, [size])
+	if image:
+		Cat.SHEETS[page] = ImageTexture.create_from_image(image)
+		for cat in _visible_cats:
+			cat.waiting.erase(page)
+	else:
+		_motion_retry_at[page] = _time + (2.0 if _motion_attempts.get(page, 0) <= 1 else 8.0)
 
 func _new_actor(id: int, point: Vector2, action: String) -> Dictionary:
 	return {"id": id, "pos": point, "goal": point, "route": PackedVector2Array(),
@@ -316,6 +362,8 @@ func advance(dt: float) -> void:
 	if _room == "cafe":
 		_sync_guests(dt)
 	for cat in _visible_cats:
+		if Cat.motion_files != null and not cat.waiting.is_empty():
+			continue
 		if _room == "cafe" and _visit(cat, dt):
 			continue
 		if cat.partner >= 0:

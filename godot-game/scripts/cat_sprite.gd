@@ -1,14 +1,6 @@
 extends RefCounted
 ## 44 regular poses per coat, plus five reversible transition frames.
 ## Motion state belongs to each view, never to the business simulation.
-const SHEETS := [
-	preload("res://assets/ui/cat_roster/movement-0.png"),
-	preload("res://assets/ui/cat_roster/movement-1.png"),
-	preload("res://assets/ui/cat_roster/movement-2.png"),
-	preload("res://assets/ui/cat_roster/movement-3.png"),
-	preload("res://assets/ui/cat_roster/movement-4.png"),
-	preload("res://assets/ui/cat_roster/movement-5.png")
-]
 const STAND := preload("res://assets/ui/cat_roster/stand.png")
 const CatVariant := preload("res://scripts/cat_variant.gd")
 const COATS := ["brit", "rag", "orange", "calico", "siam", "tux", "coon", "gold",
@@ -28,6 +20,24 @@ const TURN_TIME := STAND_TIME / STAND_FRAMES
 const DRAW_SCALE := .91
 # Project a 1.15-unit stride through the 53° / 17° walking camera at 52 px/unit.
 const STRIDE := 48.9 * DRAW_SCALE
+
+# Only the optimized Web export has external movement sheets. Leave the
+# ordinary editor and standalone exports independent of the network.
+static var SHEETS: Array[Texture2D] = []
+static var motion_files
+
+static func _static_init() -> void:
+	SHEETS.resize(ceili(float(COATS.size() * FRAMES_PER_COAT) / SHEET_CAPACITY))
+	if OS.has_feature("web"):
+		motion_files = JavaScriptBridge.get_interface("catMotion")
+	if motion_files == null:
+		for page in SHEETS.size():
+			SHEETS[page] = load("res://assets/ui/cat_roster/movement-%d.png" % page)
+
+static func pages_for(coat: String) -> Array:
+	var start := maxi(0, COATS.find(coat)) * FRAMES_PER_COAT
+	return range(floori(float(start) / SHEET_CAPACITY),
+		ceili(float(start + FRAMES_PER_COAT) / SHEET_CAPACITY))
 
 # Return the part of this frame available for movement after standing up.
 static func prepare_walk(actor: Dictionary, dt: float, dx: float) -> float:

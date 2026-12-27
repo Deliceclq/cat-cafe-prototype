@@ -4,6 +4,9 @@ extends Control
 signal care_changed
 
 const SHEET := preload("res://assets/ui/cat_roster/roster.png")
+const WebArt := preload("res://scripts/web_art.gd")
+const PORTRAIT_SHEET_SIZE := Vector2i(2644, 2680)
+static var _portrait_sheet: Texture2D
 const CatVariant := preload("res://scripts/cat_variant.gd")
 const REGIONS := preload("res://assets/ui/cat_roster/regions.gd").REGIONS
 const COATS := {
@@ -481,9 +484,23 @@ static func eye_layer_for(cat: Dictionary) -> int:
 	# The original lion atlas has two different irises even on an ordinary cat.
 	return 2 if coat_for(cat) == "lion" else -1
 
+static func portrait_sheet() -> Texture2D:
+	if _portrait_sheet == null:
+		_portrait_sheet = SHEET
+		if OS.has_feature("web"):
+			var file = JavaScriptBridge.get_interface("catPortrait")
+			if file != null:
+				# Keep every region in full-size coordinates. The GPU scales the
+				# preview until we can replace its pixels on the same texture.
+				var preview := ImageTexture.create_from_image(SHEET.get_image())
+				preview.set_size_override(PORTRAIT_SHEET_SIZE)
+				_portrait_sheet = preview
+				WebArt.upgrade(str(file.url), preview, PORTRAIT_SHEET_SIZE)
+	return _portrait_sheet
+
 static func portrait_for(cat: Dictionary) -> Texture2D:
 	var texture := AtlasTexture.new()
-	texture.atlas = SHEET
+	texture.atlas = portrait_sheet()
 	texture.region = REGIONS[coat_for(cat)]
 	texture.filter_clip = true
 	var tint := tint_for(cat)

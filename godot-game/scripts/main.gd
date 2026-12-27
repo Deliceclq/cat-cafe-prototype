@@ -8,6 +8,7 @@ const HouseActions = preload("res://scripts/house_actions.gd")
 const CafeActions = preload("res://scripts/cafe_actions.gd")
 const CommonActions = preload("res://scripts/common_actions.gd")
 const RoomEditor = preload("res://scripts/room_editor.gd")
+const WebArt := preload("res://scripts/web_art.gd")
 const PORTRAIT_VIEWPORT := Vector2(720, 1280)
 const PANORAMA_VIEW_SIZE := Vector2(2275.556, 1280)
 const art_assets := {"main": "res://assets/ui/main_menu.png", "cafe": "res://assets/ui/cafe.png", "cattery": "res://assets/ui/cattery.png"}
@@ -278,13 +279,8 @@ func _fetch_panorama(mode: String) -> void:
 func _on_panorama(result: int, code: int, _headers: PackedStringArray, bytes: PackedByteArray, mode: String) -> void:
 	_room_request.queue_free()
 	_room_request = null
-	var image := Image.new()
-	# Don't send truncated files or an HTML error response to the WebP decoder.
-	var complete := result == HTTPRequest.RESULT_SUCCESS and code == 200 and bytes.size() >= 25 \
-		and bytes.slice(0, 4).get_string_from_ascii() == "RIFF" and bytes.decode_u32(4) == bytes.size() - 8 \
-		and bytes.slice(8, 16).get_string_from_ascii() in ["WEBPVP8L", "WEBPVP8 "]
-	if complete and image.load_webp_from_buffer(bytes) == OK \
-			and image.get_size() in [Vector2i(2816, 1584), Vector2i(2304, 1296)]:
+	var image := WebArt.decode(result, code, bytes, [Vector2i(2816, 1584), Vector2i(2304, 1296)], true)
+	if image:
 		_panoramas[mode] = ImageTexture.create_from_image(image)
 	if _pending_room != mode:
 		return
@@ -311,8 +307,6 @@ func _go_to_room(mode: String) -> void:
 	logged_in = true
 	switch_scene(mode)
 	_show_return()
-	if mode == "cafe" and not _room_urls.is_empty():
-		_fetch_panorama("house")
 
 func switch_scene(mode: String) -> void:
 	if mode not in SceneHUD.RIGHT:
@@ -537,7 +531,7 @@ func add_feature_button(value: String, callback: Callable, disabled := false,
 	var texture: Texture2D
 	if not portrait.is_empty():
 		var tex := AtlasTexture.new()
-		tex.atlas = CatRosterScript.SHEET
+		tex.atlas = CatRosterScript.portrait_sheet()
 		tex.region = CatRosterScript.REGIONS[portrait]
 		tex.filter_clip = true
 		texture = tex

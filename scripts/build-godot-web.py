@@ -14,6 +14,44 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1] / "godot-game"
 ROOMS = {"cafe": "cafe.png", "house": "cattery.png"}
+MOTION = {f"m{i}": f"cat_roster/movement-{i}.png" for i in range(6)}
+PREVIEWS = {"roster": "cat_roster/roster.png", **{
+    key: f"room_furniture/{key}.png" for key in ("bed", "litter_box", "cat_tree")
+}}
+
+
+def write_webp(site, stem, webp):
+    name = f"{stem}-{hashlib.sha256(webp).hexdigest()[:16]}.webp"
+    (site / name).write_bytes(webp)
+    return name
+
+
+def stage_previews(project, site):
+    # The bag, market and return report need instant thumbnails in either room.
+    # Keep a quarter-size copy in the temporary PCK and serve the originals on demand.
+    from PIL import Image
+    ui = project / "assets/ui"
+    files = {}
+    for key, image in PREVIEWS.items():
+        path = ui / image
+        with Image.open(path) as original:
+            full = original.convert("RGBA")
+        output = io.BytesIO()
+        full.save(output, "WEBP", lossless=True, exact=True, method=6, quality=100)
+        data = output.getvalue()
+        with Image.open(io.BytesIO(data)) as decoded:
+            if (data[12:16] != b"VP8L" or decoded.size != full.size or
+                    decoded.convert("RGBA").tobytes() != full.tobytes()):
+                raise ValueError(f"Lossless preview source mismatch: {image}")
+        files[key] = write_webp(site, key, data)
+        full.resize((full.width // 4, full.height // 4), Image.Resampling.LANCZOS).save(path)
+    # This tiny poster can paint before the engine script arrives. The actual
+    # login screen keeps its full 792 x 1408 texture and native Godot controls.
+    with Image.open(ui / "main_menu.png") as cover:
+        poster = io.BytesIO()
+        cover.resize((360, 640), Image.Resampling.LANCZOS).save(poster, "WEBP", quality=72, method=6)
+        files["cover"] = write_webp(site, "welcome", poster.getvalue())
+    return files
 
 
 def mobile_login_art(project, godot, tmp):
@@ -85,15 +123,16 @@ def compact_atlases(project):
     print(f"Lossless texture compression saved {saved} bytes", flush=True)
 
 
-def copy_room(project, site, image, mobile_art=False):
+def copy_sheet(project, site, image, mobile_art=False):
     # Take the imported VP8L bitstream as-is, including its alpha and color data.
     # Guard against format changes and accidental lossy reimports.
     source = project / "assets/ui" / image
     raw = imported_texture(project, source).read_bytes()
     if (raw[:4] != b"GST2" or raw[56:60] != b"RIFF" or raw[64:72] != b"WEBPVP8L"
-            or struct.unpack_from("<I", raw, 52)[0] != len(raw) - 56
-            or struct.unpack_from("<II", raw, 8) != (2816, 1584)):
-        raise ValueError(f"{image}: expected one full-size lossless WebP in Godot 4.8 CTEX")
+            or struct.unpack_from("<I", raw, 52)[0] != len(raw) - 56):
+        raise ValueError(f"{image}: expected one lossless WebP in Godot 4.8 CTEX")
+    if image in ROOMS.values() and struct.unpack_from("<II", raw, 8) != (2816, 1584):
+        raise ValueError(f"{image}: expected full-size panorama")
     webp = raw[56:]
     if mobile_art:
         from PIL import Image
@@ -105,13 +144,13 @@ def copy_room(project, site, image, mobile_art=False):
             webp = output.getvalue()
         if webp[12:16] != b"VP8 " or len(webp) > 800_000:
             raise ValueError(f"{image}: unexpected mobile WebP format or size")
-    name = f"{source.stem}-{hashlib.sha256(webp).hexdigest()[:16]}.webp"
-    (site / name).write_bytes(webp)
-    return name
+    return write_webp(site, source.stem, webp)
 
 
-def finalize(project, site, game, archive=None, mobile_login=False, mobile_art=False):
-    rooms = {key: copy_room(project, site, image, mobile_art) for key, image in ROOMS.items()}
+def finalize(project, site, game, archive=None, mobile_login=False, mobile_art=False, previews=None):
+    rooms = {key: copy_sheet(project, site, image, mobile_art) for key, image in ROOMS.items()}
+    motion = {key: copy_sheet(project, site, image) for key, image in MOTION.items()}
+    previews = previews or {}
     page = site / f"{game}.html"
     html = page.read_text(encoding="utf-8")
     prefix = "const config = "
@@ -127,6 +166,10 @@ def finalize(project, site, game, archive=None, mobile_login=False, mobile_art=F
         (site / (game + suffix)).replace(site / (engine + suffix))
     cfg["executable"] = engine
     cfg["mainPack"] = game + ".pck"
+    cfg["motionFiles"] = motion
+    if previews:
+        cfg["portraitFile"] = previews["roster"]
+        cfg["houseFiles"] = {k: previews[k] for k in PREVIEWS if k != "roster"}
     sizes = cfg["fileSizes"]
     sizes[engine + ".wasm"] = sizes.pop(game + ".wasm")
     if archive:
@@ -139,15 +182,28 @@ def finalize(project, site, game, archive=None, mobile_login=False, mobile_art=F
     html = html[:start] + json.dumps(cfg, separators=(",", ":")) + html[start + length:]
     html = html.replace(f'src="{game}.js"', f'src="{engine}.js"')
     html = html.replace("const roomFiles = null;", f"const roomFiles = {json.dumps(rooms)};")
-    if f'src="{engine}.js"' not in html or not all(name in html for name in rooms.values()):
+    html = html.replace("<!-- cafe-preload -->",
+                        f'<link rel="preload" href="{rooms["cafe"]}" as="fetch" crossorigin="anonymous">')
+    if previews:
+        html = html.replace('<img src="./paw.png" alt="">', '')
+        html = html.replace('id="loader"', f'id="loader" class="illustrated" style="background-image:url({previews["cover"]})"')
+    external = [*rooms.values(), *motion.values(), *previews.values()]
+    if f'src="{engine}.js"' not in html or not all(name in html for name in external):
         raise ValueError("The web shell no longer matches the release configuration")
-    budget = 7_500_000 if mobile_art else 9_000_000 if mobile_login else 15_000_000
+    budget = 4_000_000 if mobile_art else 9_000_000 if mobile_login else 15_000_000
     if (site / cfg["mainPack"]).stat().st_size > budget:
         raise ValueError(f"Startup pack exceeds {budget} bytes. Check login artwork and room exclusions.")
     (site / "index.html").write_text(html, encoding="utf-8")
     if page.name != "index.html":
         page.unlink()
-    shutil.copyfile(project / "assets/ui/scene_badges/coin.png", site / "paw.png")
+    icon = project / "assets/ui/scene_badges/coin.png"
+    if mobile_art:
+        from PIL import Image
+        with Image.open(icon) as src:
+            src.thumbnail((64, 64), Image.Resampling.LANCZOS)
+            src.save(site / "paw.png", optimize=True)
+    else:
+        shutil.copyfile(icon, site / "paw.png")
     shutil.copyfile(project / "assets/fonts/OFL.txt", site / "OFL.txt")
     shutil.copyfile(project / "web/NOTICE.txt", site / "NOTICE.txt")
     print(f"Engine {engine}, startup pack {cfg['mainPack']} ({sizes[cfg['mainPack']]} bytes), rooms {rooms}")
@@ -156,7 +212,7 @@ def finalize(project, site, game, archive=None, mobile_login=False, mobile_art=F
             raise ValueError("The Web shell does not support precompressed engines")
         # Only include files produced for this build, even in a reused site directory.
         names = ["index.html", cfg["mainPack"], "paw.png", "OFL.txt", "NOTICE.txt",
-                 *rooms.values(), compressed.name, *(engine + suffix for suffix in runtime)]
+                 *external, compressed.name, *(engine + suffix for suffix in runtime)]
         archive.parent.mkdir(parents=True, exist_ok=True)
         with tarfile.open(str(archive), "w:gz", format=tarfile.USTAR_FORMAT) as package:
             for name in names:
@@ -179,18 +235,19 @@ def build(godot, site, game, archive=None, mobile_login=False, mobile_art=False)
         shutil.copytree(ROOT, project, ignore=shutil.ignore_patterns(".godot", "*.tmp"))
         if mobile_art or mobile_login:
             mobile_login_art(project, godot, tmp)
+        previews = stage_previews(project, site) if mobile_art else {}
         # Ordinary editor exports stay self-contained. Only this temporary
-        # project refers to the separately hosted panoramas.
+        # project refers to the separately hosted panoramas and animation sheets.
         preset = project / "export_presets.cfg"
         text = preset.read_text(encoding="utf-8")
-        extra = ",".join("assets/ui/" + path for path in ROOMS.values())
+        extra = ",".join("assets/ui/" + path for path in (*ROOMS.values(), *MOTION.values()))
         preset.write_text(text.replace('exclude_filter="', f'exclude_filter="{extra},'), encoding="utf-8")
         cmd = [godot, "--headless", "--path", str(project)]
         subprocess.run(cmd + ["--import", "--quit"], check=True)
         if mobile_art:
             compact_atlases(project)
         subprocess.run(cmd + ["--export-release", "Web", str(site / (game + ".html"))], check=True)
-        finalize(project, site, game, archive, mobile_login, mobile_art)
+        finalize(project, site, game, archive, mobile_login, mobile_art, previews)
 
 
 if __name__ == "__main__":

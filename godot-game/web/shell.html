@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#ffeccc">
   <title>$GODOT_PROJECT_NAME</title>
   <link rel="icon" href="./paw.png">
+  <!-- cafe-preload -->
   <style>
     * {box-sizing:border-box}
     html,body {margin:0; width:100%; height:100%; overflow:hidden; overscroll-behavior:none; touch-action:none}
@@ -16,8 +17,21 @@
     canvas {display:block; touch-action:none; outline:none; background:#ffefd4;
       width:min(100vw,56.25vh); height:auto; aspect-ratio:9/16; box-shadow:0 0 48px #60341544}
     @supports(width:1cqh) {canvas {width:min(100cqw,56.25cqh)}}
-    #loader {position:fixed; inset:0; display:grid; place-content:center; justify-items:center;
-      gap:14px; text-align:center; padding:1rem; background:radial-gradient(ellipse,#fff8e7,#ffe0b4)}
+    #loader {position:fixed; inset:0; display:grid; place-items:center;
+      text-align:center; background:radial-gradient(ellipse,#fff8e7,#ffe0b4)}
+    #loader section {display:grid; justify-items:center; gap:14px; padding:1rem}
+    #loader.illustrated {position:relative; grid-area:1/1; width:min(100vw,56.25vh); aspect-ratio:9/16;
+      background-size:cover; align-items:end; padding-bottom:10%; overflow:auto}
+    @supports(width:1cqh) {#loader.illustrated {width:min(100cqw,56.25cqh)}}
+    #loader.illustrated section {width:78%; padding:4% 5%; background:#fffaf0f5; border-radius:2em;
+      color:#534036; gap:.5em; font-size:clamp(12px,min(3.6vw,2vh),18px)}
+    #loader.illustrated img {display:none}
+    #loader.illustrated h1 {font-size:1.28em}
+    #loader.illustrated progress {width:100%; height:.65em; background:#efdfc8}
+    #loader.illustrated progress::-webkit-progress-bar {background:#efdfc8}
+    #loader.illustrated progress::-webkit-progress-value {background:#72ad94}
+    #loader.illustrated progress::-moz-progress-bar {background:#72ad94}
+    canvas {grid-area:1/1}
     #loader img {width:98px}
     h1 {font-size:1.6rem; margin:0}
     progress {width:min(65vw,260px); height:14px; border:0; border-radius:12px; background:#ebceae; overflow:hidden}
@@ -30,15 +44,19 @@
   $GODOT_HEAD_INCLUDE
 </head>
 <body>
-  <main><canvas id="canvas" width="720" height="1280" tabindex="0" aria-label="猫舍猫咖"></canvas></main>
+  <main>
+  <canvas id="canvas" width="720" height="1280" tabindex="0" aria-label="猫舍猫咖"></canvas>
   <div id="loader" role="status">
+    <section>
     <img src="./paw.png" alt="">
     <h1>猫咪小屋</h1>
     <progress id="bar"></progress>
     <p id="message">正在准备猫咖…</p>
     <a hidden href="" id="retry">重新加载</a>
     <noscript>请开启 JavaScript 后进入游戏。</noscript>
+    </section>
   </div>
+  </main>
   <script>
     // Set up recovery before the engine script itself can stall.
     const loader = document.getElementById('loader');
@@ -121,7 +139,7 @@
         return download(path, expected, label, progress, attempt + 1);
       });
     }
-    async function downloadEngine(path, label, progress) {
+    async function fetchEngine(path, label, progress) {
       const size = config.fileSizes[path];
       const compressed = config.compressedWasmSize;
       if (compressed && typeof DecompressionStream === 'function' && typeof Blob.prototype.stream === 'function') {
@@ -131,7 +149,7 @@
           // Decode local bytes only. Some proxies already send decoded content.
           const raw = bytes.byteLength === size ? bytes :
             await new Response(new Blob([bytes]).stream().pipeThrough(decoder)).arrayBuffer();
-          if (raw.byteLength !== size || new DataView(raw).getUint32(0) !== 0x0061736d) {
+          if (!validEngine(raw, size)) {
             throw new Error('Invalid decompressed WebAssembly file');
           }
           progress(1);
@@ -143,8 +161,58 @@
       }
       return download(path, size, label, progress);
     }
+    function validEngine(bytes, size) {
+      return bytes.byteLength === size && bytes.byteLength >= 8 && new DataView(bytes).getUint32(0) === 0x0061736d;
+    }
+    async function downloadEngine(path, label, progress) {
+      // Only published builds name the runtime by content. Ordinary editor
+      // exports can replace index.wasm at any time and must use the HTTP cache.
+      const fetchFile = () => fetchEngine(path, label, progress);
+      if (!/^engine-[a-f0-9]{16}\.wasm$/.test(path)) return fetchFile();
+      return cachedDownload('engine', path, progress, validEngine, fetchFile);
+    }
+    async function downloadPack(path, label, progress) {
+      const fetchFile = () => download(path, config.fileSizes[path], label, progress);
+      // The Pages workflow names the PCK after its commit. Never pin a mutable index.pck.
+      if (!/^cats-[a-f0-9]{12}\.pck$/.test(path)) return fetchFile();
+      return cachedDownload('pack', path, progress, (bytes, size) =>
+        bytes.byteLength === size && size >= 8 && new DataView(bytes).getUint32(0) === 0x47445043, fetchFile);
+    }
+    async function cachedDownload(kind, path, progress, valid, fetchFile) {
+      if (!('caches' in window)) return fetchFile();
+      const key = new URL(path, location.href).href;
+      const size = config.fileSizes[path];
+      let cache, timer;
+      async function read() {
+        cache = await caches.open('cat-cafe-' + kind + ':' + new URL('.', location.href).pathname);
+        if (recovering) return;
+        const saved = await cache.match(key);
+        if (saved) return saved.arrayBuffer();
+      }
+      try {
+        // A disabled, stalled or quota-limited store must never block a launch.
+        const saved = await Promise.race([read(), new Promise(resolve => { timer = setTimeout(resolve, 800); })]);
+        if (saved && valid(saved, size)) {
+          progress(1);
+          return saved;
+        }
+      } catch (_) {
+        // Restricted WebViews can reject Cache Storage even on HTTPS.
+      } finally {
+        clearTimeout(timer);
+      }
+      const bytes = await fetchFile();
+      if (cache && valid(bytes, size)) saveFile(cache, key, bytes).catch(() => {});
+      return bytes;
+    }
+    async function saveFile(cache, key, bytes) {
+      // Each cache holds a single build of one file for this game directory.
+      await cache.put(key, new Response(bytes));
+      const keys = await cache.keys();
+      await Promise.all(keys.filter(k => k.url !== key).map(k => cache.delete(k)));
+    }
   </script>
-  <script src="$GODOT_URL" onerror="fail('游戏引擎下载失败，请检查网络后重新加载。')"></script>
+  <script defer src="$GODOT_URL" onerror="fail('游戏引擎下载失败，请检查网络后重新加载。')"></script>
   <script>
     const config = $GODOT_CONFIG;
     // The optimized build supplies independently cacheable WebP panoramas.
@@ -156,11 +224,17 @@
         house: new URL(roomFiles.house, location.href).href
       };
     }
+    function assetURLs(files) {
+      const urls = {};
+      for (const key of Object.keys(files)) urls[key] = new URL(files[key], location.href).href;
+      return urls;
+    }
+    if (config.motionFiles) window.catMotion = assetURLs(config.motionFiles);
+    if (config.houseFiles) window.catFurniture = assetURLs(config.houseFiles);
+    if (config.portraitFile) window.catPortrait = assetURLs({url: config.portraitFile});
     async function launch() {
-      if (typeof Engine === 'undefined' || typeof WebAssembly === 'undefined' || typeof BigInt === 'undefined') {
+      if (typeof WebAssembly === 'undefined' || typeof BigInt === 'undefined') {
         fail('当前浏览器无法启动游戏引擎，请用新版 Safari 或 Chrome 打开。');
-      } else if (Engine.getMissingFeatures({threads:$GODOT_THREADS_ENABLED}).length) {
-        fail('需要 WebGL 2，请使用新版 Safari 或 Chrome 并开启硬件加速。');
       } else {
         const wasm = config.executable + '.wasm';
         const pack = config.mainPack || config.executable + '.pck';
@@ -177,11 +251,21 @@
             '正在加载猫咖  ' + bar.value + '%\n引擎 ' + Math.floor(100 * values[0]) + '%  ·  资源 ' + Math.floor(100 * values[1]) + '%');
         }
         update(0, 0);
-        const engine = new Engine(config);
+        // Start both transfers while the deferred Godot loader is in flight.
+        const scriptReady = new Promise(resolve =>
+          document.addEventListener('DOMContentLoaded', resolve, {once:true}));
         const files = [
           downloadEngine(wasm, labels[0], f => update(0, f)),
-          download(pack, config.fileSizes[pack], labels[1], f => update(1, f))
+          downloadPack(pack, labels[1], f => update(1, f))
         ];
+        for (const file of files) file.catch(fail);
+        await scriptReady;
+        if (failed) return;
+        if (typeof Engine === 'undefined') return fail('游戏引擎下载失败，请检查网络后重新加载。');
+        if (Engine.getMissingFeatures({threads:$GODOT_THREADS_ENABLED}).length) {
+          return fail('需要 WebGL 2，请使用新版 Safari 或 Chrome 并开启硬件加速。');
+        }
+        const engine = new Engine(config);
         // Keep Godot 4.8's engine setup, audio paths and persistent userfs.
         // Compile the received bytes directly, without cloning a network stream.
         const boot = files[0].then(async bytes => {
