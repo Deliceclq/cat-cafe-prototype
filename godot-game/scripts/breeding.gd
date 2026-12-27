@@ -6,6 +6,8 @@ const MINUTES_BY_TIER := [1, 3, 8, 15, 30, 60, 120, 180, 240, 360]
 const BOOST_MINUTES := 15
 const GUARANTEE := 6
 const COAT_PER_STAR := 1
+const CARE_COAT_POINTS := 2
+const CARE_EYE_POINTS := 1
 const COATS := {
 	"英短": ["星雾蓝", "83b7ff"], "橘猫": ["蜜桃汽水", "ff8b88"], "三花": ["春日樱", "fdabcf"],
 	"布偶": ["紫藤雪", "baa4ff"], "金渐层": ["琥珀蜜", "f19c43"], "银渐层": ["薄荷霜", "65dfc2"],
@@ -45,6 +47,56 @@ static func duration_text(seconds: int) -> String:
 
 static func _both(first: Dictionary, second: Dictionary, key: String) -> int:
 	return mini(int(first.get(key, 0)), int(second.get(key, 0)))
+
+# Use the saved duration and live deadline, so boosts advance care milestones
+# too. Missed opportunities stay available until the birth, without a timer
+# running in the background or a penalty for leaving the litter alone.
+static func care_status(job: Dictionary, now := Time.get_unix_time_from_system()) -> Dictionary:
+	var odds: Dictionary = job.get("odds", {})
+	var seconds := int(odds.get("seconds", 0))
+	var left := ceili(float(job.get("finish", 0)) - now)
+	if seconds <= 0 or left <= 0 or odds.get("outcomes", []).is_empty():
+		return {}
+	var total := 3 if seconds >= 45 * 60 else (2 if seconds >= 4 * 60 else 1)
+	var done := clampi(int(job.get("care_done", 0)), 0, total)
+	var milestones := [mini(60, seconds / 3), seconds / 2, seconds * 3 / 4]
+	var wait := maxi(0, int(milestones[done]) - (seconds - left)) if done < total else -1
+	var guaranteed: bool = odds.outcomes.all(func(outcome): return int(outcome.rate) >= 100)
+	return {"done": done, "total": total, "wait": wait, "seconds": mini(left, mini(300, roundi(seconds * .05))),
+		"eyes": guaranteed}
+
+static func care_ready(job: Dictionary) -> bool:
+	return care_status(job).get("wait", -1) == 0
+
+static func tend(store, step: int, choice: String) -> bool:
+	var now := Time.get_unix_time_from_system()
+	var job: Dictionary = store.breeding
+	var status := care_status(job, now)
+	if status.is_empty() or status.wait != 0 or step != status.done:
+		return false
+	match choice:
+		"nest":
+			job.finish = maxf(now, float(job.finish) - int(status.seconds))
+			job.care_saved = int(job.get("care_saved", 0)) + int(status.seconds)
+		"toy":
+			if store.toy_uses <= 0:
+				return false
+			var odds: Dictionary = job.odds
+			if status.eyes:
+				if int(odds.eyes) >= 100:
+					return false
+				odds.eyes = mini(100, int(odds.eyes) + CARE_EYE_POINTS)
+			else:
+				for outcome in odds.outcomes:
+					outcome.rate = mini(100, int(outcome.rate) + CARE_COAT_POINTS)
+				odds.coat_bonus = int(odds.get("coat_bonus", 0)) + CARE_COAT_POINTS
+			store.toy_uses -= 1
+		_:
+			return false
+	job.care_done = step + 1
+	if not store.process_breeding():
+		store.save_game()
+	return true
 
 static func forecast(store, first: Dictionary, second: Dictionary) -> Dictionary:
 	var kinds := []

@@ -26,8 +26,7 @@ func open(main, report: Dictionary) -> void:
 	var mins := int(report.away_seconds) / 60
 	var duration := "%d 小时 %d 分钟" % [mins / 60, mins % 60] if mins >= 60 else "%d 分钟" % mins
 	var title := "离开了 " + duration + ("    ·    收益按 12 小时结算" if report.capped else "")
-	main.panel_start("report", "欢迎回来", title)
-	main._page = "return"
+	main.panel_start("return", "欢迎回来", title)
 	var hud = main.top_hud
 	var summary := _row(165, "ffedbb")
 	hud.text(summary, "离线营业收入", Rect2(24, 10, 530, 38), 22, "885125")
@@ -67,6 +66,8 @@ func open(main, report: Dictionary) -> void:
 		trips_button.add_theme_font_size_override("font_size", 21)
 		trips_button.name = "WelcomeTrips"
 	var mail := PackedStringArray()
+	if report.get("visits", 0):
+		mail.append("新邀请 %d 件" % report.visits)
 	if report.letters:
 		mail.append("常客来信 %d 封" % report.letters)
 	if report.photos:
@@ -74,6 +75,12 @@ func open(main, report: Dictionary) -> void:
 	if not mail.is_empty():
 		main.add_feature_button("    ·    ".join(mail) + "    ›", main.open_action.bind("event"),
 			false, "event", "f3e9dc").name = "WelcomeLetters"
+	if report.get("refills", 0):
+		main.add_feature_button("领养委托更新 %d 单" % report.refills, main.open_action.bind("adoption"),
+			false, "heart_note", "e1f2e7").name = "WelcomeOrders"
+	if GameState.Breeding.care_ready(GameState.breeding):
+		main.add_feature_button("猫窝有动静    ·    去照护", main.open_action.bind("breed"),
+			false, "breed", "ffdfd6").name = "WelcomeTend"
 	if report.cured:
 		main.panel_line("治疗室里有 %d 只猫咪康复了" % report.cured)
 	tick()

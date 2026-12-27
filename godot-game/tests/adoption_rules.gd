@@ -3,6 +3,7 @@ extends RefCounted
 
 const State = preload("res://scripts/game_state.gd")
 const Economy = preload("res://scripts/cafe_economy.gd")
+const Adoption = preload("res://scripts/adoption.gd")
 
 static func _requests(board: Array) -> Array:
 	var rows := []
@@ -19,6 +20,7 @@ static func run(check: Callable) -> void:
 		state.make_cat(3, "橘宝", "橘猫", "普通", 1, "亲人")])
 	state.put_at_cafe(2, 0)
 	var board := state.adoption_board()
+	_check_pairs(state, check)
 	var day := Time.get_date_string_from_system()
 	var ids := {}
 	for order in board:
@@ -102,6 +104,8 @@ static func run(check: Callable) -> void:
 	check.call(not state.adoption_reason(state.adoption_board()[0], state.get_cat(id)).is_empty()
 		and state.complete_adoption(kitten_order, id) == 0 and state.coins == before and not state.get_cat(id).is_empty(),
 		"A second eligible kitten cannot claim a completed request after reloading")
+	_check_refills(state, id, kitten_order, check)
+	before = state.coins
 
 	state.adoptions.day = "2000-01-01"
 	board = state.adoption_board()
@@ -116,3 +120,79 @@ static func run(check: Callable) -> void:
 		and state.complete_adoption(board[1].id, 3) == 0 and state.cats.size() == 1 and state.coins == before,
 		"Keep the last cat even when the family would otherwise match")
 	state.free()
+
+static func _check_pairs(state, check: Callable) -> void:
+	var parent: Dictionary = state.get_cat(3)
+	var friendly: Dictionary = state.adoptions.orders[1]
+	var pick := Adoption.recommend(state, friendly)
+	check.call(pick.get("ids") == [1, 3] and pick.focus == {"parent": 1, "tag": "亲人"} and pick.chance == 100,
+		"Recommend free parents and pin the requested personality without starting a litter")
+	parent.dispatching = true
+	parent.odd_eyes = true
+	var eyes := Adoption.recommend(state, {"breed": "橘猫", "eyes": true})
+	var quality := Adoption.recommend(state, {"breed": "橘猫", "quality": 2})
+	check.call(eyes.get("chance") == 5.0 and quality.get("chance") == 5.0 and state.breeding.is_empty(),
+		"Respect active dispatch and combine the breed split with eye or quality odds")
+	state.coat_misses = {"英短": 5, "橘猫": 5}
+	check.call(Adoption.recommend(state, {"coat": true}).get("chance") == 100,
+		"Recommendations use the existing rare coat guarantee")
+	state.coat_misses.clear()
+	parent.sick = true
+	check.call(Adoption.recommend(state, friendly).is_empty(), "Exclude sick and working parents from pairing")
+	parent.sick = false
+	parent.dispatching = false
+	parent.erase("odd_eyes")
+	check.call(Adoption.recommend(state, {"breed": "三花"}).is_empty() and state.adoptions.completed == 0,
+		"Never promise a breed neither available parent can produce")
+
+static func _check_refills(state, kitten_id: int, previous_id: String, check: Callable) -> void:
+	var board: Array = state.adoption_board()
+	var current := int(Time.get_unix_time_from_system())
+	var due := int(board[0].next_at)
+	var rest := _requests(board.slice(1))
+	check.call(due > current and due <= current + 300 and not Adoption.refresh(state, due - 1),
+		"An ordinary request waits five minutes from handover even after reload")
+	var old: Dictionary = state.adoptions.duplicate(true)
+	state.adoptions.erase("completed")
+	board[0].erase("next_at")
+	Adoption.refresh(state, current)
+	check.call(state.adoptions.completed == 1 and board[0].id == previous_id and int(board[0].next_at) > current
+		and _requests(board.slice(1)) == rest, "Migrate old snapshots without replacing open requests or repeating the first letter")
+	state.adoptions = old
+	state.adoptions.orders[0].next_at = current - 3600
+	state.save_game()
+	var before := int(state.coins)
+	state.load_game()
+	board = state.adoption_board()
+	var new_id := str(board[0].id)
+	check.call(new_id != previous_id and board[0].cat.is_empty() and _requests(board.slice(1)) == rest
+		and not Adoption.refresh(state, current + 3600) and state.complete_adoption(previous_id, kitten_id) == 0
+		and state.coins == before, "An offline refill replaces only the completed slot once and invalidates stale confirmations")
+	check.call(state.complete_adoption(new_id, kitten_id) > 0 and state.adoptions.completed == 2
+		and state.adoption_mail.all(func(item): return int(item.due) >= current + 1200),
+		"Completing a replacement pays once and cannot trigger another guaranteed ten-minute photo")
+	for i in range(1, 6):
+		board[i].cat = {"name": "测试"}
+		Adoption.complete(state, board[i], current)
+	check.call(board[1].next_at == current + 300 and board[2].next_at == current + 300,
+		"Both ordinary personality and breed slots use the same five-minute cooldown")
+	var advanced_due := int(board[3].next_at)
+	var rare_id: String = board[5].id
+	Adoption.refresh(state, advanced_due - 1)
+	check.call(advanced_due == current + 1800 and board[3].cat.has("name") and board[4].cat.has("name")
+		and board[2].cat.is_empty(), "Advanced requests wait for thirty minutes independently of ordinary requests")
+	Adoption.refresh(state, advanced_due + 3600)
+	var families := {}
+	for order in board:
+		families[order.family] = true
+	check.call(families.size() == 6 and board.slice(0, 5).all(func(order): return order.cat.is_empty() and order.born)
+		and board[5].id == rare_id and board[5].cat.has("name"),
+		"Refills rotate households, require homegrown kittens and preserve the daily rare request")
+	var level := int(state.house_level)
+	state.house_level = 10
+	board[0].cat = {"name": "测试"}
+	Adoption.complete(state, board[0], current)
+	Adoption.refresh(state, current + 300)
+	check.call(board[0].bonus == 96 and int(board[0].round) == 3,
+		"Easy repeat requests do not scale to a ten-tier payout for one-minute kittens")
+	state.house_level = level

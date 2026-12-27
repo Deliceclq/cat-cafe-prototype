@@ -15,6 +15,7 @@ const ROOM_NAMES := {"cafe": "猫咖", "house": "猫舍"}
 const Tasks = preload("res://scripts/tasks.gd")
 
 var _ui
+var _visitors := preload("res://scripts/visitor_view.gd").new()
 var _weekly := false
 
 func open(key: String, main) -> void:
@@ -185,8 +186,11 @@ func _events() -> void:
 	var friends := GameState.cats.filter(func(cat): return not Regulars.profile(cat).is_empty())
 	_ui.panel_start("event", "事件列表", "待处理 %d 件    ·    常客 %d 位" % [pending.size(), friends.size()])
 	if not pending:
-		_ui.empty_note("今天的信已读完" if friends else "让猫咪上岗接待客人，有机会收到常客来信。", "moon")
+		_ui.empty_note("邀请和来信都处理好了。\n有猫上岗营业时，每隔 3～6 分钟会有新邀请。", "moon")
 	for item in pending:
+		if item.get("kind") == "visit":
+			_visitors.card(_ui, item)
+			continue
 		if item.get("kind") == "adoption":
 			_photo(item)
 			continue

@@ -3,7 +3,8 @@ extends Control
 signal chosen(key: String)
 
 const LEFT := ["event", "bag", "album", "adoption"]
-const RIGHT := {"cafe": ["shift", "menu", "promo", "report", "cafe"],
+const MANAGEMENT := ["menu", "promo", "report"]
+const RIGHT := {"cafe": ["shift", "cafe"],
 	"house": ["clinic", "dispatch", "market", "clean", "house"]}
 const QUICK_Y := 993
 const QUICK_HEIGHT := 108
@@ -16,6 +17,7 @@ const LABELS := {
 	"manager":"店长设置", "care":"照护", "income":"收取",
 }
 const Flat = preload("res://scripts/flat_ui.gd")
+const Preferences = preload("res://scripts/cafe_preferences.gd")
 const PAPER_STRIP := preload("res://assets/ui/flat_hud/nav.png")
 const INK := Flat.INK
 const PAPER := Flat.PAPER
@@ -36,6 +38,9 @@ var _xp: Panel
 var _folds := {}
 var _action_info: Label
 var _care_info: Label
+var _preference: Button
+var _visitors: Label
+var _remaining: Label
 
 func _ready() -> void:
 	name = "PortraitTopHud"
@@ -113,7 +118,7 @@ func _shortcut(key: String, pos: Vector2) -> void:
 	var caption := text(node, LABELS[key], Rect2(0, 78, 116, 37), 23, INK)
 	caption.add_theme_color_override("font_outline_color", Color(PAPER))
 	caption.add_theme_constant_override("outline_size", 7)
-	if key in ["event", "shift", "clinic", "clean", "market", "dispatch", "report"]:
+	if key in ["event", "shift", "clinic", "clean", "market", "dispatch", "cafe", "adoption"]:
 		_badge(node, key, Vector2(114, -13) if key == "market" else Vector2(111, -8))
 
 func _action_button(parent: Node, key: String, area: Rect2) -> Button:
@@ -150,6 +155,17 @@ func _build_top() -> void:
 	_attraction_plate.name = "CafeTotalAttractionPlate"
 	_attraction = text(self, "", Rect2(520, 89, 173, 38), 21, "305f53")
 	_attraction.name = "CafeTotalAttraction"
+	_preference = button(self, "GuestGroup", Rect2(263, 15, 239, 95), chosen.emit.bind("cafe"))
+	plate(_preference, Rect2(4, 6, 231, 80), "fff1d4", 31)
+	_visitors = text(_preference, "", Rect2(11, 7, 217, 39), 23, "784327")
+	_remaining = text(_preference, "", Rect2(11, 44, 217, 35), 20, "805238")
+
+func set_preference(group: Dictionary, clock: float, room: String) -> void:
+	_preference.visible = room == "cafe" and not group.is_empty()
+	if not _preference.visible:
+		return
+	_visitors.text = "%s  ·  %d分" % [group.name, Preferences.minutes_left(clock)]
+	_fit_number(_remaining, "%s %s" % [group.target, Preferences.bonus_label(group)], 20)
 
 func _build_switch() -> void:
 	_switch = button(self, "switch", Rect2(18, QUICK_Y, 244, QUICK_HEIGHT), chosen.emit.bind("switch"))
@@ -234,6 +250,7 @@ func refresh(room: String, care: int, free_market: bool, reward: bool, notices: 
 		total_attraction: float = 0.0) -> void:
 	if _room != room:
 		_room = room
+		buttons.decor.position.y = 207 + RIGHT[room].size() * 129
 		_switch.get_node("Destination").texture = Flat.icon("to_house" if room == "cafe" else "to_cafe")
 		_switch.get_node("Go").text = "去猫舍" if room == "cafe" else "去猫咖"
 		_update_sides()
@@ -266,12 +283,15 @@ func refresh(room: String, care: int, free_market: bool, reward: bool, notices: 
 	var sick := GameState.cats.filter(func(cat): return cat.sick and not cat.get("treatment",false)).size()
 	_hint("clinic", str(sick) if sick else "")
 	_hint("care", str(care) if care else "")
-	_hint("report", "!" if GameState.cafe_operation.get("report_unread", false) else "")
+	_hint("cafe", "!" if GameState.cafe_operation.get("report_unread", false) else "")
+	_hint("adoption", "新" if GameState.adoptions.get("unread", false) else "")
 	_hint("dispatch", "完成" if notices.dispatch else "")
 	var breed := "♥" if notices.breed else ""
 	if not GameState.breeding.is_empty():
 		var left := maxi(0, ceili(float(GameState.breeding.finish) - Time.get_unix_time_from_system()))
 		breed = "%d时%02d" % [left / 3600, left % 3600 / 60] if left >= 3600 else "%d:%02d" % [left / 60, left % 60]
+		if GameState.Breeding.care_ready(GameState.breeding):
+			breed = "可照护"
 	_hint("breed", breed)
 	_update_basket(notices.breed)
 

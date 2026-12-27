@@ -5,6 +5,7 @@ const Service = preload("res://scripts/cafe_service.gd")
 const Customer = preload("res://scripts/cafe_customer.gd")
 const Room = preload("res://scripts/cafe_room.gd")
 const Economy = preload("res://scripts/cafe_economy.gd")
+const Preferences = preload("res://scripts/cafe_preferences.gd")
 var checks: int = 0
 var failures: int = 0
 var stores: Array[Node] = []
@@ -63,10 +64,12 @@ func _run() -> void:
 		preload("res://tests/breeding_rules.gd").run(check)
 		preload("res://tests/adoption_rules.gd").run(check)
 		preload("res://tests/regular_rules.gd").run(check)
+		preload("res://tests/visitor_rules.gd").run(check)
 		preload("res://tests/tasks_rules.gd").run(check)
 		_roster_rules()
 		_economy_rules()
 		_expansion_rules()
+		_preference_rules()
 		_interaction_rules()
 		_run_rules()
 		_return_rules()
@@ -284,6 +287,7 @@ func _expansion_rules() -> void:
 		"legacy cafes keep all their purchased slots without double-counting capacity")
 
 	# A developed cafe uses the same 30-minute settlement as the starting trials.
+	service.preferences_enabled = false
 	state.house_level = 10
 	state.cats.clear()
 	for index in state.cafe_slots.size():
@@ -323,6 +327,8 @@ func _trial(label: String, count: int) -> int:
 		state.put_at_cafe(state.cats[i].id, i)
 	state.last_saved_at = 100000
 	var service = model(state)
+	# An unchanged control keeps the starting-team benchmarks comparable over time.
+	service.preferences_enabled = false
 	var estimate: int = service.estimated_income()
 	check(state.cafe_pending == 0 and service.customers.is_empty(), "forecast is side effect free for %s" % label)
 	service.tick(1800)
@@ -343,6 +349,7 @@ func _first_hour(count: int, label: String) -> void:
 		state.put_at_cafe([2, 1, 3][i], i)
 	state.last_saved_at = 100000
 	var service = model(state)
+	service.preferences_enabled = false
 	var milestones := []
 	for minute in range(1, 61):
 		service.tick(60)
@@ -356,6 +363,81 @@ func _first_hour(count: int, label: String) -> void:
 	print("BALANCE ", label, " 60min=", service.totals.income, " milestones=", milestones, " left=", state.coins)
 	check(milestones.size() == 4 and state.coins == 320 + service.totals.income - 5050,
 		"Reach both level threes through business alone with natural care decay: %s" % label)
+
+func _preference_rules() -> void:
+	var period := Preferences.PERIOD
+	var start := 6 * period
+	var state := fresh()
+	state.last_saved_at = start + period - 5
+	var service = model(state, state.last_saved_at)
+	check(service.preference().id == "student" and service.preference_page() == "menu"
+		and Preferences.minutes_left(service.clock) == 1 and Preferences.minutes_left(start) == 45,
+		"six guest preferences repeat on a fixed 45-minute schedule")
+	var estimated: int = service.estimated_income()
+	service.preferences_enabled = false
+	check(service.estimated_income() < estimated, "a matching menu increases the estimate without running any guests")
+	service.preferences_enabled = true
+	service.tick(2.0)
+	var first: Dictionary = service.customers.front()
+	service.set_menu("dessert")
+	service.tick(90.0)
+	var base: Dictionary = service.quote(first.type, first.menu, first.interaction_score, first.waited,
+		first.get("fee", 0), first.get("tip_bonus", 0))
+	check(first.paid and first.preference.id == "student" and first.menu == "standard"
+		and first.bill.sales == base.sales + roundi(base.sales * .3) and first.bill.tips == base.tips
+		and service.preference().id == "couple", "a menu switch and a rotation never reprice an existing order")
+	var next: Dictionary = service.completed[1]
+	base = service.quote(next.type, next.menu, next.interaction_score, next.waited, next.get("fee", 0), next.get("tip_bonus", 0))
+	check(next.preference.id == "couple" and next.menu == "dessert" and next.bill.preference_bonus == roundi(base.sales * .4)
+		and service.quote("regular", "standard", .8, 0, 0, 0, next.preference).preference_bonus == 0,
+		"couples reward dessert only")
+	var family := Preferences.at(start + 3 * period)
+	var photo := Preferences.at(start + 2 * period)
+	check(Preferences.matches(family, {"traits": ["聪明", "爱撒娇"]}) and Preferences.matches(family, {"trait": "亲人"})
+		and not Preferences.matches(family, {"trait": "活泼"}) and Preferences.matches(photo, {"coat_variant": "雪白"})
+		and Preferences.matches(photo, {"odd_eyes": true}) and not Preferences.matches(photo, {"coat_variant": ""}),
+		"family preferences include secondary and legacy traits, photographers accept rare coats or odd eyes")
+	var lover := Preferences.at(start + 4 * period)
+	var vip := Preferences.at(start + 5 * period)
+	check(not Preferences.matches(lover, {"bond": 59}) and Preferences.matches(lover, {"bond": 60})
+		and not Preferences.matches(vip, {"quality": "良好"}) and Preferences.matches(vip, {"quality": "稀有"}),
+		"bond and quality thresholds are inclusive")
+	for index in range(2, 6):
+		var solo := fresh(false)
+		var host: Dictionary = solo.get_cat(1)
+		host.bond = 60
+		host.odd_eyes = true
+		host.quality = "稀有"
+		solo.put_at_cafe(1, 0)
+		solo.last_saved_at = start + index * period
+		var live = model(solo, solo.last_saved_at)
+		var forecast: int = live.estimated_income()
+		live.preferences_enabled = false
+		check(forecast > live.estimated_income() and solo.cafe_pending == 0, "host preference affects forecast %d" % index)
+		live.preferences_enabled = true
+		live.tick(120)
+		var favorite: Dictionary = live.completed.front()
+		var ordinary: Dictionary = live.quote(favorite.type, favorite.menu, favorite.interaction_score,
+			favorite.waited, favorite.fee, favorite.tip_bonus)
+		var bonus := roundi(ordinary.fees * [0, 0, .50, .35, .40, 0][index]) if index < 5 else int(ordinary.tips)
+		check(live.preference_page() == "shift" and favorite.bill.income == ordinary.income + bonus
+			and favorite.bill.preference_bonus == bonus and bonus > 0 and live.daily.preference_bonus >= bonus
+			and live.daily.fees == live.cat_stats(1).fees and live.daily.income == solo.cafe_pending
+			and live.daily.income == live.daily.fees + live.daily.sales + live.daily.tips,
+			"paid host preference is included exactly once in the correct source %d" % index)
+	var online := fresh()
+	var away := fresh()
+	var boundary := start + period - 150
+	online.last_saved_at = boundary
+	away.last_saved_at = boundary
+	var online_service = model(online, boundary)
+	online_service.tick(300)
+	var offline_service := Service.new(away)
+	var report := offline_service.start(boundary + 300)
+	check(online_service.totals == offline_service.totals and report.preference_bonus > 0
+		and report.preference_bonus == online_service.daily.preference_bonus and report.income == away.cafe_pending
+		and report.income == report.fees + report.sales + report.tips,
+		"online and offline preferences match across a rotation without double-crediting the subtotal")
 
 func _interaction_rules() -> void:
 	for interrupted in [true, false]:
@@ -611,6 +693,7 @@ func _seed_restart() -> void:
 	state.cafe_pending = 17
 	state.cafe_operation = Service.default_operation()
 	state.cafe_operation["menu"] = "dessert"
+	state.cafe_operation["next_visit"] = 120.0
 	state.cafe_operation["last_settled_at"] = Time.get_unix_time_from_system() - 180
 	state.save_game()
 	var file := FileAccess.open(state.SAVE_PATH, FileAccess.READ)
@@ -632,12 +715,18 @@ func _restart_and_ui() -> void:
 	var service = main.cafe_service
 	await _tap(main.login_panel.find_children("*", "Button", true, false)[0])
 	check(main._page == "return" and actions.has_node("WelcomeCollect"), "login shows the return receipt with a collect button")
+	check(not main._back_management.visible and actions.has_node("WelcomeLetters") and state.Visits.pending(state).size() == 1,
+		"Return receipt includes offline invitations and is independent of management")
 	await _tap(close)
-	check(main.top_hud.buttons.report.get_node("Hint").is_visible_in_tree(), "an unread offline report lights up the cafe shortcut after login")
-	await _tap(main.top_hud.buttons.report)
-	check(main._page == "report" and main.feature_panel.visible, "the report shortcut opens the offline report")
-	await _tap(close)
+	check(buttons.cafe.get_node("Hint").is_visible_in_tree(), "an unread offline report lights up the cafe shortcut after login")
 	await _tap(buttons.cafe)
+	check(actions.has_node("ManagementLinks/report/UnreadReport"), "Management keeps the unread report marked until opened")
+	await _tap(actions.get_node("ManagementLinks/report"))
+	check(main._page == "report" and main.feature_panel.visible and not state.cafe_operation.report_unread,
+		"the management report opens the offline report and clears the unread flag")
+	await _tap(main.feature_panel.find_child("BackToManagement", true, false))
+	check(not actions.has_node("ManagementLinks/report/UnreadReport") and not buttons.cafe.get_node("Hint").visible,
+		"Opening the report clears both reminders")
 	check(main._page == "cafe" and room.is_visible_in_tree() and not actions.get_children().any(
 		func(node): return node is Button and node.text.contains("查看店内客人")),
 		"management keeps the live cafe in place with no duplicate visitor screen")
@@ -654,11 +743,43 @@ func _restart_and_ui() -> void:
 		"live occupancy updates while management stays open")
 	await _capture("cafe-management.png")
 	await _tap(close)
-	await _tap(buttons.menu)
+	var previous_clock: float = service.clock
+	service.clock = 6 * Preferences.PERIOD
+	main.refresh_ui()
+	await _tap(main.top_hud.get_node("GuestGroup"))
+	check(main._page == "cafe" and actions.get_node("CafePreference").text.contains("学生客"),
+		"the cafe's guest badge opens the current preference and today's extra income")
+	await _tap(actions.get_node("CafePreference"))
+	check(main._page == "menu" and actions.get_node("CafeMenu_standard").text.contains("+30%")
+		and main.feature_body.text.contains("学生客"), "preference shortcut opens the matching menu")
+	await _capture("cafe-student.png")
+	service.clock += Preferences.PERIOD
+	main.cafe_actions.tick(main)
+	check(actions.get_node("CafeMenu_dessert").text.contains("+40%") and main.feature_body.text.contains("情侣客"),
+		"open menu follows a guest rotation without changing the player's selection")
+	await _tap(close)
+	service.clock += 2 * Preferences.PERIOD
+	main.refresh_ui()
+	await _tap(buttons.cafe)
+	await _tap(actions.get_node("CafePreference"))
+	check(main._page == "shift" and actions.get_node("CafeSlot0").text.contains("亲子客喜欢"),
+		"preference shortcut opens the shift and marks the matching cat")
+	await _capture("cafe-family.png")
+	await _tap(actions.get_node("CafeSlot2"))
+	service.clock += 2 * Preferences.PERIOD
+	main.cafe_actions.tick(main)
+	check(actions.get_node("CafeAssign2").text.contains("贵宾客喜欢") and state.cafe_slots == [1, 2, -1],
+		"rotation preserves an open assignment picker without auto-assigning any cat")
+	await _capture("cafe-vip.png")
+	service.clock = previous_clock
+	main.refresh_ui()
+	await _tap(close)
+	await _tap(buttons.cafe)
+	await _tap(actions.get_node("ManagementLinks/menu"))
 	await _tap(actions.get_child(2))
 	check(state.cafe_operation["menu"] == "cat_theme", "visible menu selector changes the operating menu")
-	await _tap(close)
-	await _tap(buttons.promo)
+	await _tap(main.feature_panel.find_child("BackToManagement", true, false))
+	await _tap(actions.get_node("ManagementLinks/promo"))
 	await _tap(actions.get_child(1))
 	check(state.cafe_operation["promotion"] == "photo_day", "visible promotion button starts a paid activity")
 	await _tap(close)
@@ -680,7 +801,8 @@ func _restart_and_ui() -> void:
 	check(main.room_cats.get_instance_id() == scene_id, "HUD refresh preserves the live cafe scene")
 	check(buttons.income.get_global_rect().end.x <= 720 and buttons.income.get_global_rect().end.y <= 1140, "primary cafe controls fit the portrait viewport")
 	await _capture("cafe-live.png")
-	await _tap(buttons.report)
+	await _tap(buttons.cafe)
+	await _tap(actions.get_node("ManagementLinks/report"))
 	check(main.feature_panel.visible and main.feature_title.text == "营业报告", "touching report opens the actual report panel")
 	await _capture("cafe-report.png")
 	await _tap(close)
@@ -817,7 +939,8 @@ func _recovery_and_ui() -> void:
 	check(not actions.has_node("CafeFeed2") and not actions.has_node("CafeClean"), "care shortcuts disappear when conditions recover")
 	await _tap(close)
 	state.cafe_operation.last_report = legacy_report
-	await _tap(buttons.report)
+	await _tap(buttons.cafe)
+	await _tap(actions.get_node("ManagementLinks/report"))
 	check(main.feature_panel.visible and actions.get_child(1).text.contains("42 金币"), "legacy reports without sales and satisfaction fields can be opened")
 	await _tap(close)
 	await _tap(buttons.shift)

@@ -12,6 +12,7 @@ var _ui
 var _hud
 var _selected_id := ""
 var _show_all := false
+var _timers: Array[Dictionary] = []
 
 func open(main) -> void:
 	_ui = main
@@ -25,6 +26,20 @@ func refresh(new_day: bool) -> void:
 		var offset: int = _ui._scroll.scroll_vertical
 		_candidates(_selected_id, _show_all)
 		_ui._scroll.set_deferred("scroll_vertical", offset)
+
+func tick() -> void:
+	if _timers.is_empty() or not is_instance_valid(_ui) or _ui._page != "adoption" or not _ui.feature_actions.has_node("Order0"):
+		return
+	var now := int(Time.get_unix_time_from_system())
+	for timer in _timers:
+		var left := int(timer.order.next_at) - now
+		if left <= 0:
+			_board()
+			return
+		timer.label.text = _countdown(left)
+
+func _countdown(left: int) -> String:
+	return "%02d:%02d 后补单" % [left / 60, left % 60]
 
 func _row(height: int) -> Control:
 	var row := Control.new()
@@ -51,9 +66,11 @@ func _text(parent: Control, value: String, area: Rect2, size: int, color := Flat
 	return label
 
 func _board() -> void:
+	_timers.clear()
 	var orders := GameState.adoption_board()
-	var done := orders.filter(func(order): return not order.cat.is_empty()).size()
-	_ui.panel_start("adoption", "领养委托", "今日完成 %d / %d   ·   零点刷新   ·   售价另加委托奖励" % [done, orders.size()])
+	var intro := "今日完成 %d 单   ·   售价另加委托奖励\n普通 5 分钟补单  ·  进阶 30 分钟  ·  零点全部刷新" % int(GameState.adoptions.completed)
+	_ui.panel_start("adoption", "领养委托", intro)
+	var now := int(Time.get_unix_time_from_system())
 	for i in orders.size():
 		var order: Dictionary = orders[i]
 		var complete: bool = not order.cat.is_empty()
@@ -68,15 +85,23 @@ func _board() -> void:
 		_hud.plate(row, Rect2(14, 14, 90, 90), Flat.PAPER, 45)
 		var art: Texture2D = Roster.portrait_for(order.cat) if complete else Flat.icon(order.glyph)
 		_hud.image(row, art, Rect2(17, 15, 84, 84))
-		_text(row, order.family, Rect2(118, 13, 290, 42), 26, Flat.INK, true)
+		var type_index := 0 if i < 3 else (1 if i < 5 else 2)
+		_hud.plate(row, Rect2(118, 14, 68, 40), ["d4ebde", "f9ddbb", "e8d7f3"][type_index], 17)
+		_text(row, ["普通", "进阶", "稀有"][type_index], Rect2(118, 14, 68, 40), 20)
+		_text(row, order.family, Rect2(195, 13, 218, 42), 25, Flat.INK, true)
 		var caption: String = "%s 已到新家" % order.cat.name if complete else order.need
 		_text(row, caption, Rect2(118, 59, 293, 39), 22, Flat.MUTED, true)
 		_hud.image(row, Flat.icon("coin"), Rect2(417, 14, 39, 39))
 		var reward := int(order.paid) if complete else int(order.bonus)
 		_text(row, "+%d" % reward, Rect2(456, 12, 110, 43), 25, GREEN if complete else PEACH, true)
-		var badge := "已完成" if complete else "%d 只可选" % count if count else "查看要求"
+		var badge := "零点刷新" if complete else "%d 只可选" % count if count else "查看要求"
+		if complete and order.has("next_at"):
+			badge = _countdown(maxi(0, int(order.next_at) - now))
 		_hud.plate(row, Rect2(415, 58, 145, 45), Flat.MINT if complete else Flat.YELLOW if count else Flat.PAPER, 23)
-		_text(row, badge, Rect2(415, 58, 145, 45), 21, GREEN if complete else Flat.INK)
+		var label := _text(row, badge, Rect2(415, 58, 145, 45), 21, GREEN if complete else Flat.INK)
+		if complete and order.has("next_at"):
+			label.name = "Refill"
+			_timers.append({"label": label, "order": order})
 
 func _active_order(id: String) -> Dictionary:
 	for order in GameState.adoption_board():
@@ -91,6 +116,45 @@ func _back() -> void:
 
 func _breed() -> void:
 	_ui.add_feature_button("去繁育", _ui.open_action.bind("breed"), false, "breed", "d9efe3").name = "GoBreed"
+
+func _pair_tip(order: Dictionary) -> void:
+	var pair := Adoption.recommend(GameState, order)
+	if pair.is_empty():
+		if GameState.birth_unread:
+			_ui.panel_line("猫篮里有一只小猫，先去看看它吧。")
+		elif not GameState.breeding.is_empty():
+			_ui.panel_line("已有一对猫咪在繁育，出生后可再选父母。")
+		elif order.has("tag"):
+			_ui.panel_line("暂时没有合适的组合。试试让带有「%s」%d★及以上的猫必传这个标签。" % [order.tag, order.stars])
+		elif order.has("breed"):
+			_ui.panel_line("父母中至少要有一只是%s。请选择两只健康、未上岗的猫咪。" % order.breed)
+		else:
+			_ui.panel_line("需要两只健康、未上岗的猫咪，至少一只的品种已解锁。")
+		_breed()
+		return
+	var a := GameState.get_cat(pair.ids[0])
+	var b := GameState.get_cat(pair.ids[1])
+	var card := _card("PreviewPair", 152, _preview.bind(order.id, pair), "e1f1e9")
+	_hud.image(card, Roster.portrait_for(a), Rect2(10, 10, 84, 84))
+	_hud.image(card, Roster.portrait_for(b), Rect2(80, 10, 84, 84))
+	_text(card, "推荐  %s × %s" % [a.name, b.name], Rect2(170, 10, 396, 40), 24, Flat.INK, true)
+	var odds := "符合心愿 %s%%   ·   %s" % [String.num(pair.chance, 2), Genetics.duration_text(pair.seconds)]
+	_text(card, odds, Rect2(170, 50, 396, 40), 22, GREEN, true)
+	_hud.plate(card, Rect2(12, 96, 554, 46), Flat.PAPER, 23)
+	var action := "用这对猫咪预览繁育" if pair.focus.is_empty() else "必传「%s」  ·  预览繁育" % pair.focus.tag
+	if GameState.free_cat_spaces() == 0:
+		action = "猫舍已满  ·  " + action
+	_text(card, action, Rect2(12, 96, 554, 46), 22, GREEN)
+
+func _preview(id: String, pair: Dictionary) -> void:
+	var order := _active_order(id)
+	if order.is_empty():
+		return
+	if Adoption.recommend(GameState, order) != pair:
+		_candidates(id, _show_all)
+		_ui.show_notice("推荐已更新，请重新查看")
+		return
+	_ui.house_actions.preview_pair(pair.ids, pair.focus)
 
 func _candidates(id: String, show_all: bool) -> void:
 	_selected_id = id
@@ -115,8 +179,8 @@ func _candidates(id: String, show_all: bool) -> void:
 		_candidate(order, cat, show_all)
 		shown += 1
 	if not shown:
-		_ui.empty_note("还没有符合要求的猫咪，试试繁育吧。", "paw")
-	_breed()
+		_ui.panel_line("还没有符合要求的猫咪")
+	_pair_tip(order)
 
 func _candidate(order: Dictionary, cat: Dictionary, show_all: bool) -> void:
 	var reason := GameState.adoption_reason(order, cat)

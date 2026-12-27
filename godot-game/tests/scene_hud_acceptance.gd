@@ -1,7 +1,8 @@
 extends Node
 
 const SHARED := ["manager", "event", "bag", "album", "decor", "breed", "task", "shop", "adoption"]
-const CAFE := ["shift", "menu", "promo", "report", "cafe"]
+const CAFE := ["shift", "cafe"]
+const MANAGEMENT := ["menu", "promo", "report"]
 const HOUSE := ["clinic", "dispatch", "market", "clean", "house"]
 const CafeEconomy := preload("res://scripts/cafe_economy.gd")
 
@@ -65,6 +66,11 @@ func _tap(button: BaseButton) -> void:
 
 
 func _open(key: String) -> bool:
+	if key in MANAGEMENT:
+		await _tap(buttons.cafe)
+		await _tap(main.feature_actions.get_node("ManagementLinks/" + key))
+		return _check(main.feature_panel.visible and main._page == key and main._back_management.is_visible_in_tree()
+			and not main.feature_title.text.is_empty(), "Open management detail " + key)
 	await _tap(buttons[key])
 	var icon := main._feature_icon.get_child(0) as TextureRect if main._feature_icon.get_child_count() else null
 	return _check(main.feature_panel.is_visible_in_tree() and main._page == key and
@@ -88,6 +94,29 @@ func _room_ids() -> Array:
 func _room(room: String) -> void:
 	var cafe := room == "cafe"
 	_check(main.scene_mode == room and main.top_hud.is_visible_in_tree(), "Enter " + room)
+	var preference: Control = main.top_hud.get_node("GuestGroup")
+	_check(preference.visible == cafe and not preference.get_global_rect().intersects(buttons.manager.get_global_rect())
+		and not preference.get_global_rect().intersects(main.top_hud.get_node("CoinPlate").get_global_rect()),
+		"Keep the current guest group between settings and coins in the cafe only")
+	if cafe:
+		await _tap(preference)
+		_check(main._page == "cafe", "Guest group leads to management")
+		await _close()
+		for key in MANAGEMENT:
+			_check(not buttons.has(key), "Remove duplicate " + key + " shortcuts from the scene")
+			if not await _open(key):
+				return
+			if key == "promo":
+				var back := InputEventAction.new()
+				back.action = "ui_cancel"
+				back.pressed = true
+				main._unhandled_key_input(back)
+				await _settle()
+			else:
+				await _tap(main._back_management)
+			_check(main._page == "cafe" and main.feature_actions.has_node("ManagementLinks") and
+				not main._back_management.visible, "Navigate back to cafe management from " + key)
+			await _close()
 	_check(main.room_cats.is_visible_in_tree() and _room_ids() == ([2] if cafe else [1, 3]),
 		"Only show the cats present in " + room)
 	_check(buttons.switch.get_node("Go").text == ("去猫舍" if cafe else "去猫咖"), "Show destination in " + room)
@@ -164,16 +193,16 @@ func _pan() -> void:
 	var start := get_viewport().get_visible_rect().get_center()
 	var background: Vector2 = main.art_scene.position
 	var shared: Vector2 = buttons.event.global_position
-	var shortcut: Vector2 = buttons.report.global_position
+	var shortcut: Vector2 = buttons.cafe.global_position
 	var toggle: Rect2 = buttons.switch.get_global_rect()
 	await _drag(start, Vector2(120, 0))
 	_check(main.art_scene.position.x > background.x and buttons.event.global_position == shared and
-		buttons.report.global_position == shortcut and buttons.switch.get_global_rect() == toggle,
+		buttons.cafe.global_position == shortcut and buttons.switch.get_global_rect() == toggle,
 		"Pan the background while keeping shortcuts and the room switch fixed")
 	var anchor := start - Vector2(100, 0)
 	await _touch(anchor, true)
 	await _drag(start, Vector2(100, 0), 1)
-	_check(main.art_zoom > 1.0 and buttons.report.global_position == shortcut and
+	_check(main.art_zoom > 1.0 and buttons.cafe.global_position == shortcut and
 		buttons.switch.get_global_rect() == toggle, "Pinch only zooms the panorama")
 	await _drag(start, Vector2(-75, 0), 1)
 	await _touch(anchor, false)
@@ -898,6 +927,31 @@ func _table_layout() -> void:
 			and GameState.furniture_counts.coffee_table == 3, "Only confirmed removals persist, without losing stock")
 
 
+func _invitation() -> void:
+	var offer: Array = GameState.Visits.OFFERS.birthday
+	GameState.queue_event(offer[0], offer[2], offer[3], {"kind": "visit", "offer": "birthday"})
+	var item: Dictionary = GameState.events.front()
+	var coins := GameState.coins
+	await _open("event")
+	var actions: Control = main.feature_actions
+	var key := "Visit%d" % item.id
+	await _tap(actions.get_node(key))
+	_check(actions.get_node("AcceptVisit0").disabled, "An invitation never preselects cats")
+	await _tap(actions.get_node("VisitCat1"))
+	main._on_letter("团子")
+	_check(actions.get_node("VisitCat1").text.contains("已选") and actions.get_node("AcceptVisit0").disabled,
+		"Incoming mail does not interrupt an active selection")
+	await _tap(actions.get_node("VisitBack"))
+	await _tap(actions.get_node(key))
+	await _tap(actions.get_node("VisitCat2"))
+	await _tap(actions.get_node("VisitCat1"))
+	var expected := GameState.Visits.quote(GameState, "birthday", [1, 2])
+	await _tap(actions.get_node("AcceptVisit0"))
+	_check(not actions.has_node(key) and item.status == "已完成" and GameState.coins == coins + expected,
+		"A two-cat invitation returns to the inbox and pays exactly the quote")
+	GameState.coins = coins
+	await _close()
+
 func _run() -> void:
 	GameState.settings = {"left": true, "right": true, "badges": true}
 	GameState.room_layouts.house = {"litter_box": [12, 4]}
@@ -912,6 +966,7 @@ func _run() -> void:
 	if not _check(main.logged_in and not main.login_panel.visible and main.art_scene.visible, "Login opens the panorama"):
 		return
 	await _room("cafe")
+	await _invitation()
 	await _shift()
 	await _pan()
 	await _income()
@@ -972,6 +1027,17 @@ func _adoptions() -> void:
 	await _tap(actions.get_node("BackToOrders"))
 	_check(actions.get_node("Order0").disabled, "Completed requests cannot be repeated")
 	await _close()
+	GameState.adoptions.orders[0].next_at = 0
+	main._process(1.0)
+	_check(buttons.adoption.get_node("Hint").visible, "A replacement lights the adoption shortcut")
+	await _open("adoption")
+	_check(not buttons.adoption.get_node("Hint").visible and not actions.get_node("Order0").disabled,
+		"The new order opens without closing the game")
+	await _tap(actions.get_node("Order0"))
+	await _tap(actions.get_node("PreviewPair"))
+	_check(main._page == "breed" and actions.has_node("ConfirmBreeding") and GameState.breeding.is_empty(),
+		"The suggested pair opens a preview without starting a litter")
+	await _close()
 	GameState.events.clear()
 	if not _check(GameState.adoption_mail.size() == 1, "The family will send a picture"):
 		return
@@ -1007,6 +1073,15 @@ func _nursery() -> void:
 	await _close()
 	if not _check(GameState.load_game() and not GameState.breeding.is_empty(), "Reload a confirmed pair"):
 		return
+	GameState.breeding.finish = Time.get_unix_time_from_system() + 20
+	main.refresh_ui()
+	_check(buttons.breed.get_node("Hint").text == "可照护", "Breeding advertises a ready care action")
+	await _open("breed")
+	var finish := float(GameState.breeding.finish)
+	await _tap(options.find_child("TendNest", true, false))
+	_check(GameState.breeding.finish < finish and GameState.breeding.care_done == 1,
+		"Free care shortens the timer once")
+	await _close()
 	GameState.breeding.odds.eyes = 100
 	GameState.breeding.finish = 0
 	main._process(1.0)

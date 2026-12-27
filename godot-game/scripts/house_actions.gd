@@ -35,6 +35,10 @@ func open(key: String, main) -> void:
 func refresh_adoption(new_day: bool) -> void:
 	_adoption.refresh(new_day)
 
+func preview_pair(pair: Array, focus: Dictionary) -> void:
+	_timers.clear()
+	_nursery.open(_ui, _capacity_hint(), pair, focus)
+
 func _done(key: String, message: String) -> void:
 	open(key, _ui)
 	_ui.refresh_ui()
@@ -52,6 +56,7 @@ func _remaining(text: String, finish: float) -> String:
 
 func tick() -> void:
 	_nursery.tick()
+	_adoption.tick()
 	for timer in _timers:
 		if is_instance_valid(timer.label) and timer.label.is_visible_in_tree():
 			timer.label.text = _remaining(timer.text, timer.finish)

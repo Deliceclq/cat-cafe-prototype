@@ -3,6 +3,7 @@ extends Node
 const CafeEconomy = preload("res://scripts/cafe_economy.gd")
 const Breeding = preload("res://scripts/breeding.gd")
 const Adoption = preload("res://scripts/adoption.gd")
+const Visits = preload("res://scripts/visitor_events.gd")
 const Tasks = preload("res://scripts/tasks.gd")
 const BOOST_PRICES := {"breed": 450, "clinic": 120}
 
@@ -540,9 +541,7 @@ func _release_cat(cat: Dictionary) -> void:
 			break
 
 func adoption_board() -> Array:
-	var today := Time.get_date_string_from_system()
-	if adoptions.get("day") != today or adoptions.get("orders", []).size() != 6:
-		adoptions = Adoption.generate(self, today)
+	if Adoption.refresh(self):
 		_save_now()
 	return adoptions.orders
 
@@ -570,11 +569,10 @@ func complete_adoption(order_id: String, cat_id: int) -> int:
 			continue
 		if not adoption_reason(order, cat).is_empty():
 			return 0
-		var first := board.all(func(entry): return entry.cat.is_empty())
 		var amount := CafeEconomy.sell_price(cat) + int(order.bonus)
 		order.cat = Adoption.keepsake(cat)
 		order.paid = amount
-		Adoption.schedule(self, order, first)
+		Adoption.complete(self, order)
 		_release_cat(cat)
 		coins += amount
 		Tasks.count(tasks, "adopt")
@@ -715,6 +713,12 @@ func start_dispatch(cat_id: int, line: int, minutes := Dispatch.DEFAULT_MINUTES)
 	return start_dispatch_team([cat_id], line, minutes)
 
 func start_dispatch_team(ids: Array, line: int, minutes := Dispatch.DEFAULT_MINUTES) -> bool:
+	if not _prepare_dispatch(ids, line, minutes):
+		return false
+	_save_now()
+	return true
+
+func _prepare_dispatch(ids: Array, line: int, minutes: int) -> bool:
 	if ids.is_empty() or ids.size() > Dispatch.LIMIT or dispatches.any(func(job): return int(job.line) == line):
 		return false
 	# Validate everyone first so a stale selection never sends a partial team.
@@ -735,7 +739,6 @@ func start_dispatch_team(ids: Array, line: int, minutes := Dispatch.DEFAULT_MINU
 		cat.dispatching = true
 		cat.satiety = int(cat.satiety) - Dispatch.satiety_cost(line, minutes)
 		dispatches.append(job)
-	_save_now()
 	return true
 
 func process_dispatches() -> int:
@@ -892,6 +895,8 @@ func queue_event(title: String, description: String, reward: int, details := {})
 func resolve_event(event_id: int, accept: bool = true) -> bool:
 	for event in events:
 		if int(event.get("id", -1)) == event_id and String(event.get("status", "")) == "待处理":
+			if event.get("kind") == "visit":
+				return not accept and Visits.finish(self, event_id, [], true)
 			if event.get("kind") == "regular":
 				return preload("res://scripts/cafe_regulars.gd").resolve(self, event, accept)
 			event.status = "已完成" if accept else "已拒绝"

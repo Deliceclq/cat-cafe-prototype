@@ -1,0 +1,100 @@
+extends RefCounted
+## Exercise the same invitation and save paths as the live scene.
+const State = preload("res://scripts/game_state.gd")
+const Service = preload("res://scripts/cafe_service.gd")
+const Visits = preload("res://scripts/visitor_events.gd")
+const Dispatch = preload("res://scripts/dispatch.gd")
+
+static func _offer(state, key: String) -> int:
+	var row: Array = Visits.OFFERS[key]
+	state.queue_event(row[0], row[2], row[3], {"kind": "visit", "offer": key})
+	return int(state.events.front().id)
+
+static func run(check: Callable) -> void:
+	var state := State.new()
+	state.cats.assign([state.make_cat(1, "奶糖", "英短", "普通", 1, "亲人"),
+		state.make_cat(2, "团子", "布偶", "良好", 2, "亲人")])
+	state.put_at_cafe(1, 0)
+	var service := Service.new(state)
+	service.start(100000)
+	var op := state.cafe_operation
+	op.open_seconds = 5000.0
+	check.call(Visits.advance(state) == 0 and op.next_visit >= 5180 and op.next_visit <= 5360,
+		"Older saves receive a fresh three to six minute wait")
+	op.is_open = false
+	service.tick(365)
+	check.call(op.open_seconds == 5000 and Visits.advance(state) == 0, "Closing the cafe pauses visitor requests")
+	op.is_open = true
+	op.open_seconds = op.next_visit - 1
+	check.call(Visits.advance(state) == 0, "No visitor before the due time")
+	op.open_seconds += 1
+	check.call(Visits.advance(state) == 1, "The first invitation arrives at the due time")
+	state.queue_event("常客", "", 0, {"kind":"regular"})
+	state.queue_event("照片", "", 0, {"kind":"adoption"})
+	op.open_seconds += 43200
+	check.call(Visits.advance(state) == 2 and Visits.pending(state).size() == 3 and state.events.size() == 5,
+		"Offline trips fill only three slots and leave other letters untouched")
+	var distinct := {}
+	for event in Visits.pending(state):
+		distinct[event.offer] = true
+	check.call(distinct.size() == 3, "No offer repeats in the inbox")
+	var refused := int(Visits.pending(state).front().id)
+	var cash := state.coins
+	check.call(not state.resolve_event(refused) and state.resolve_event(refused, false)
+		and state.coins == cash and Visits.advance(state) == 0, "Generic accept never bypasses choices or queues a backlog")
+	state.events.clear()
+	var photo := _offer(state, "photo")
+	state.cats[0].odd_eyes = true
+	state.cats[0].sick = true
+	check.call(not Visits.finish(state, photo, [1]), "Recheck availability at confirmation")
+	state.cats[0].sick = false
+	check.call(Visits.finish(state, photo, [1]) and state.coins == cash + 105, "Odd eyes earn the photo bonus")
+	check.call(state.load_game() and not Visits.finish(state, photo, [1]) and state.coins == cash + 105,
+		"Reopening a completed photo cannot pay twice")
+	cash = state.coins
+	var birthday := _offer(state, "birthday")
+	check.call(not Visits.finish(state, birthday, [1, 1]) and not Visits.finish(state, birthday, [2])
+		and not Visits.finish(state, birthday, [1, 4]), "A party needs two distinct available cats")
+	check.call(Visits.finish(state, birthday, [1, 2]) and state.coins == cash + 150, "Both friendly cats earn the bonus")
+	var fan := _offer(state, "fan")
+	state.cats[0].regular = {"stage": 1}
+	cash = state.coins
+	check.call(not Visits.finish(state, fan, [2]) and Visits.finish(state, fan, [1])
+		and state.coins == cash + 100 and state.cats[0].bond == 4, "A fan needs a host and recognizes a regular")
+	var play := _offer(state, "play")
+	state.toy_uses = 0
+	check.call(not Visits.finish(state, play, [2]), "Missing supplies leave the invitation pending")
+	state.toy_uses = 1
+	check.call(Visits.finish(state, play, [2]) and state.toy_uses == 0 and state.cats[1].bond == 8
+		and state.cats[1].mood == 84, "Play consumes one toy and grants the promised mood and bond")
+	var dessert := _offer(state, "dessert")
+	cash = state.coins
+	state.cafe_operation.is_open = false
+	check.call(not Visits.finish(state, dessert, []), "Cannot serve dessert while closed")
+	state.cafe_operation.is_open = true
+	check.call(Visits.finish(state, dessert, []) and state.cafe_operation.menu == "dessert" and state.coins == cash + 75,
+		"The dessert offer switches the operating menu")
+	var rep := state.reputation
+	state.coins = 0
+	var table := _offer(state, "table")
+	check.call(not Visits.finish(state, table, []) and Visits.finish(state, table, [], false, 1)
+		and state.reputation == rep + 1, "A player can fix the table for free")
+	state.coins = 165
+	check.call(Visits.finish(state, _offer(state, "table"), []) and state.coins == 135
+		and state.reputation == rep + 3, "A professional repair spends 30 coins")
+	var market := _offer(state, "market")
+	var stock := state.food_stock
+	check.call(Visits.finish(state, market, [], false, 1) and not Visits.finish(state, market, [])
+		and state.coins == 45 and state.toy_uses == 3 and state.food_stock == stock, "One deal per merchant")
+	market = _offer(state, "market")
+	check.call(not Visits.finish(state, market, [], false, 1) and Visits.finish(state, market, [])
+		and state.food_stock == stock + 3 and state.coins == 0, "A failed purchase can be retried with a cheaper deal")
+	var show := _offer(state, "show")
+	var reward := int(Dispatch.quote(state.cats[0], 2).reward) + 95
+	check.call(Visits.finish(state, show, [1]) and state.coins == 0 and state.cats[0].at_cafe
+		and state.cats[0].satiety == 61 and state.dispatches[0].minutes == 5, "Show leaves the shift intact and defers payment")
+	check.call(not state.start_dispatch(2, 2) and state.process_dispatches() == 0, "An exhibition occupies its route")
+	state.dispatches[0].finish = 0
+	check.call(state.process_dispatches() == reward and state.coins == reward and state.process_dispatches() == 0
+		and not state.cats[0].dispatching, "The show pays its dispatch and invitation bonus exactly once")
+	state.free()

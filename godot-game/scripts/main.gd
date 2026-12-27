@@ -33,6 +33,7 @@ var _frame := Panel.new()
 var _header: TextureRect
 var _scroll := ScrollContainer.new()
 var _feature_icon := Control.new()
+var _back_management: Button
 var _page := ""
 var _notices := {"breed": false, "dispatch": false}
 var notice_label: Label
@@ -64,6 +65,8 @@ var _editing := false
 func _ready() -> void:
 	RenderingServer.set_default_clear_color(Color("#faf4e9"))
 	GameState.Tasks.roll(GameState)
+	# An older save can return with hours of business but no visitor timer yet.
+	GameState.Visits.initialize(GameState.cafe_operation)
 	_prepare_return(cafe_service.start(-1.0, true))
 	cafe_service.payment_received.connect(_on_payment)
 	cafe_service.regular_letter.connect(_on_letter)
@@ -129,7 +132,7 @@ func _advance_return() -> void:
 func _on_letter(cat_name: String) -> void:
 	if not logged_in:
 		return
-	if _page == "event":
+	if _page == "event" and not feature_actions.has_node("VisitBack"):
 		common_actions.open("event", self)
 	show_notice("%s 收到常客来信，去「事件」看看吧" % cat_name)
 
@@ -138,20 +141,6 @@ func _on_payment(_amount: int, _tip: int, _position: Vector2) -> void:
 		return
 	if scene_mode == "cafe":
 		top_hud.update_income()
-	# One visitor note per local day. Existing unhandled invitations stay in the inbox.
-	var date := Time.get_date_string_from_system()
-	if GameState.tasks.get("visitor_note", "") == date or GameState.events.any(func(e): return e.status == "待处理"):
-		return
-	GameState.tasks.visitor_note = date
-	var notes := [
-		["来自常客的明信片", "一位常客想把猫咪的照片做成明信片，愿意支付 45 金币。", 45],
-		["街角花店的邀请", "花店想在店里放几张猫咖传单，愿意支付 50 金币。", 50],
-		["周末探店", "本地杂志邀请你分享猫咖的故事，稿费 60 金币。", 60],
-	]
-	var note: Array = notes.pick_random()
-	GameState.add_event(note[0], note[1], note[2])
-	if _page == "event":
-		common_actions.open("event", self)
 
 func _prepare_return(report: Dictionary) -> void:
 	if report.is_empty():
@@ -160,6 +149,9 @@ func _prepare_return(report: Dictionary) -> void:
 	var cured := GameState.process_treatments()
 	var reward := GameState.process_dispatches()
 	var mail := GameState.deliver_adoption_mail()
+	report.visits = GameState.Visits.advance(GameState)
+	var new_board: bool = GameState.adoptions.get("day", "") != Time.get_date_string_from_system()
+	report.refills = _refresh_orders()
 	report.trips = GameState.last_dispatch_results.duplicate(true) if reward > 0 else []
 	report.photos = mail
 	report.cured = cured
@@ -173,15 +165,28 @@ func _prepare_return(report: Dictionary) -> void:
 			house_actions.open(_page, self)
 		elif _page == "return":
 			_close_page()
-		elif _page in ["event", "task"]:
+		elif _page == "task" or (_page == "event" and not feature_actions.has_node("VisitBack")):
 			common_actions.open(_page, self)
 		elif _page == "market":
 			house_actions.open(_page, self)
 		elif _page == "adoption":
-			house_actions.refresh_adoption(false)
-	if report.income or reward or report.birth or mail or report.letters or cured:
+			house_actions.refresh_adoption(new_board)
+	if (report.income or reward or report.birth or mail or report.letters or cured or report.visits
+			or report.refills or GameState.Breeding.care_ready(GameState.breeding)):
 		_return_report = report
 	GameState.save_game()
+
+func _refresh_orders() -> int:
+	var board := GameState.adoptions
+	if board.is_empty():
+		return 0
+	var before: Array = board.get("orders", []).map(func(o): return o.id)
+	var orders := GameState.adoption_board()
+	var count := orders.filter(func(o): return o.id not in before).size()
+	if count > 0 and _page != "adoption":
+		GameState.adoptions.unread = true
+		GameState.save_game()
+	return count
 
 func _show_return() -> void:
 	if _return_report.is_empty() or not logged_in or _editing or feature_panel.visible:
@@ -231,6 +236,12 @@ func _process(delta: float) -> void:
 	var cured := GameState.process_treatments()
 	var reward := GameState.process_dispatches()
 	var letters := GameState.deliver_adoption_mail()
+	var visits := GameState.Visits.advance(GameState) if logged_in else 0
+	var refills := _refresh_orders() if logged_in else 0
+	if visits > 0 and not feature_panel.visible and not _editing:
+		show_notice("有新邀请，去「事件」看看吧")
+	elif refills > 0 and not feature_panel.visible and not _editing:
+		show_notice("有新的家庭发来领养委托")
 	if letters:
 		show_notice("收到新家的照片，去「事件」看看吧")
 	if born and _page != "breed":
@@ -243,7 +254,7 @@ func _process(delta: float) -> void:
 	if feature_panel.visible:
 		if (_page == "breed" and born) or (_page == "dispatch" and reward > 0) or (cured > 0 and _page in ["clinic", "care"]):
 			house_actions.open(_page, self)
-		elif (reward > 0 or letters > 0) and _page == "event":
+		elif (reward > 0 or letters > 0 or visits > 0) and _page == "event" and not feature_actions.has_node("VisitBack"):
 			common_actions.open("event", self)
 		elif _page == "adoption" and (day != GameState.last_daily_reset or born or cured > 0 or reward > 0):
 			house_actions.refresh_adoption(day != GameState.last_daily_reset)
@@ -341,6 +352,7 @@ func refresh_ui() -> void:
 		room_cats.refresh(scene_mode, editor.furnishings())
 	var total_attraction := cafe_service.total_attraction() if scene_mode == "cafe" else 0.0
 	_notices.breed = GameState.birth_unread
+	top_hud.set_preference(cafe_service.preference(), cafe_service.clock, scene_mode)
 	top_hud.refresh(scene_mode, house_actions.care_count(), house_actions.market_free(), common_actions.task_ready(), _notices, total_attraction)
 	if is_instance_valid(cat_roster) and cat_roster.visible:
 		cat_roster.refresh()
@@ -360,7 +372,7 @@ func open_action(key: String) -> void:
 	_pending_room = ""
 	_reset_input()
 	notice_label.hide()
-	if key in SceneHUD.RIGHT.cafe and scene_mode != "cafe":
+	if (key in SceneHUD.RIGHT.cafe or key in SceneHUD.MANAGEMENT) and scene_mode != "cafe":
 		return
 	if key in SceneHUD.RIGHT.house and scene_mode != "house":
 		return
@@ -368,6 +380,9 @@ func open_action(key: String) -> void:
 		_notices[key] = false
 	if key == "report" and GameState.cafe_operation.get("report_unread", false):
 		GameState.cafe_operation.report_unread = false
+		GameState.save_game()
+	if key == "adoption" and GameState.adoptions.get("unread", false):
+		GameState.adoptions.unread = false
 		GameState.save_game()
 	match key:
 		"switch":
@@ -421,6 +436,10 @@ func _build_panel() -> void:
 	feature_title = top_hud.text(_sheet, "", Rect2(152, 39, 356, 73), 41)
 	feature_title.add_theme_font_override("font", Flat.display_font())
 	top_hud.place(_sheet, _feature_icon, Rect2(36, 30, 106, 106))
+	_back_management = top_hud.button(_sheet, "BackToManagement", Rect2(8, 20, 145, 101), open_action.bind("cafe"))
+	top_hud.plate(_back_management, Rect2(10, 21, 119, 60), Flat.PAPER, 30)
+	top_hud.image(_back_management, Flat.icon("back"), Rect2(17, 29, 45, 45))
+	top_hud.text(_back_management, "管理", Rect2(60, 22, 58, 58), 22)
 	var close := top_hud.button(_sheet, "CloseFeature", Rect2(574, 1, 85, 88), _close_page)
 	top_hud.plate(close, Rect2(15, 16, 56, 56), Flat.PAPER, 28)
 	top_hud.image(close, Flat.icon("close"), Rect2(20, 21, 46, 46))
@@ -453,7 +472,7 @@ func panel_start(key: String, title: String, description: String) -> void:
 		child.queue_free()
 	_page = key
 	var kind := 0
-	if key in SceneHUD.RIGHT.cafe:
+	if key in SceneHUD.RIGHT.cafe or key in SceneHUD.MANAGEMENT or key == "return":
 		kind = 1
 	elif key in ["breed", "care", "clinic", "adoption"]:
 		kind = 2
@@ -466,7 +485,12 @@ func panel_start(key: String, title: String, description: String) -> void:
 	for child in _feature_icon.get_children():
 		_feature_icon.remove_child(child)
 		child.queue_free()
-	top_hud.panel_icon(_feature_icon, key, Rect2(0, 0, 106, 106))
+	_back_management.visible = key in SceneHUD.MANAGEMENT
+	_feature_icon.visible = not _back_management.visible
+	if key == "return":
+		top_hud.image(_feature_icon, Flat.icon("report"), Rect2(0, 0, 106, 106))
+	elif _feature_icon.visible:
+		top_hud.panel_icon(_feature_icon, key, Rect2(0, 0, 106, 106))
 	_scroll.scroll_vertical = 0
 	feature_panel.show()
 	_fit_sheet.call_deferred()
@@ -680,6 +704,10 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	if _editing:
 		_end_decor(false)
+	elif feature_panel.visible and _page in SceneHUD.MANAGEMENT:
+		open_action("cafe")
+	elif feature_panel.visible and _page == "event" and feature_actions.has_node("VisitBack"):
+		open_action("event")
 	elif feature_panel.visible:
 		_close_page()
 

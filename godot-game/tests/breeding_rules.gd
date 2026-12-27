@@ -20,6 +20,7 @@ static func run(check: Callable) -> void:
 	check.call(state.BREEDS.all(func(kind): return not Breeding.rare_name(kind).is_empty() and Breeding.rare_color(kind) != Color.WHITE),
 		"All thirty breeds have a named rare coat and colour")
 	_check_bonuses(state, check)
+	_check_care(check)
 	check.call(not state.start_breeding(1, 1) and not state.start_breeding(1, 2, {"parent": 1, "tag": "贪吃"})
 		and not state.start_breeding(1, 2, {"parent": 2, "tag": "独立"}), "Reject self-pairs and forged focus tags")
 	var coins := state.coins
@@ -156,3 +157,60 @@ static func _check_bonuses(state, check: Callable) -> void:
 	b.quality = "良好"
 	odds = Breeding.forecast(state, a, b)
 	check.call(odds.quality_bonus == 0 and not odds.improve, "Do not advertise a quality upgrade above the house cap")
+
+static func _check_care(check: Callable) -> void:
+	var state := State.new()
+	state.house_level = 10
+	state.cats.assign([state.make_cat(1, "点点", "英短", "普通", 1, "亲人"),
+		state.make_cat(2, "米米", "橘猫", "普通", 1, "安静")])
+	state.start_breeding(1, 2)
+	var now := Time.get_unix_time_from_system()
+	var job := state.breeding
+	var seed_before := int(job.roll)
+	var toys := state.toy_uses
+	var status := Breeding.care_status(job, float(job.finish) - 60.0)
+	check.call(status.total == 1 and status.wait == 20 and status.seconds == 3
+		and not Breeding.tend(state, 0, "toy") and state.toy_uses == toys, "The first optional care unlocks after 20 seconds, with no early charges")
+	job.finish = now + 39
+	var rate := int(job.odds.outcomes[1].rate)
+	job.odds.outcomes[0].rate = 100
+	check.call(Breeding.care_ready(job) and Breeding.tend(state, 0, "toy") and state.load_game()
+		and int(state.breeding.roll) == seed_before and int(state.breeding.odds.outcomes[0].rate) == 100
+		and int(state.breeding.odds.outcomes[1].rate) == rate + 2 and not Breeding.care_ready(state.breeding)
+		and not Breeding.tend(state, 0, "toy") and state.toy_uses == toys - 1,
+		"One toy raises eligible coat rates once and keeps the guaranteed coat and seed across reload")
+	state.cancel_breeding()
+	state.get_cat(2).breed = "缅因"
+	state.start_breeding(1, 2)
+	job = state.breeding
+	job.finish = now + 242
+	state.toy_uses = 0
+	var before := float(job.finish)
+	check.call(Breeding.care_status(job).total == 2 and not Breeding.tend(state, 0, "toy") and not Breeding.tend(state, 0, "unknown")
+		and Breeding.tend(state, 0, "nest") and absf(float(job.finish) - before + 24) < 0.1
+		and Breeding.care_ready(job) and not Breeding.tend(state, 0, "nest"),
+		"A medium litter has two opportunities. Free preparation saves 5%, advances the next milestone and resists double taps")
+	job.finish = now + 10
+	check.call(Breeding.tend(state, 1, "nest") and state.breeding.is_empty() and state.birth_unread
+		and not Breeding.tend(state, 1, "nest") and state.reveal_birth(), "A late nest preparation finishes the litter once")
+	state.get_cat(2).breed = "金吉拉"
+	state.start_breeding(1, 2)
+	job = state.breeding
+	job.finish = now + 4000
+	state.toy_uses = 1
+	for outcome in job.odds.outcomes:
+		outcome.rate = 100
+	check.call(Breeding.care_status(job).total == 3 and Breeding.tend(state, 0, "toy") and job.odds.eyes == 4
+		and Breeding.tend(state, 1, "nest") and Breeding.tend(state, 2, "nest")
+		and job.care_saved == 600 and not Breeding.tend(state, 3, "nest"),
+		"A long litter keeps three available steps, caps each reduction at five minutes and offers odd eyes on a guaranteed coat")
+	state.cancel_breeding()
+	state.start_breeding(1, 2)
+	state.toy_uses = 1
+	state.breeding.finish = 0
+	var expected := Breeding.newborn(state, state.next_cat_id(), state.cats.slice(0, 2), state.breeding)
+	check.call(not Breeding.tend(state, 0, "toy") and state.toy_uses == 1 and state.process_breeding()
+		and state.pending_kitten.coat_variant == expected.coat_variant and state.pending_kitten.odd_eyes == expected.odd_eyes
+		and state.pending_kitten.quality == expected.quality and state.pending_kitten.traits == expected.traits,
+		"Skipping all care preserves automatic birth and the exact original results without charging stock")
+	state.free()
