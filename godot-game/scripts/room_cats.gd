@@ -73,9 +73,10 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 		var booked: Array[Vector2] = []
 		_pairs.clear()
 		for i in service.seat_capacity():
-			var pair := _nav.pair_near(SEATS[i], -1 if i < 2 or i % 2 == 0 else 1, booked)
+			var preferred: Vector2 = SEATS[i] if i < SEATS.size() else Vector2(CENTER, 920)
+			var pair := _nav.pair_near(preferred, -1 if i < 2 or i % 2 == 0 else 1, booked)
 			if pair.is_empty():
-				pair = _nav.pair_near(SEATS[i], -1, [])
+				pair = _nav.pair_near(preferred, -1, [])
 			booked.append_array(pair)
 			_pairs.append(pair)
 	var previous := {}

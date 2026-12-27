@@ -15,19 +15,21 @@ var capacity: int = 2
 var rest_spots: Array[Vector2] = [Vector2(100, 292), Vector2(462, 222), Vector2(100, 418)]
 
 func _init(seats: int = 2) -> void:
-	capacity = clampi(seats, 2, 6)
+	capacity = maxi(seats, 2)
 	if capacity <= 2:
 		rest_spots[1] = Vector2(548, 512)
 		rest_spots.append(Vector2(348, 510))
-	navigation.region = Rect2i(0, 0, 34, 30)
+	# Each extra pair of tables extends the same two-column simulation grid.
+	var rows := maxi(30, ceili((seat_position(capacity - 1).y + 46.0) / 20.0))
+	navigation.region = Rect2i(0, 0, 34, rows)
 	navigation.cell_size = Vector2(20, 20)
 	navigation.offset = Vector2(10, 10)
 	navigation.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
 	navigation.update()
-	for y in 30:
+	for y in rows:
 		for x in 34:
 			var point := Vector2(x * 20 + 10, y * 20 + 10)
-			var blocked := point.y < 216 or point.y > 576 or point.x < 38 or point.x > 644
+			var blocked := point.y < 216 or point.y > rows * 20 - 24 or point.x < 38 or point.x > 644
 			for index in capacity:
 				if table_rect(index).grow(12).has_point(point):
 					blocked = true
@@ -64,7 +66,7 @@ func _nearest_cell(point: Vector2) -> Vector2i:
 		return nearest
 	var best := Vector2i(2, 27)
 	var best_distance := INF
-	for y in range(11, 29):
+	for y in range(11, navigation.region.size.y - 1):
 		for x in range(2, 32):
 			var cell := Vector2i(x, y)
 			if navigation.is_point_solid(cell):

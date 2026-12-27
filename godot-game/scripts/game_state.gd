@@ -8,12 +8,9 @@ const BOOST_PRICES := {"breed": 450, "clinic": 120}
 
 const SAVE_PATH := "user://cat_cafe_save.json"
 const APP_VERSION := "godot-0.1.0"
-const CAFE_SLOT_COUNT := 3
+const Progression := preload("res://scripts/progression.gd")
 const MAX_TIER := CafeEconomy.MAX_TIER
-const HOUSE_CAPACITIES := [4, 4, 5, 5, 6, 6, 7, 7, 8, 9]
-# The first two expansions fit a new player's budget. After the 12,000-coin
-# step to level four, each expansion costs triple the previous one.
-const HOUSE_COSTS := [500, 1500, 12000, 36000, 108000, 324000, 972000, 2916000, 8748000]
+const CARE_MOOD := 60
 const BREEDS_PER_TIER := 3
 # Ordered in groups of three. This is the shared unlock order for every source.
 const BREEDS := [
@@ -49,6 +46,7 @@ const QUALITY_RANKS := {"普通": 1, "良好": 2, "稀有": 3, "臻品": 4, "传
 var coins: int = 320
 var reputation: int = 0
 var house_level: int = 1
+var _legacy_house_spaces := 0
 var cafe_level: int = 1
 var food_stock: int = 12
 var toy_uses: int = 5
@@ -151,15 +149,20 @@ func next_cat_id() -> int:
 	record_owned_breeds()
 	return _next_cat_id
 
+func market_quality_limit(at_level: int = house_level) -> int:
+	return MARKET_QUALITY_CAPS[mini(at_level, MARKET_QUALITY_CAPS.size()) - 1]
+
 func house_capacity(at_level: int = house_level) -> int:
-	return HOUSE_CAPACITIES[clampi(at_level, 1, MAX_TIER) - 1]
+	return maxi(_legacy_house_spaces, Progression.house_spaces(at_level))
 
 func free_cat_spaces() -> int:
 	# The slot stays reserved between birth and opening the basket.
 	return maxi(0, house_capacity() - cats.size() - int(not breeding.is_empty()) - int(not pending_kitten.is_empty()))
 
 func house_upgrade_cost() -> int:
-	return HOUSE_COSTS[house_level - 1] if house_level < MAX_TIER else 0
+	if house_level >= Progression.RELEASE_LEVEL:
+		return 0
+	return Progression.expansion_price(Progression.HOUSE_BASE_COST, house_level)
 
 func upgrade_house(expected_level: int) -> bool:
 	var cost := house_upgrade_cost()
@@ -292,9 +295,14 @@ func feed(cat_id: int, amount: int = 20, premium := false) -> bool:
 	return true
 
 func play(cat_id: int, premium := false) -> bool:
+	if not _play_once(get_cat(cat_id), premium):
+		return false
+	_save_now()
+	return true
+
+func _play_once(cat: Dictionary, premium: bool) -> bool:
 	if premium and premium_toys <= 0 or not premium and toy_uses <= 0:
 		return false
-	var cat := get_cat(cat_id)
 	if cat.is_empty():
 		return false
 	if premium:
@@ -304,8 +312,31 @@ func play(cat_id: int, premium := false) -> bool:
 	cat.mood = mini(100, int(cat.mood) + (24 if premium else 12))
 	cat.bond = mini(100, int(cat.bond) + 4)
 	tasks.daily_play = int(tasks.get("daily_play", 0)) + 1
-	_save_now()
 	return true
+
+func play_needs() -> Array:
+	return cats.filter(func(cat: Dictionary) -> bool: return int(cat.mood) < CARE_MOOD)
+
+func play_all() -> String:
+	var waiting := play_needs()
+	if waiting.is_empty():
+		return "没有心情低于 %d 的猫咪" % CARE_MOOD
+	if toy_uses + premium_toys <= 0:
+		return "玩具次数不足，请前往商店补充"
+	waiting.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if int(a.mood) == int(b.mood):
+			return int(a.id) < int(b.id)
+		return int(a.mood) < int(b.mood))
+	var played := 0
+	for cat in waiting:
+		if not _play_once(cat, toy_uses <= 0):
+			break
+		played += 1
+	if played > 0:
+		_save_now()
+	if played < waiting.size():
+		return "玩具不足，已陪玩 %d 只，还有 %d 只未陪玩" % [played, waiting.size() - played]
+	return "已陪玩 %d 只猫咪，剩余玩具 %d 次" % [played, toy_uses + premium_toys]
 
 # Only the primary activities block one another. Dispatch is a parallel job.
 func cat_unavailable_reason(cat: Dictionary) -> String:
@@ -328,7 +359,7 @@ func reconcile_cafe_slots() -> void:
 	# Slots are authoritative. Derive the house flag from unique, eligible IDs.
 	for cat in cats:
 		cat.at_cafe = false
-	while cafe_slots.size() < CAFE_SLOT_COUNT:
+	while cafe_slots.size() < Progression.cafe_shifts(cafe_level):
 		cafe_slots.append(-1)
 	for slot in cafe_slots.size():
 		if cafe_slots[slot] < 0:
@@ -608,7 +639,7 @@ func _market_batch() -> Array[Dictionary]:
 		breeds[j] = swap
 	var offset := market_refreshes * MARKET_NAMES.size()
 	rng.seed = (day + ":" + str(market_refreshes)).hash()
-	var highest: int = MARKET_QUALITY_CAPS[house_level - 1]
+	var highest := market_quality_limit()
 	var qualities := [1, 1, 1, 2, maxi(2, highest - 1), highest]
 	var batch: Array[Dictionary] = []
 	for index in MARKET_NAMES.size():
@@ -948,6 +979,7 @@ func _save_now() -> void:
 		"dispatch_history": dispatch_history, "dispatches": dispatches,
 		"furniture": furniture, "furniture_counts": furniture_counts, "tasks": tasks}
 	payload["treatment_slots"] = treatment_slots
+	payload["legacy_house_spaces"] = _legacy_house_spaces
 	payload["premium_food"] = premium_food
 	payload["premium_toys"] = premium_toys
 	payload["breed_boosts"] = breed_boosts
@@ -976,8 +1008,10 @@ func load_game() -> bool:
 		return false
 	coins = int(data.get("coins", coins))
 	reputation = int(data.get("reputation", reputation))
-	house_level = clampi(int(data.get("house_level", house_level)), 1, MAX_TIER)
-	cafe_level = int(data.get("cafe_level", cafe_level))
+	house_level = clampi(int(data.get("house_level", house_level)), 1, Progression.RELEASE_LEVEL)
+	# The previous Lv.10 expansion included a ninth space, even if unoccupied.
+	_legacy_house_spaces = 9 if house_level >= 10 and int(data.get("legacy_house_spaces", 9)) == 9 else 0
+	cafe_level = clampi(int(data.get("cafe_level", cafe_level)), 1, Progression.RELEASE_LEVEL)
 	clinic_beds = clampi(int(data.get("clinic_beds", 3)), 3, 5)
 	if data.get("settings") is Dictionary:
 		for key in settings:
@@ -998,6 +1032,9 @@ func load_game() -> bool:
 	var saved_operation = data.get("cafe_operation", cafe_operation)
 	if saved_operation is Dictionary:
 		cafe_operation = saved_operation
+	# Older cafes earned a table at every level until there were six. Preserve
+	# already purchased seating without applying that schedule to new saves.
+	cafe_operation.legacy_seats = clampi(int(cafe_operation.get("legacy_seats", cafe_level + 1)), 0, 6)
 	var saved_cats = data.get("cats", [])
 	cats.clear()
 	for saved_cat in saved_cats:

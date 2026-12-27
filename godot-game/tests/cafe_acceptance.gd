@@ -160,6 +160,14 @@ func _economy_rules() -> void:
 	var original_sale := Economy.sell_price(cat)
 	check(state.upgrade_cat(2, 1) and not state.upgrade_cat(2, 1) and state.coins == 549900, "stale confirmations cannot charge twice")
 	check(service.arrival_interval() < old_interval and is_equal_approx(service.total_attraction(), Economy.attraction(cat)), "only working cats attract more visitors after upgrading")
+	var direct := Economy.attraction(cat)
+	var first_interval: float = service.arrival_interval()
+	for level in range(1, 11):
+		state.house_level = level
+		check(is_equal_approx(service.total_attraction(), snappedf(direct * (1.0 + .03 * (level - 1)), .01))
+			and is_equal_approx(Economy.attraction(cat), direct), "Apply house bonus once at level %d" % level)
+	check(service.arrival_interval() < first_interval, "House-wide attraction affects actual arrivals")
+	state.house_level = 1
 	var remaining: int = state.coins
 	for lvl in range(2, Economy.MAX_LEVEL):
 		var cost := Economy.upgrade_cost(cat)
@@ -222,18 +230,50 @@ func _expansion_rules() -> void:
 	var service = model(state)
 	state.coins = 649
 	check(not service.expand() and state.coins == 649 and state.cafe_level == 1, "insufficient funds leave the cafe unchanged")
-	state.coins = 5904650
+	var prices := [650, 2200, 6900, 20000, 51750, 118100, 237900, 426100, 687350]
+	state.coins = 1550950
 	for next_level in range(2, Service.MAX_LEVEL + 1):
 		var cost: int = service.expansion_cost()
-		var expected: int = 650 if next_level == 2 else 1800 * int(pow(3, next_level - 3))
+		var expected: int = prices[next_level - 2]
 		var more_slots: bool = service.expansion_adds_slot()
 		var slots: int = state.cafe_slots.size()
 		var balance: int = state.coins
 		check(cost == expected and service.expand() and state.coins == balance - cost
 			and state.cafe_level == next_level and more_slots == (next_level % 2 == 0)
-			and state.cafe_slots.size() == slots + int(more_slots), "cafe expansion charges the preview and adds the advertised slots at level %d" % next_level)
+			and state.cafe_slots.size() == slots + int(more_slots) and service.seat_capacity() == 2 + floori(next_level / 2.0),
+			"cafe expansion charges the preview and adds the advertised slots at level %d" % next_level)
 	check(state.coins == 0 and service.expansion_cost() == 0 and not service.expand()
-		and state.cafe_slots.size() == 8 and service.seat_capacity() == 6, "max cafe has eight hosts and six guest seats")
+		and state.cafe_slots.size() == 8 and service.seat_capacity() == 7, "level 10 has eight hosts and seven guest seats")
+	check(Service.Progression.cafe_shifts(12) == 9 and service.seats_at(12) == 8
+		and Service.Progression.cafe_shifts(20) == 13 and service.seats_at(20) == 12,
+		"Future levels keep expanding staff and seating")
+	var future := Room.new(service.seats_at(20))
+	var route := future.path(Room.ENTRANCE, Room.seat_position(11))
+	check(future.capacity == 12 and not route.is_empty() and route.back() == Room.seat_position(11),
+		"Expanded simulation reaches later rows of tables")
+	var old_seats := fresh(false)
+	old_seats.cafe_level = 5
+	old_seats.cafe_operation.erase("legacy_seats")
+	old_seats.save_game()
+	old_seats.load_game()
+	var migrated = model(old_seats, old_seats.last_saved_at)
+	check(migrated.seat_capacity() == 6 and migrated.seats_at(6) == 6 and migrated.seats_at(10) == 7,
+		"Keep purchased seating until the new schedule catches up")
+	var house := fresh(false)
+	house.house_level = 10
+	house.save_game()
+	house.load_game()
+	check(house.house_capacity() == 8, "New level ten saves keep the new schedule on reload")
+	var old_save: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(State.SAVE_PATH))
+	old_save.erase("legacy_house_spaces")
+	var file := FileAccess.open(State.SAVE_PATH, FileAccess.WRITE)
+	file.store_string(JSON.stringify(old_save))
+	file.close()
+	house.load_game()
+	house.save_game()
+	house.load_game()
+	check(house.house_capacity() == 9 and house.house_capacity(11) == 9 and house.house_capacity(13) == 10,
+		"Preserve even an unoccupied ninth space in old saves and resume normal expansion")
 	var legacy := fresh()
 	legacy.cafe_level = 7
 	legacy.cafe_slots.assign([1, 2, -1, -1, -1, -1, -1, -1, -1])
@@ -253,10 +293,22 @@ func _expansion_rules() -> void:
 		state.cats.append(cat)
 		state.put_at_cafe(index + 1, index)
 	service.refresh_configuration()
+	var full_rate: float = service.arrival_interval()
+	state.house_level -= 1
+	check(service.total_attraction() > 210 and service.arrival_interval() > full_rate,
+		"A fully staffed cafe still benefits from the last house upgrade")
+	state.house_level += 1
+	state.cafe_level -= 1
+	check(service.arrival_interval() > full_rate, "The last cafe level still increases demand")
+	state.cafe_level += 1
 	service.tick(1800)
 	print("BALANCE 成熟猫咖 30min=", state.cafe_pending, " served=", service.daily.served, " fees=", service.daily.fees)
-	check(state.cafe_pending > 0 and state.cafe_pending < Service.EXPANSION_COSTS.back(),
+	check(state.cafe_pending > 0 and state.cafe_pending < int(prices.back()),
 		"a developed cafe cannot fund the final expansion in half an hour")
+	var away: Dictionary = service.resume(service.clock + 3600)
+	print("BALANCE 成熟猫咖 offline60min=", away.income, " served=", away.served)
+	check(away.served > 0 and away.income == away.sales + away.tips + away.fees,
+		"Expanded cafe offline totals still match the receipt")
 
 func _trial(label: String, count: int) -> int:
 	var state := fresh(false)
@@ -277,7 +329,33 @@ func _trial(label: String, count: int) -> int:
 	var income: int = state.cafe_pending
 	print("BALANCE ", label, " estimated/min=", estimate, " 30min=", income, " visitors=", service.daily.visitors,
 		" paid=", service.daily.served, " fees=", service.daily.fees, " interactions=", service.daily.interactions)
+	if label in ["团子", "开局三只"]:
+		_first_hour(count, label)
 	return income
+
+func _first_hour(count: int, label: String) -> void:
+	var state := fresh(false)
+	state.coins = 320
+	state.cats.assign([state.make_cat(1, "奶糖", "英短", "普通", 1, "好喂养"),
+		state.make_cat(2, "团子", "布偶", "良好", 2, "擅长猫咖"),
+		state.make_cat(3, "橘宝", "橘猫", "普通", 1, "亲人")])
+	for i in count:
+		state.put_at_cafe([2, 1, 3][i], i)
+	state.last_saved_at = 100000
+	var service = model(state)
+	var milestones := []
+	for minute in range(1, 61):
+		service.tick(60)
+		state.tick_cat_needs(60)
+		state.collect_income()
+		if state.house_level == state.cafe_level and state.house_level < 3:
+			if state.upgrade_house(state.house_level):
+				milestones.append(minute)
+		elif state.cafe_level < state.house_level and service.expand():
+			milestones.append(minute)
+	print("BALANCE ", label, " 60min=", service.totals.income, " milestones=", milestones, " left=", state.coins)
+	check(milestones.size() == 4 and state.coins == 320 + service.totals.income - 5050,
+		"Reach both level threes through business alone with natural care decay: %s" % label)
 
 func _interaction_rules() -> void:
 	for interrupted in [true, false]:

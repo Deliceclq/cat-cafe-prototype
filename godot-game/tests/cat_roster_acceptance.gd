@@ -533,10 +533,11 @@ func _expanded_breeds(main) -> void:
 
 func _house_progression(main) -> void:
 	GameState.house_level = 1
-	GameState.coins = 2000
+	var costs := [500, 1700, 5300, 15400, 39800, 90850, 183000, 327800, 528700]
+	GameState.coins = 2200
 	main.open_action("house")
 	await _settle()
-	for cost in [500, 1500, 12000]:
+	for cost in costs.slice(0, 3):
 		var upgrade: Button = main.feature_actions.get_children().filter(func(n): return n is Button and "升级猫舍" in n.text).front()
 		var next := GameState.house_level + 1
 		var list := "、".join(GameState.breeds_at_tier(next))
@@ -545,12 +546,14 @@ func _house_progression(main) -> void:
 		if not await _press(upgrade, "Request an upgrade from the house panel"):
 			return
 	_check(GameState.coins == 0 and GameState.house_level == 3 and GameState.house_capacity() == 5,
-		"The first 2,000 coins reach level three but cannot buy another level")
+		"The first 2,200 coins reach level three but cannot buy another level")
 	GameState.load_game()
 	_check(GameState.coins == 0 and GameState.house_level == 3, "Cattery spending survives a reload")
-	var capacities := [4, 4, 5, 5, 6, 6, 7, 7, 8, 9]
+	var capacities := [4, 4, 5, 5, 6, 6, 7, 7, 8, 8]
+	_check(GameState.house_capacity(11) == 9 and GameState.house_capacity(15) == 11,
+		"Future levels continue the cattery schedule without a fixed cat limit")
 	var unique := {}
-	var spent := 2000
+	var spent := 0
 	for tier in range(1, 11):
 		GameState.house_level = tier
 		var breeds := GameState.breeds_at_tier(tier)
@@ -577,17 +580,17 @@ func _house_progression(main) -> void:
 					and CafeEconomy.sell_price(sample) < offer.price
 		_check(valid and deck.size() == tier * 3 and GameState.coins == 0 and not GameState.refresh_market(),
 			"Ten paid refreshes cover all eligible breeds, without instant resale profit, at level %d" % tier)
-		if tier >= 3 and tier < 10:
-			var cost := 12000 * int(pow(3, tier - 3))
+		if tier < GameState.MAX_TIER:
+			var cost: int = costs[tier - 1]
 			GameState.coins = cost - 1
 			_check(GameState.house_upgrade_cost() == cost and not GameState.upgrade_house(tier) and GameState.coins == cost - 1,
-				"Each late cattery upgrade triples and rejects an underpayment")
+				"All expansions follow the same curve and reject an underpayment")
 			GameState.coins = cost
 			_check(GameState.upgrade_house(tier) and not GameState.upgrade_house(tier) and GameState.coins == 0
 				and GameState.house_level == tier + 1, "Charge one exact payment per expansion")
 			spent += cost
-	_check(spent == 13118000 and GameState.house_upgrade_cost() == 0 and not GameState.upgrade_house(10),
-		"Cattery stops at level ten after 13,118,000 coins")
+	_check(spent == 1193050 and GameState.house_upgrade_cost() == 0 and not GameState.upgrade_house(10),
+		"Current release offers ten house levels for 1,193,050 coins")
 	_check(unique.size() == 30 and GameState.BREEDS.size() == 30 and GameState.breed_tier("蓝猫") == 1
 		and GameState.breed_tier("银渐层") == 2 and GameState.breed_tier("奶牛") == GameState.breed_tier("奶牛猫"),
 		"Thirty distinct breeds with stable legacy aliases")

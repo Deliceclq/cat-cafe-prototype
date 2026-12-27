@@ -5,6 +5,7 @@ const Flat = preload("res://scripts/flat_ui.gd")
 const Roster = preload("res://scripts/cat_roster.gd")
 const Economy = preload("res://scripts/cafe_economy.gd")
 const Dispatch = preload("res://scripts/dispatch.gd")
+const Progression = preload("res://scripts/progression.gd")
 const TRIP_ICONS := ["leaf", "camera", "star"]
 const TRIP_COLORS := ["ffedc3", "d5eddf", "dcedf3"]
 const Nursery = preload("res://scripts/breeding_view.gd")
@@ -56,10 +57,10 @@ func tick() -> void:
 			timer.label.text = _remaining(timer.text, timer.finish)
 
 func _capacity_hint() -> String:
-	for level in range(GameState.house_level + 1, GameState.MAX_TIER + 1):
+	for level in range(GameState.house_level + 1, Progression.RELEASE_LEVEL + 1):
 		if GameState.house_capacity(level) > GameState.house_capacity():
 			return "%d 级可养 %d 只" % [level, GameState.house_capacity(level)]
-	return "猫位已达上限"
+	return "本期猫位已全部解锁"
 
 func _cat_name(id: int) -> String:
 	return String(GameState.get_cat(id).get("name", "小猫"))
@@ -353,7 +354,7 @@ func _clean_room() -> void:
 func _house() -> void:
 	var level := GameState.house_level
 	var capacity := GameState.house_capacity()
-	_ui.panel_start("house", "猫舍管理", "猫舍 %d 级   ·   已养 %d / %d 只\n持有 %d 金币" % [level, GameState.cats.size(), capacity, GameState.coins])
+	_ui.panel_start("house", "猫舍管理", "猫舍 %d 级   ·   已养 %d / %d 只   ·   %d 金币\n猫咖总吸引力 +%d%%" % [level, GameState.cats.size(), capacity, GameState.coins, Progression.house_bonus(level)])
 	_ui.panel_line("房间清洁度 %d / 100   ·   治疗床位 %d 个" % [GameState.room_cleanliness, GameState.treatment_capacity()])
 	if not GameState.breeding.is_empty():
 		_ui.panel_line("已为繁育中的小猫预留 1 个位置")
@@ -361,17 +362,19 @@ func _house() -> void:
 		_ui.add_feature_button("小猫已出生    ·    点开猫篮", _ui.open_action.bind("breed"), false, "breed", Flat.YELLOW)
 	if GameState.cats.size() > capacity:
 		_ui.panel_line("原有猫咪可继续照顾，腾出空位后可再接新猫。")
-	if level >= GameState.MAX_TIER:
+	if level >= Progression.RELEASE_LEVEL:
 		_ui.panel_line("猫舍已满级")
 	else:
 		var next := level + 1
 		var gain := GameState.house_capacity(next) - capacity
-		var hint := "猫位 +%d" % gain if gain > 0 else "猫位不变，" + _capacity_hint()
+		var hint := "猫位 +%d" % gain if gain > 0 else _capacity_hint()
 		var names := "、".join(GameState.breeds_at_tier(next))
 		var cost := GameState.house_upgrade_cost()
-		var details := "升至 %d 级   ·   %s\n%d 阶   ·   %s" % [next, hint, next, names]
-		if GameState.MARKET_QUALITY_CAPS[level] > GameState.MARKET_QUALITY_CAPS[level - 1]:
-			details += "\n市场新增%s品质" % GameState.quality_name(GameState.MARKET_QUALITY_CAPS[level])
+		var details := "升至 %d 级   ·   吸引力加成 %d%% → %d%%\n%s" % [next, Progression.house_bonus(level), Progression.house_bonus(next), hint]
+		if not names.is_empty():
+			details += "\n%d 阶   ·   %s" % [next, names]
+		if GameState.market_quality_limit(next) > GameState.market_quality_limit():
+			details += "\n市场新增%s品质" % GameState.quality_name(GameState.market_quality_limit(next))
 		_ui.panel_line(details)
 		_ui.meter("扩建资金   %d / %d" % [mini(cost, GameState.coins), cost], mini(cost, GameState.coins), cost, "coin")
 		_ui.add_feature_button("升级猫舍   ·   %d 金币" % cost, _upgrade_house.bind(level), false, "plus", Flat.YELLOW)
@@ -379,26 +382,47 @@ func _house() -> void:
 	_ui.add_feature_button("前往治疗室", _clinic, false, "clinic", "ffe1d6")
 
 func _upgrade_house(level: int) -> void:
-	if level != GameState.house_level or level >= GameState.MAX_TIER:
+	if level != GameState.house_level or level >= Progression.RELEASE_LEVEL:
 		return
 	var capacity := GameState.house_capacity()
 	if not GameState.upgrade_house(level):
 		_ui.show_notice("还差 %d 金币可升级" % (GameState.house_upgrade_cost() - GameState.coins))
 		return
-	var message := "已解锁 %d 阶猫咪" % GameState.house_level
+	var message := "猫舍 %d 级，吸引力 +%d%%" % [GameState.house_level, Progression.house_bonus(GameState.house_level)]
 	if GameState.house_capacity() > capacity:
 		message += "，新增 1 个猫位"
 	_done("house", message)
 
 func _needs_care(cat: Dictionary) -> bool:
-	return cat.sick or int(cat.satiety) < 60 or int(cat.mood) < 60 or int(cat.health) < 60
+	return cat.sick or int(cat.satiety) < 60 or int(cat.mood) < GameState.CARE_MOOD or int(cat.health) < 60
 
 func care_count() -> int:
 	return GameState.cats.filter(_needs_care).size()
 
 func _care() -> void:
 	_ui.panel_start("care", "今日照护", "需要照护 %d 只   ·   猫粮 %d 份   ·   玩具 %d 次" % [care_count(), GameState.food_stock + GameState.premium_food, GameState.toy_uses + GameState.premium_toys])
-	_ui.add_feature_button("一键全员喂食", func(): _done("care", Roster.feed_all()), false, "bowl", Flat.YELLOW)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
+	_ui.feature_actions.add_child(row)
+	var feed: Button = _ui.add_feature_button("一键全员喂食", func(): _done("care", Roster.feed_all()), false, "bowl", Flat.YELLOW)
+	feed.name = "CareFeedAll"
+	var play: Button = _ui.add_feature_button("一键陪玩", func(): _done("care", GameState.play_all()), false, "wand", Flat.MINT)
+	play.name = "CarePlayAll"
+	for action: Button in [feed, play]:
+		action.reparent(row)
+		action.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		action.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var amount := GameState.play_needs().size()
+	if amount > 0:
+		var regular := mini(amount, GameState.toy_uses)
+		var premium := mini(amount - regular, GameState.premium_toys)
+		if regular + premium == 0:
+			_ui.add_feature_button("玩具用完了，去商店补充", _ui.open_action.bind("shop"), false, "shop")
+		else:
+			var cost := "普通玩具 %d 次" % regular if regular else ""
+			if premium:
+				cost += ("、" if regular else "") + "高级玩具 %d 次" % premium
+			_ui.panel_line("心情最低的 %d 只各玩一次，消耗%s" % [regular + premium, cost])
 	_ui.panel_line("生病或饱腹、心情、健康低于 60 的猫咪")
 	var cats := GameState.cats.filter(_needs_care)
 	cats.sort_custom(func(a, b): return int(a.satiety) < int(b.satiety))

@@ -5,9 +5,10 @@ const Flat = preload("res://scripts/flat_ui.gd")
 const Roster = preload("res://scripts/cat_roster.gd")
 const Service = preload("res://scripts/cafe_service.gd")
 const Economy = preload("res://scripts/cafe_economy.gd")
+const Progression = preload("res://scripts/progression.gd")
 
 var _watch: Button
-var _cat_report: Label
+var _report_view := preload("res://scripts/report_view.gd").new()
 var _page := ""
 var _last_promo := []
 var _shift_snapshot := []
@@ -24,7 +25,7 @@ func open(key: String, main) -> void:
 		"shift": _shift(main)
 		"menu": _menu(main)
 		"promo": _promo(main)
-		"report": _report(main)
+		"report": _watch = _report_view.open(main, _collect.bind(main))
 		"cafe": _manage(main)
 
 func tick(main = _ui) -> void:
@@ -38,10 +39,7 @@ func tick(main = _ui) -> void:
 			else:
 				main.feature_body.text = _promo_summary(main.cafe_service)
 		"report":
-			main.feature_body.text = _report_summary(main.cafe_service)
-			_cat_report.text = _cat_breakdown(main.cafe_service)
-			_watch.text = "收取收益  ·  %d 金币" % GameState.cafe_pending
-			_watch.disabled = GameState.cafe_pending <= 0
+			_report_view.tick()
 		"shift":
 			if _shift_snapshot != _roster():
 				_shift(main, _slot)
@@ -67,9 +65,9 @@ func _roster() -> Array:
 	return data
 
 func _shift_summary(service) -> String:
-	return "上岗 %d / %d 只    ·    总吸引力 %s\n预计每分钟 %d 金币    ·    以实际结账为准" % [
+	return "上岗 %d / %d 只    ·    总吸引力 %s\n猫舍加成 +%d%%    ·    预计每分钟 %d 金币" % [
 		service.active_cats().size(), GameState.cafe_slots.size(), String.num(service.total_attraction(), 2).trim_suffix(".0"),
-		service.estimated_income()]
+		Progression.house_bonus(GameState.house_level), service.estimated_income()]
 
 func _shift_cat(service, index: int, cat: Dictionary) -> String:
 	var stats: Dictionary = service.cat_stats(int(cat.id))
@@ -203,42 +201,6 @@ func _start_promotion(main, key: String) -> void:
 		main.refresh_ui()
 	_promo(main)
 
-func _report_summary(service) -> String:
-	var stats: Dictionary = service.daily
-	return "今日收入 %d 金币   ·   满意度 %d%%\n到店 %d 人    接待 %d 人    流失 %d 人\n菜单 %d   ·   互动 %d   ·   小费 %d" % [
-		stats.income, GameState.cafe_operation.satisfaction, stats.visitors, stats.served, stats.lost,
-		stats.sales, stats.fees, stats.tips]
-
-func _report(main) -> void:
-	main.panel_start("report", "营业报告", _report_summary(main.cafe_service))
-	_watch = main.add_feature_button("收取收益  ·  %d 金币" % GameState.cafe_pending,
-		_collect.bind(main), GameState.cafe_pending <= 0, "income", Flat.YELLOW)
-	var report: Dictionary = GameState.cafe_operation.get("last_report", {})
-	if report.is_empty():
-		main.panel_line("离开满一分钟后再回来，可查看离线收益。")
-	else:
-		main.panel_line("上次离线 %d 分钟  ·  接待 %d 人  ·  收入 %d 金币\n其中互动 %d 金币    小费 %d 金币" % [
-			int(report.get("away_seconds", report.get("seconds", 0)))/60, report.get("served", 0), report.get("income", 0),
-			report.get("fees", 0), report.get("tips", 0)])
-		var star: Dictionary = report.get("star", {})
-		if not star.is_empty():
-			main.panel_line("营业之星  ·  %s   互动 %d 次，赚取 %d 金币" % [star.name, star.visits, star.fees])
-		if int(report.get("regular_tips", 0)) > 0:
-			main.panel_line("其中常客指名小费 %d 金币" % report.regular_tips)
-		if report.get("capped", false):
-			main.panel_line("本次已结算 12 小时，达到离线收益上限。")
-	_cat_report = main.panel_line(_cat_breakdown(main.cafe_service))
-
-func _cat_breakdown(service) -> String:
-	var lines := PackedStringArray(["今日猫咪互动收入"])
-	for cat in GameState.cats:
-		var stats: Dictionary = service.cat_stats(int(cat.id))
-		if int(stats.visits) > 0:
-			lines.append("%s    ·    %d 次    ·    %d 金币" % [cat.name, stats.visits, stats.fees])
-	if lines.size() == 1:
-		lines.append("还没有已结账的互动")
-	return "\n".join(lines)
-
 func _collect(main) -> void:
 	var amount := GameState.collect_income()
 	main.show_notice("已收取 %d 金币" % amount if amount > 0 else "暂无待收收益")
@@ -273,16 +235,22 @@ func _manage(main) -> void:
 				false, "", Flat.SOFT, Roster.coat_for(cat))
 			quick_shift.name = "CafeQuickShift"
 			Roster.tint_button_icon(quick_shift, cat)
+	var level := GameState.cafe_level
 	var cost: int = service.expansion_cost()
+	main.panel_line("猫舍吸引力 +%d%%   ·   猫咖客流 +%d%%" % [Progression.house_bonus(GameState.house_level), Progression.cafe_bonus(level)])
 	if cost <= 0:
 		main.panel_line("猫咖已满级，营业位 %d 个。" % GameState.cafe_slots.size())
 		return
-	var extra := "客流 +5%"
+	var extra := "升至 %d 级    ·    客流加成 %d%% → %d%%" % [level + 1, Progression.cafe_bonus(level), Progression.cafe_bonus(level + 1)]
+	var gains := PackedStringArray()
 	if service.expansion_adds_slot():
-		extra += "  ·  营业位 +1"
-	if service.seat_capacity() < 6:
-		extra += "  ·  客座 +1"
-	main.panel_line("升至 %d 级    %s\n持有 %d 金币" % [GameState.cafe_level + 1, extra, GameState.coins])
+		gains.append("营业位 +1")
+	if service.seats_at(level + 1) > service.seat_capacity():
+		gains.append("客座 +1")
+	if not gains.is_empty():
+		extra += "\n" + "    ·    ".join(gains)
+	main.panel_line(extra)
+	main.meter("扩建资金   %d / %d" % [mini(cost, GameState.coins), cost], mini(cost, GameState.coins), cost, "coin")
 	main.add_feature_button("扩张猫咖    ·    %d 金币" % cost, _expand.bind(main), GameState.coins < cost, "plus", Flat.YELLOW)
 
 func _toggle(main) -> void:
@@ -294,7 +262,7 @@ func _toggle(main) -> void:
 func _expand(main) -> void:
 	var previous_slots := GameState.cafe_slots.size()
 	if main.cafe_service.expand():
-		var message := "猫咖升至 %d 级" % GameState.cafe_level
+		var message := "猫咖 %d 级，客流 +%d%%" % [GameState.cafe_level, Progression.cafe_bonus(GameState.cafe_level)]
 		if GameState.cafe_slots.size() > previous_slots:
 			message += "，新增一个营业位"
 		main.show_notice(message)

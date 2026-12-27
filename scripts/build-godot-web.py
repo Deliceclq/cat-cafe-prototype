@@ -11,13 +11,43 @@ import struct
 import subprocess
 import tarfile
 import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[1] / "godot-game"
+ENGINE_DIR = Path(__file__).resolve().parent / "godot-web"
+TEMPLATE = ENGINE_DIR / "cat-cafe-4.8-web.zip"
 ROOMS = {"cafe": "cafe.png", "house": "cattery.png"}
 MOTION = {f"m{i}": f"cat_roster/movement-{i}.png" for i in range(6)}
 PREVIEWS = {"roster": "cat_roster/roster.png", **{
     key: f"room_furniture/{key}.png" for key in ("bed", "litter_box", "cat_tree")
 }}
+
+
+def configure_export(project):
+    # Only change the scratch project's release preset. A normal F5 or export
+    # from the editor continues to use the developer's installed engine.
+    expected = (ENGINE_DIR / "template.sha256").read_text(encoding="ascii").strip()
+    if hashlib.sha256(TEMPLATE.read_bytes()).hexdigest() != expected:
+        raise ValueError("Unexpected Godot template. Check scripts/godot-web/README.md")
+    preset = project / "export_presets.cfg"
+    text = preset.read_text(encoding="utf-8")
+    if text.count('custom_template/release=""') != 1 or text.count('exclude_filter="') != 1:
+        raise ValueError("Unexpected Web preset. Check custom template and exclusions.")
+    extra = ",".join("assets/ui/" + path for path in (*ROOMS.values(), *MOTION.values()))
+    text = text.replace('exclude_filter="', f'exclude_filter="{extra},')
+    text = text.replace('custom_template/release=""', f'custom_template/release="{TEMPLATE.as_posix()}"')
+    preset.write_text(text, encoding="utf-8")
+
+
+def verify_engine(wasm):
+    # Catch an editor upgrade silently reverting to the full export template.
+    with zipfile.ZipFile(TEMPLATE) as template:
+        if wasm != template.read("godot.wasm") or not wasm.startswith(b"\x00asm\x01\x00\x00\x00"):
+            raise ValueError("Export does not contain the project's single-thread Web engine")
+    compressed = len(gzip.compress(wasm, compresslevel=6, mtime=0))
+    print(f"Godot Web: {len(wasm)} bytes, {compressed} bytes with gzip -6", flush=True)
+    if compressed > 6_500_000:
+        raise ValueError("Godot Web exceeds the compressed engine budget of 6.5 MB")
 
 
 def write_webp(site, stem, webp):
@@ -160,7 +190,10 @@ def finalize(project, site, game, archive=None, mobile_login=False, mobile_art=F
     runtime = [".wasm", ".js", ".audio.worklet.js", ".audio.position.worklet.js"]
     digest = hashlib.sha256()
     for suffix in runtime:
-        digest.update((site / (game + suffix)).read_bytes())
+        content = (site / (game + suffix)).read_bytes()
+        if suffix == ".wasm":
+            verify_engine(content)
+        digest.update(content)
     engine = "engine-" + digest.hexdigest()[:16]
     for suffix in runtime:
         (site / (game + suffix)).replace(site / (engine + suffix))
@@ -236,12 +269,7 @@ def build(godot, site, game, archive=None, mobile_login=False, mobile_art=False)
         if mobile_art or mobile_login:
             mobile_login_art(project, godot, tmp)
         previews = stage_previews(project, site) if mobile_art else {}
-        # Ordinary editor exports stay self-contained. Only this temporary
-        # project refers to the separately hosted panoramas and animation sheets.
-        preset = project / "export_presets.cfg"
-        text = preset.read_text(encoding="utf-8")
-        extra = ",".join("assets/ui/" + path for path in (*ROOMS.values(), *MOTION.values()))
-        preset.write_text(text.replace('exclude_filter="', f'exclude_filter="{extra},'), encoding="utf-8")
+        configure_export(project)
         cmd = [godot, "--headless", "--path", str(project)]
         subprocess.run(cmd + ["--import", "--quit"], check=True)
         if mobile_art:

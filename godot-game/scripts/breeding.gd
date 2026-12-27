@@ -51,7 +51,7 @@ static func forecast(store, first: Dictionary, second: Dictionary) -> Dictionary
 	var skill := 0
 	var eye_rate := 3
 	var qualities := []
-	var cap_rank := int(store.MARKET_QUALITY_CAPS[store.house_level - 1])
+	var cap_rank := int(store.market_quality_limit())
 	var tier := maxi(store.breed_tier(first.breed), store.breed_tier(second.breed))
 	var bond := _both(first, second, "bond")
 	var faster := (10 if _both(first, second, "satiety") >= 90 else 0) + (5 if bond >= 40 else 0)

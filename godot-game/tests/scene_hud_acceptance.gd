@@ -214,6 +214,30 @@ func _income() -> void:
 		"Repeated collection gives neither coins nor task credit")
 	if await _open("report"):
 		_check(main.feature_actions.get_child(0).disabled, "Income was also cleared in the report")
+		var view = main.cafe_actions._report_view
+		var report: Dictionary = GameState.cafe_operation.last_report
+		var stats: Dictionary = main.cafe_service.daily
+		var before := stats.duplicate(true)
+		stats.merge({"income": 90, "sales": 50, "fees": 30, "tips": 10,
+			"cats": {"2": {"visits": 5, "fees": 30}}}, true)
+		GameState.cafe_operation.last_report = {"seconds": 600, "income": 60}
+		GameState.cafe_pending = 150
+		main.cafe_actions.tick(main)
+		await _settle()
+		_check(view._pending.text == "150" and view._income.text == "90 金币" and view._rows.size() == 1,
+			"Pending balance and today's breakdown update independently")
+		await _tap(view._offline)
+		_check(view._receipt.visible and view._offline.text.contains("10 分钟"), "Expand a legacy receipt")
+		await _tap(view._offline)
+		_check(not view._receipt.visible, "Collapse the receipt")
+		await _tap(view._collect)
+		_check(view._collect.disabled and GameState.coins == coins + 267 and view._income.text == "90 金币"
+			and GameState.tasks.weekly_collect == collected + 267, "Collect once without clearing today's report")
+		stats.clear()
+		stats.merge(before)
+		GameState.cafe_operation.last_report = report
+		GameState.coins = coins + 117
+		GameState.tasks.weekly_collect = collected + 117
 		await _close()
 
 
@@ -226,10 +250,51 @@ func _care() -> void:
 	_check(hint.is_visible_in_tree() and hint.text == "1", "One cat needs care")
 	if not await _open("care"):
 		return
-	await _tap(main.feature_actions.get_child(0))
+	await _tap(main.feature_actions.find_child("CareFeedAll", true, false))
 	_check(GameState.food_stock == 0 and GameState.get_cat(1).satiety == 65, "Feed from today's care")
 	_check(not hint.visible and GameState.cafe_pending == 63, "Clear care badge and leave income untouched")
 	await _close()
+	var original := GameState.cats.duplicate(true)
+	var toys := GameState.toy_uses
+	var special := GameState.premium_toys
+	var played := int(GameState.tasks.get("daily_play", 0))
+	var coins := GameState.coins
+	for i in 3:
+		GameState.cats[i].mood = [49, 35, 100][i]
+		GameState.cats[i].bond = 5
+	GameState.toy_uses = 1
+	GameState.premium_toys = 0
+	main.refresh_ui()
+	if not await _open("care"):
+		return
+	var play := main.feature_actions.find_child("CarePlayAll", true, false) as Button
+	var feed := main.feature_actions.find_child("CareFeedAll", true, false) as Button
+	_check(play and feed and not play.get_global_rect().intersects(feed.get_global_rect()), "Both care actions fit side by side")
+	await _tap(play)
+	_check(GameState.cats[1].mood == 47 and GameState.cats[0].mood == 49 and GameState.cats[1].bond == 9
+		and GameState.toy_uses == 0 and GameState.tasks.daily_play == played + 1
+		and hint.text == "2" and main.notice_label.text.contains("不足"), "Use the last toy once on the lowest mood")
+	await _tap(main.feature_actions.find_child("CarePlayAll", true, false))
+	_check(GameState.tasks.daily_play == played + 1 and GameState.coins == coins and GameState.cats[1].mood == 47,
+		"No stock cannot award play progress or buy toys")
+	GameState.toy_uses = 1
+	GameState.premium_toys = 2
+	await _tap(main.feature_actions.find_child("CarePlayAll", true, false))
+	_check(GameState.cats[1].mood == 59 and GameState.cats[0].mood == 73 and GameState.premium_toys == 1
+		and GameState.toy_uses == 0 and hint.text == "1", "Use ordinary toys first and play once per cat")
+	await _tap(main.feature_actions.find_child("CarePlayAll", true, false))
+	_check(not hint.visible and GameState.cats[1].mood == 83 and GameState.cats[2].bond == 5
+		and GameState.tasks.daily_play == played + 4 and GameState.cafe_pending == 63, "Play clears the badge and skips content cats")
+	GameState.cats[0].mood = 60
+	GameState.toy_uses = 2
+	await _tap(main.feature_actions.find_child("CarePlayAll", true, false))
+	_check(GameState.toy_uses == 2 and GameState.tasks.daily_play == played + 4, "No toy spent at or above 60")
+	await _close()
+	GameState.cats.assign(original)
+	GameState.toy_uses = toys
+	GameState.premium_toys = special
+	GameState.tasks.daily_play = played
+	main.refresh_ui()
 
 
 func _decorate() -> void:
@@ -869,6 +934,17 @@ func _run() -> void:
 	await _furniture()
 	await _nursery()
 	await _adoptions()
+	GameState.cafe_level = 10
+	main.cafe_service.refresh_configuration()
+	main.switch_scene("cafe")
+	main.refresh_ui()
+	await _settle()
+	var seats: Array = main.room_cats._pairs
+	var booked := []
+	for pair in seats:
+		if pair.size() == 2 and pair[0] not in booked:
+			booked.append(pair[0])
+	_check(booked.size() == 7, "Seven distinct guest and cat meeting spots in the level ten panorama")
 
 
 func _adoptions() -> void:

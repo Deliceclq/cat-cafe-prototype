@@ -13,8 +13,8 @@ const AWAY_LETTER_LIMIT := 3
 const MAX_OFFLINE_SECONDS := 43200
 const STEP := .25
 const FIRST_ARRIVAL := 1.5
-const MAX_LEVEL := 10
-const EXPANSION_COSTS := [650, 1800, 5400, 16200, 48600, 145800, 437400, 1312200, 3936600]
+const Progression := preload("res://scripts/progression.gd")
+const MAX_LEVEL := Progression.RELEASE_LEVEL
 const MENUS := {
 	"standard": {"label": "标准菜单", "price": 12, "demand": 1.0, "description": "12 金币 / 单 · 稳定客流"},
 	"dessert": {"label": "甜点菜单", "price": 18, "demand": .78, "description": "18 金币 / 单 · 较低客流"},
@@ -60,7 +60,8 @@ static func default_operation() -> Dictionary:
 	return {
 		"is_open": true, "menu": "standard", "promotion": "", "promotion_until": 0.0,
 		"satisfaction": 80.0, "last_settled_at": 0.0, "report_unread": false,
-		"day": "", "daily": {}, "totals": {}, "last_report": {}, "open_seconds": 0.0
+		"day": "", "daily": {}, "totals": {}, "last_report": {}, "open_seconds": 0.0,
+		"legacy_seats": 0
 	}
 
 func _hydrate(now: float) -> void:
@@ -214,8 +215,11 @@ func furniture_effects() -> Dictionary:
 		"rest": .6 + bed * .35, "environment": minf(8, plant * 1.2 + bed * .5),
 		"photo_weight": 1.0 + window * .65 + tree * .25}
 
+func seats_at(level: int) -> int:
+	return maxi(Progression.cafe_seats(level), int(store.cafe_operation.get("legacy_seats", 0)))
+
 func _refresh_room() -> void:
-	var capacity := clampi(1 + int(store.cafe_level), 2, 6)
+	var capacity := seats_at(store.cafe_level)
 	if room == null or room.capacity != capacity:
 		room = Room.new(capacity)
 		if capacity > 2:
@@ -224,6 +228,10 @@ func _refresh_room() -> void:
 				Vector2(614, 449), Vector2(614, 551), Vector2(67, 517),
 				Vector2(420, 309), Vector2(420, 414), Vector2(420, 514),
 				Vector2(225, 407), Vector2(188, 312)])
+		# Additional rows leave space along the left aisle for resting hosts.
+		while room.rest_spots.size() < store.cafe_slots.size() + 1:
+			var index: int = room.rest_spots.size()
+			room.rest_spots.append(Vector2(60 + 60 * (index % 3), 260 + 40 * floori(index / 3.0)))
 		# Keep all in-flight reservations, rerouting around newly added tables.
 		for actor in cat_actors.values():
 			if int(actor.rest_spot) >= 0:
@@ -239,20 +247,18 @@ func _refresh_room() -> void:
 func expansion_cost() -> int:
 	if store.cafe_level < 1 or store.cafe_level >= MAX_LEVEL:
 		return 0
-	return EXPANSION_COSTS[store.cafe_level - 1]
+	return Progression.expansion_price(Progression.CAFE_BASE_COST, store.cafe_level)
 
 func expansion_adds_slot() -> bool:
 	# Older saves may already own more slots than the new progression allows.
 	var next_level: int = store.cafe_level + 1
-	return next_level <= MAX_LEVEL and next_level % 2 == 0 and store.cafe_slots.size() < store.CAFE_SLOT_COUNT + next_level / 2
+	return next_level <= MAX_LEVEL and store.cafe_slots.size() < Progression.cafe_shifts(next_level)
 
 func expand() -> bool:
 	var cost := expansion_cost()
 	if cost <= 0 or store.coins < cost:
 		return false
 	store.coins -= cost
-	if expansion_adds_slot():
-		store.cafe_slots.append(-1)
 	store.cafe_level += 1
 	refresh_configuration()
 	store.save_game()
@@ -326,17 +332,26 @@ func total_attraction() -> float:
 	var total := 0.0
 	for cat in active_cats():
 		total += Economy.attraction(cat)
-	return snappedf(total, 0.01)
+	return snappedf(total * (1.0 + Progression.house_bonus(store.house_level) / 100.0), 0.01)
 
 func arrival_interval() -> float:
 	var menu: Dictionary = MENUS[String(store.cafe_operation["menu"])]
 	var demand := float(menu["demand"]) * float(effects["demand"])
-	demand *= 1.0 + clampf((total_attraction() - 10.0) / 100.0, 0.0, 2.0)
+	var attraction := maxf(0.0, total_attraction() - 10.0)
+	# Keep the existing early-game rate. Strong teams still draw more guests
+	# past the old 210-point cutoff, with diminishing returns.
+	demand *= 1.0 + minf(attraction, 150.0) / 100.0 + 0.5 * log(1.0 + maxf(0.0, attraction - 150.0) / 50.0)
 	demand *= 1.0 + minf(.5, float(store.reputation) * .004)
-	demand *= 1.0 + (float(store.cafe_level) - 1.0) * .05
+	demand *= 1.0 + Progression.cafe_bonus(store.cafe_level) / 100.0
 	var promotion: Dictionary = promotion_definition()
 	demand *= float(promotion.get("demand", 1.0))
-	return clampf(12.0 / demand, 3.5, 22.0)
+	# Ease into a busy room's sustainable service rate (about 20s per seat).
+	# Keep the curve continuous in both value and slope at a four-second gap.
+	var interval := minf(12.0 / demand, 22.0)
+	if interval >= 4.0:
+		return interval
+	var margin := 4.0 - minf(3.5, 20.0 / room.capacity)
+	return 4.0 - (4.0 - interval) / (1.0 + (4.0 - interval) / margin)
 
 func _guest_weights() -> Dictionary:
 	var weights := {"regular": 4.0, "cat_lover": 3.0, "photo": float(effects["photo_weight"]), "vip": .7}

@@ -26,12 +26,12 @@ static func generate(store, day: String) -> Dictionary:
 		var breed: String = store.canonical_breed(cat.breed)
 		if breed in breeds and breed not in own:
 			own.append(breed)
-	var level := int(store.house_level)
+	var level := mini(int(store.house_level), BONUS_SCALE.size())
 	var local: Array = own if not own.is_empty() else breeds
 	var first_breed: String = local[rng.randi_range(0, local.size() - 1)]
 	breeds.erase(first_breed)
 	var other_breed: String = breeds[rng.randi_range(0, breeds.size() - 1)]
-	var quality := mini(2 + floori((level - 1) / 4.0), int(store.MARKET_QUALITY_CAPS[level - 1]))
+	var quality := mini(2 + floori((level - 1) / 4.0), int(store.market_quality_limit()))
 	var star := mini(5, 2 + floori(level / 3.0))
 	var talent: String = TALENTS[rng.randi_range(0, TALENTS.size() - 1)]
 	var eyes := rng.randi_range(0, 2) == 0
