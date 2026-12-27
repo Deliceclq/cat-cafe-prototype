@@ -405,11 +405,13 @@ python scripts/art/sumi/variants.py godot-test-local/sumi-trial/frames
 
 - `assets/ui/main_menu.png` 用作登录前的主界面场景，登录后默认显示 `assets/ui/cafe.png` 猫咖场景。
 - `assets/ui/cattery.png` 作为猫舍场景，可通过场景切换图标进入。
+- [竖屏远景预览](../outputs/godot-room-distance.jpg)使用演示存档。中央窗户和咖啡台缩到原尺寸的约 67%，地板纹理随透视加密。两张全景图仍为 2816 × 1584，移动版导出为 2304 × 1296。需要重建时，安装 Pillow 和 NumPy，在仓库根目录运行 `python scripts/art/room-panorama.py`。脚本从 `godot-game/assets/scenes/` 读取原画，写入 `godot-game/assets/ui/`。正常运行和发布直接使用已提交的全景图。
 - [scene_hud.gd](scripts/scene_hud.gd) 将 `assets/ui/flat_hud/` 中的图标和底栏固定在单独的屏幕层。猫咪互动爱心和结账金币共用这套图集。公共、猫咖、猫舍交互由 [common_actions.gd](scripts/common_actions.gd)、[cafe_actions.gd](scripts/cafe_actions.gd) 和 [house_actions.gd](scripts/house_actions.gd) 分别处理。
 - 猫咖和猫舍背景会先按 720×1280 竖屏高度完整覆盖，再裁剪横向超出部分。背景支持左右拖动，缩放范围限制在 100%～135%，拖动不会露出场景外的空白。
 - 登录界面和场景使用 720×1280 竖屏逻辑分辨率。单指拖动、双指缩放，桌面端用鼠标拖动和滚轮。Windows 下检查了 360×640 和 1080×1920 窗口的画面，另用 Chrome 在 390×844 模拟触屏环境检查 Web 版的登录、场景切换、猫咪列表、档案、治疗室和商店。尚未验证手机真机。
 - [room_cats.gd](scripts/room_cats.gd) 负责两间房里的自由活动、互动动作和结账提示。上岗猫只在猫咖显示，治疗中的猫暂时离开房间。派遣保留猫咪原本的场景活动。猫咖和猫舍的猫空闲时多半趴在原地，短暂坐起、舔爪、伸懒腰、歪头张望或追尾巴后可以接着打盹。各只猫错开起身换位置的时间。当班猫优先接待客人，互动结束后就地休息。生病的猫在地面休息。动作使用独立的随机数生成器，客人配对、收入和离线结算由 [CafeService](scripts/cafe_service.gd) 处理。
-- [room_paths.gd](scripts/room_paths.gd) 按墙壁、吧台和已保存的家具占地建立可行走区域，给每个座位寻找一对相邻的互动位置。按脚底高度绘制人物、猫和家具，角色经过彼此时可能短暂重叠。
+- [room_editor.gd](scripts/room_editor.gd) 保留 22 × 11 布局网格和每款家具的占格数，猫咖允许摆放的起始行从索引 4 调到 2。家具以占格区域底边中点为锚点，显示尺寸和寻路用的底面都缩至原来的 64%。编辑预览、点选和保存后绘制使用同一比例。
+- [room_paths.gd](scripts/room_paths.gd) 按墙壁、吧台和家具底面建立可行走区域。猫与客人缩至原尺寸的 84%，寻路避让随之调整。咖啡台前的收银点、客座和相邻的摸猫位置跟随新构图重新定位。按脚底高度绘制人物、猫和家具，角色经过彼此时可能短暂重叠。
 - [perch.gd](scripts/perch.gd) 按家具实例预留起跳点和休息位置。各款家具沿用原占地，桌垫、猫窝、窗台与爬架的落点来自 [家具绘图脚本](../scripts/art/room-furniture.cjs) 的 256 单位画布。爬架左侧有空地时，猫会先跳到侧踏板。没有合适的起跳空间时，猫继续散步。接待期间不抢占家具，生病的猫留在地面休息。编辑时隐藏猫咪，保存变更后重新规划路线。动作不影响收入和存档。[查看上桌、爬架与猫窝实录](../outputs/godot-furniture-cats.gif)
 - [cat_sprite.gd](scripts/cat_sprite.gd) 读取 7 张按需加载的动作图集和一张起身图集。每种猫有 15 帧日常动作、8 帧行走、21 帧伸展、张望和追尾巴动作、6 帧跳跃和 5 帧起身动作，落座时倒序播放起身动作。每行 10 格，每格 200×184 像素，脚底锚点为 (92, 162)，按移动距离推进步态。[guest_sprite.gd](scripts/guest_sprite.gd) 读取 4 类客人的图集，来源为 [cafe-guests.cjs](../scripts/art/cafe-guests.cjs)。
 - [room_editor.gd](scripts/room_editor.gd) 负责两套独立布局。进入「家具布局 → 开始装饰」后猫咪暂时隐藏。选取已拥有的家具，拖动查看绿色可放区域或红色冲突区域。保存布局才会写入存档，取消可撤销预览。家具加成仍按已拥有的等级计算，收起家具不扣除加成。

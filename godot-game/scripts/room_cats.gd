@@ -11,12 +11,12 @@ const WebArt := preload("res://scripts/web_art.gd")
 const ICONS = preload("res://assets/ui/flat_hud/icons.png")
 const IconMap = preload("res://assets/ui/flat_hud/regions.gd")
 const CENTER := 1138.0
-const COUNTER := Vector2(1048, 643)
+const COUNTER := Vector2(1048, 480)
 const DOOR := Vector2(728, 1010)
-const SEATS := [Vector2(1198, 974), Vector2(1278, 808), Vector2(788, 932),
-	Vector2(1500, 1034), Vector2(622, 738), Vector2(1634, 768)]
-const CAFE_SPOTS := [Vector2(1275, 992), Vector2(990, 965), Vector2(1280, 810),
-	Vector2(783, 858), Vector2(1602, 878), Vector2(677, 1020)]
+const SEATS := [Vector2(1260, 946), Vector2(1140, 635), Vector2(811, 922),
+	Vector2(1475, 875), Vector2(622, 692), Vector2(1634, 655)]
+const CAFE_SPOTS := [Vector2(1280, 933), Vector2(1025, 626), Vector2(1340, 790),
+	Vector2(827, 896), Vector2(1534, 828), Vector2(672, 935)]
 const HOME_SPOTS := [Vector2(1024, 712), Vector2(1218, 908), Vector2(972, 970),
 	Vector2(1290, 505), Vector2(852, 566), Vector2(1441, 786)]
 const REST := ["sit", "groom", "stretch", "look", "chase", "doze"]
@@ -206,7 +206,7 @@ func _pose(actor: Dictionary, action: String, dt: float) -> void:
 	actor.phase += dt
 
 func _zoom_at(pos: Vector2) -> float:
-	return clampf(.86 + (pos.y - 430) * .00026, .85, 1.03)
+	return Paths.ACTOR_SCALE * clampf(.86 + (pos.y - 430) * .00026, .85, 1.03)
 
 func _move(actor: Dictionary, dt: float, speed: float) -> bool:
 	var path: PackedVector2Array = actor.route
@@ -353,9 +353,7 @@ func _wander(cat: Dictionary, dt: float) -> void:
 	var spread := 177.0 + maxi(0, _visible_cats.size() - 2) * 50
 	var target: Vector2 = cat.pos
 	for attempt in 7:
-		var y := _rng.randf_range(916, 1065) if _room == "cafe" else _rng.randf_range(555, 1010)
-		if _room == "cafe" and _rng.randf() < .27:
-			y = 824
+		var y := _rng.randf_range(565, 992) if _room == "cafe" else _rng.randf_range(398, 992)
 		target = _vacant(Vector2(CENTER + _rng.randf_range(-spread, spread), y))
 		if cat.pos.distance_to(target) > 145:
 			break

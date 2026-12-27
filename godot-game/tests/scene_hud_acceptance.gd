@@ -94,6 +94,7 @@ func _room_ids() -> Array:
 func _room(room: String) -> void:
 	var cafe := room == "cafe"
 	_check(main.scene_mode == room and main.top_hud.is_visible_in_tree(), "Enter " + room)
+	_room_bounds(room)
 	var preference: Control = main.top_hud.get_node("GuestGroup")
 	_check(preference.visible == cafe and not preference.get_global_rect().intersects(buttons.manager.get_global_rect())
 		and not preference.get_global_rect().intersects(main.top_hud.get_node("CoinPlate").get_global_rect()),
@@ -192,6 +193,23 @@ func _folds() -> void:
 		and not buttons.shift.visible and not buttons.event.visible, "Expand only the cattery shortcuts on the right")
 	await _tap(left)
 	_check(buttons.event.visible and buttons.clinic.visible, "Restore both sides")
+
+
+func _room_bounds(room: String) -> void:
+	var viewport := get_viewport().get_visible_rect()
+	var position_before: Vector2 = main.art_scene.position
+	var zoom_before: float = main.art_zoom
+	var toggle: Rect2 = buttons.switch.get_global_rect()
+	for zoom in [2.0, 0.5]:
+		main._zoom_at(zoom, viewport.get_center())
+		_check(main.art_zoom == (1.35 if zoom > 1.0 else 1.0), "Clamp zoom in " + room)
+		for corner: Vector2 in [Vector2(-1, -1), Vector2(1, -1), Vector2(1, 1), Vector2(-1, 1)]:
+			main._pan(corner * 5000)
+			var bounds: Rect2 = main.art_scene.get_global_rect()
+			_check(bounds.grow(0.01).encloses(viewport) and buttons.switch.get_global_rect() == toggle,
+				"Cover the viewport without shifting the HUD at %s, %.2fx in %s" % [corner, main.art_zoom, room])
+	main._zoom_at(zoom_before, viewport.get_center())
+	main.art_scene.position = position_before
 
 
 func _pan() -> void:
@@ -661,12 +679,14 @@ func _room_navigation() -> void:
 				clear = false
 		from = point
 	_check(clear and path.size() > 1 and from == goal, "Walk around the saved table and reach the other side")
-	_check(not nav.clear_at(Vector2(1040, 565)) and not nav.clear_at(Vector2(70, 840)),
-		"The counter and side walls are outside the walkable floor")
+	_check(not nav.clear_at(Vector2(1040, 400)) and not nav.clear_at(Vector2(70, 840))
+		and nav.clear_at(Vector2(1040, 560)), "Walk in front of the smaller counter without crossing it or the walls")
 	var pair: PackedVector2Array = nav.pair_near(table.get_center(), -1, [])
 	_check(pair.size() == 2 and nav.clear_at(pair[0]) and nav.clear_at(pair[1])
 		and pair[0].distance_to(pair[1]) < 108, "Move both partners to clear floor if the player blocks their spot")
 	nav.setup("house", [])
+	_check(nav.clear_at(Vector2(1040, 385)) and not nav.clear_at(Vector2(1040, 270)),
+		"Use the extra cattery floor without entering the back wall")
 	_check(nav.route(Vector2(790, 820), goal) == PackedVector2Array([goal]),
 		"Cafe obstacles do not carry over into an empty cattery")
 
@@ -1015,6 +1035,16 @@ func _shop() -> void:
 
 
 func _furniture() -> void:
+	var original_widths := {"coffee_table": 308, "cat_tree": 296, "bed": 292,
+		"window": 310, "plant": 166, "litter_box": 208}
+	for kind: String in original_widths:
+		var cell := Vector2i(8, 6)
+		var base: Rect2 = main.editor._base_rect(kind, cell)
+		var sprite: Rect2 = main.editor._sprite_rect(kind, cell)
+		_check(absf(sprite.size.x - original_widths[kind] * 0.64) <= 1.0 and sprite.size.x == sprite.size.y
+			and is_equal_approx(sprite.get_center().x, base.get_center().x)
+			and is_equal_approx(sprite.position.y + 0.9 * sprite.size.y, base.end.y),
+			"Keep the smaller %s anchored to the same saved floor cell" % kind)
 	# Before quantities were stored, a level-two table meant one upgraded piece.
 	GameState.save_game()
 	var old: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(GameState.SAVE_PATH))

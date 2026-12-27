@@ -17,6 +17,9 @@ const FOOTPRINT := {
 	"litter_box": Vector2i(2, 1), "cat_tree": Vector2i(2, 2), "bed": Vector2i(3, 2),
 	"coffee_table": Vector2i(3, 2), "window": Vector2i(3, 1), "plant": Vector2i(1, 1)
 }
+# The stored cell and its lower edge stay fixed when the artwork changes.
+# Only the physical base needs to block cats and determine take-off points.
+const FURNITURE_SCALE := .64
 const WIDTH := {
 	"litter_box": 208, "cat_tree": 296, "bed": 292,
 	"coffee_table": 308, "window": 310, "plant": 166
@@ -92,7 +95,7 @@ func _update_mask(key: String) -> void:
 	mask.create_from_image_alpha(pixels, 0.15)
 	_masks[key] = mask
 	var bounds := Rect2(pixels.get_used_rect())
-	var ratio := float(WIDTH[key]) / pixels.get_width()
+	var ratio := float(WIDTH[key]) * FURNITURE_SCALE / pixels.get_width()
 	_bounds[key] = Rect2(bounds.position * ratio, bounds.size * ratio)
 
 func _upgrade_furniture(key: String, url: String) -> void:
@@ -185,15 +188,16 @@ func active_drag() -> bool:
 	return _pointer != NO_POINTER
 
 func furnishings() -> Array[Dictionary]:
-	# Use only the saved floor tiles for navigation. Characters can pass
-	# behind a tall piece, so its full image must not block the floor.
+	# The sprite, preview and collision base share a bottom-centre anchor.
 	var items: Array[Dictionary] = []
 	for key: String in _saved:
 		var kind := _kind(key)
 		if _textures.has(kind):
 			var cell := Vector2i(_saved[key][0], _saved[key][1])
+			var base := _base_rect(key, cell)
+			var feet := base.size * FURNITURE_SCALE
 			items.append({"key": key, "kind": kind, "texture": _textures[kind], "rect": _sprite_rect(key, cell),
-				"footprint": _base_rect(key, cell)})
+				"footprint": Rect2(Vector2(base.get_center().x - feet.x * .5, base.end.y - feet.y), feet)})
 	return items
 
 func _cell(key: String) -> Vector2i:
@@ -206,7 +210,7 @@ func _base_rect(key: String, cell: Vector2i) -> Rect2:
 
 func _sprite_rect(key: String, cell: Vector2i) -> Rect2:
 	var base := _base_rect(key, cell)
-	var side := float(WIDTH[_kind(key)])
+	var side := float(WIDTH[_kind(key)]) * FURNITURE_SCALE
 	return Rect2(Vector2(base.get_center().x - side * 0.5, base.end.y - side * 0.90), Vector2.ONE * side)
 
 # Prefer an unobscured first preview near the visible center. Manual drags
@@ -226,7 +230,7 @@ func _placement_score(key: String, cell: Vector2i, center: Vector2) -> float:
 # Narrow the back rows to stay inside the sloping walls. The cafe starts
 # further forward so the counter and its working area remain unobstructed.
 func _floor_cell(cell: Vector2i) -> bool:
-	if cell.y < (4 if _room == "cafe" else 0) or cell.y >= ROWS:
+	if cell.y < (2 if _room == "cafe" else 0) or cell.y >= ROWS:
 		return false
 	var margin := maxi(0, ceili((350.0 - cell.y * 34.0) / CELL.x))
 	return cell.x >= margin and cell.x < COLS - margin

@@ -4,22 +4,25 @@ extends RefCounted
 
 const WIDTH := 2275.556
 const STEP := 20.0
-const ORIGIN := Vector2(140, 430)
-const REGION := Rect2i(0, 0, 101, 34)
-const PAIR_OFFSET := 94.0
+const ORIGIN := Vector2(140, 310)
+const REGION := Rect2i(0, 0, 101, 40)
+const ACTOR_SCALE := .84
+# Keep the visitor's hand above the cat without covering its face.
+const PAIR_OFFSET := 86.0
 
 var _grid := AStarGrid2D.new()
-var _floor_y := 430.0
+var _floor_y := 320.0
 var _obstacles: Array[AABB] = []
 var _floor := PackedVector2Array()
 
 func setup(room: String, footprints: Array[Rect2]) -> void:
-	_floor_y = 625.0 if room == "cafe" else 430.0
+	_floor_y = 464.0 if room == "cafe" else 320.0
 	_obstacles.clear()
+	var pad := Vector2(46, 13) * ACTOR_SCALE
 	for area in footprints:
-		# Expand by half a 92 x 26 footprint. AABB provides an exact segment
+		# Expand by half a scaled actor footprint. AABB provides a segment
 		# test for shortcuts, even when a corner lies between grid points.
-		var box := area.grow_individual(46, 13, 46, 13).grow(0.1)
+		var box := area.grow_individual(pad.x, pad.y, pad.x, pad.y).grow(0.1)
 		_obstacles.append(AABB(Vector3(box.position.x, box.position.y, -1),
 			Vector3(box.size.x, box.size.y, 2)))
 	_grid.region = REGION
@@ -56,7 +59,7 @@ func setup(room: String, footprints: Array[Rect2]) -> void:
 		_floor.append(_grid.get_point_position(cell))
 
 func _on_floor(point: Vector2) -> bool:
-	var margin := 540.0 - (point.y - 430.0) * 0.58
+	var margin := maxf(140.0, 510.0 - (point.y - 320.0) * .78)
 	if point.y < _floor_y or point.y > 1090.0 or point.x < margin or point.x > WIDTH - margin:
 		return false
 	for box in _obstacles:
