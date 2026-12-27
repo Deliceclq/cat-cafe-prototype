@@ -197,9 +197,9 @@ func _market() -> void:
 		var pick := posmod(today.hash(), available_breeds.size())
 		var stray := [RESCUE_NAMES[pick % RESCUE_NAMES.size()], available_breeds[pick]]
 		_ui.panel_line("流浪猫救助  ·  领养后记得喂食和陪玩")
-		var rescue := _rescue_cat(0, stray)
+		var rescue := _rescue_cat(stray)
 		_ui.add_feature_button("免费领养   ·   %s   ·   %s\nLv.1   ·   吸引力 %s" % [stray[0], stray[1], Economy.attraction_text(rescue)],
-			_rescue.bind(today, stray), full, "", "caeadb", Roster.coat_for(rescue))
+			_rescue.bind(today, rescue), full, "", "caeadb", Roster.coat_for(rescue))
 	_ui.panel_line("精选猫咪   ·   %d 只" % GameState.market_cats.size())
 	for index in GameState.market_cats.size():
 		var offer := GameState.market_cats[index]
@@ -228,22 +228,21 @@ func _purchase(offer: Dictionary) -> void:
 	else:
 		_ui.show_notice("金币不足或猫舍容量已满")
 
-func _rescue_cat(id: int, stray: Array) -> Dictionary:
-	var cat := GameState.make_cat(id, stray[0], stray[1], "普通", 1, "亲人")
-	GameState.normalize_cat_tier(cat)
+func _rescue_cat(stray: Array) -> Dictionary:
+	var cat := GameState.make_cat(0, stray[0], stray[1], "普通", 1, "亲人")
 	cat.health = 45
 	cat.satiety = 25
 	cat.mood = 30
 	return cat
 
-func _rescue(today: String, stray: Array) -> void:
+func _rescue(today: String, cat: Dictionary) -> void:
 	if _free_spaces() <= 0 or GameState.tasks.get("stray_day", "") == today or today != Time.get_date_string_from_system():
 		_market()
 		return
 	var next_id := 1
 	for owned in GameState.cats:
 		next_id = maxi(next_id, int(owned.id) + 1)
-	var cat := _rescue_cat(next_id, stray)
+	cat.id = next_id
 	GameState.cats.append(cat)
 	GameState.tasks.stray_day = today
 	GameState.save_game()

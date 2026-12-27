@@ -142,15 +142,13 @@ func _build_top() -> void:
 	image(_switch, null, Rect2(14, 12, 70, 70)).name = "Destination"
 	text(_switch, "", Rect2(81, 15, 90, 62), 27, INK).name = "Go"
 	image(_switch, Flat.icon("arrow"), Rect2(162, 20, 54, 54))
-	# Keep the balance and the cafe's key attraction metric together in the
-	# upper-right corner.  The second line stays inside the top safe area so it
-	# does not compete with the right-side scene shortcuts below.
-	plate(self, Rect2(513, 19, 187, 107), PAPER, 35)
-	image(self, Flat.icon("coin"), Rect2(513, 33, 66, 66))
-	_money = text(self, "", Rect2(577, 27, 109, 42), 27, INK)
+	plate(self, Rect2(513, 17, 187, 64), PAPER, 32).name = "CoinPlate"
+	image(self, Flat.icon("coin"), Rect2(514, 18, 62, 62)).name = "CoinIcon"
+	_money = text(self, "", Rect2(575, 28, 109, 42), 27, INK)
 	_money.name = "CoinValue"
-	_attraction_plate = plate(self, Rect2(577, 73, 113, 31), "d9efe5", 15)
-	_attraction = text(self, "", Rect2(579, 72, 109, 32), 18, INK)
+	_attraction_plate = plate(self, Rect2(513, 89, 187, 38), "d9efe5", 19)
+	_attraction_plate.name = "CafeTotalAttractionPlate"
+	_attraction = text(self, "", Rect2(520, 89, 173, 38), 21, "305f53")
 	_attraction.name = "CafeTotalAttraction"
 
 func _build_bottom() -> void:
@@ -233,7 +231,7 @@ func refresh(room: String, care: int, free_market: bool, reward: bool, notices: 
 	_fit_number(_money, str(GameState.coins), 29)
 	if room == "cafe":
 		var attraction_text := String.num(total_attraction, 2).trim_suffix(".0")
-		_fit_number(_attraction, "吸引力 %s" % attraction_text, 18)
+		_fit_number(_attraction, "吸引力 %s" % attraction_text, 21)
 		_attraction.visible = true
 		_attraction_plate.visible = true
 	else:

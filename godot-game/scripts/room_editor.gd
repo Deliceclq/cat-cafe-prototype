@@ -2,6 +2,7 @@ extends Control
 
 signal hint(message: String)
 signal focus_requested(center: Vector2)
+signal placement_changed(kind: String)
 
 # All coordinates are local to the panorama. The HUD and the camera stay in main.
 const CELL := Vector2(92, 58)
@@ -35,6 +36,21 @@ var _pointer := NO_POINTER
 var _grab_offset := Vector2.ZERO
 var _candidate := Vector2i.ZERO
 
+# Keep existing saves intact: the first table is "coffee_table", then
+# "coffee_table#2", "coffee_table#3", ... . Only their positions are unique.
+func _kind(key: String) -> String:
+	return key.get_slice("#", 0)
+
+func _instance_key(kind: String, number: int) -> String:
+	return kind if number == 1 else "%s#%d" % [kind, number]
+
+func _valid_instance(key: String) -> bool:
+	var kind := _kind(key)
+	if kind not in ROOMS.get(_room, []):
+		return false
+	var number := 1 if key == kind else key.get_slice("#", 1).to_int()
+	return number >= 1 and number <= int(GameState.furniture_counts.get(kind, 0)) and key == _instance_key(kind, number)
+
 func setup(scene: String, placements: Dictionary) -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -57,8 +73,11 @@ func setup(scene: String, placements: Dictionary) -> void:
 				var bounds := Rect2(pixels.get_used_rect())
 				var ratio := float(WIDTH[key]) / pixels.get_width()
 				_bounds[key] = Rect2(bounds.position * ratio, bounds.size * ratio)
-		var raw: Variant = placements.get(key)
-		if not _owned(key) or not raw is Array or raw.size() != 2:
+	for key in placements:
+		if not key is String or not _valid_instance(key):
+			continue
+		var raw: Variant = placements[key]
+		if not raw is Array or raw.size() != 2:
 			continue
 		if not (raw[0] is float or raw[0] is int) or not (raw[1] is float or raw[1] is int):
 			continue
@@ -73,32 +92,55 @@ func begin_edit() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	queue_redraw()
 
-func select_item(key: String) -> void:
-	if not _editing or active_drag() or not _owned(key):
+func remaining(kind: String) -> int:
+	var count := int(GameState.furniture_counts.get(kind, 0))
+	for key: String in _draft:
+		if _kind(key) == kind:
+			count -= 1
+	return maxi(0, count)
+
+func select_item(kind: String) -> void:
+	if not _editing or active_drag() or kind not in ROOMS[_room]:
 		return
-	if not _textures.has(key):
+	var count := int(GameState.furniture_counts.get(kind, 0))
+	if count <= 0:
+		return
+	if not _textures.has(kind):
 		hint.emit("暂时无法载入这件家具")
 		return
-	if _draft.has(key):
-		_selected = key
-		focus_requested.emit(_base_rect(key, _cell(key)).get_center())
-	else:
-		var center := get_global_transform_with_canvas().affine_inverse() * get_viewport_rect().get_center()
-		var best_score := INF
-		var best := Vector2i.ZERO
-		for y in ROWS:
-			for x in COLS:
-				var cell := Vector2i(x, y)
-				if _fits(key, cell):
-					var score := _placement_score(key, cell, center)
-					if score < best_score:
-						best_score = score
-						best = cell
-		if best_score == INF:
-			hint.emit("没有足够的空位，请先收起其他家具")
+	# Reuse holes left by put-away items. When all are placed, cycle between
+	# copies so that even a partly hidden one can be selected and moved.
+	var next := kind
+	for number in range(1, count + 1):
+		var key := _instance_key(kind, number)
+		if not _draft.has(key):
+			_place_new(key)
 			return
-		_draft[key] = [best.x, best.y]
-		_selected = key
+		if key == _selected and number < count:
+			next = _instance_key(kind, number + 1)
+	_selected = next
+	focus_requested.emit(_base_rect(next, _cell(next)).get_center())
+	queue_redraw()
+
+func _place_new(key: String) -> void:
+	var center := get_global_transform_with_canvas().affine_inverse() * get_viewport_rect().get_center()
+	var best_score := INF
+	var best := Vector2i.ZERO
+	for y in ROWS:
+		for x in COLS:
+			var cell := Vector2i(x, y)
+			if _fits(key, cell):
+				var score := _placement_score(key, cell, center)
+				if score < best_score:
+					best_score = score
+					best = cell
+	if best_score == INF:
+		hint.emit("没有足够的空位，请先收起其他家具")
+		return
+	_draft[key] = [best.x, best.y]
+	_selected = key
+	placement_changed.emit(_kind(key))
+	focus_requested.emit(_base_rect(key, best).get_center())
 	queue_redraw()
 
 func remove_selected() -> void:
@@ -108,6 +150,7 @@ func remove_selected() -> void:
 		hint.emit("请先选中要收起的家具")
 		return
 	_draft.erase(_selected)
+	placement_changed.emit(_kind(_selected))
 	_selected = ""
 	queue_redraw()
 
@@ -129,15 +172,13 @@ func furnishings() -> Array[Dictionary]:
 	# Use only the saved floor tiles for navigation. Characters can pass
 	# behind a tall piece, so its full image must not block the floor.
 	var items: Array[Dictionary] = []
-	for key in _saved:
-		if _textures.has(key):
+	for key: String in _saved:
+		var kind := _kind(key)
+		if _textures.has(kind):
 			var cell := Vector2i(_saved[key][0], _saved[key][1])
-			items.append({"texture": _textures[key], "rect": _sprite_rect(key, cell),
+			items.append({"texture": _textures[kind], "rect": _sprite_rect(key, cell),
 				"footprint": _base_rect(key, cell)})
 	return items
-
-func _owned(key: String) -> bool:
-	return key in ROOMS.get(_room, []) and int(GameState.furniture.get(key, 0)) > 0
 
 func _cell(key: String) -> Vector2i:
 	if key == _selected and active_drag():
@@ -145,22 +186,23 @@ func _cell(key: String) -> Vector2i:
 	return Vector2i(_draft[key][0], _draft[key][1])
 
 func _base_rect(key: String, cell: Vector2i) -> Rect2:
-	return Rect2(ORIGIN + Vector2(cell) * CELL, Vector2(FOOTPRINT[key]) * CELL)
+	return Rect2(ORIGIN + Vector2(cell) * CELL, Vector2(FOOTPRINT[_kind(key)]) * CELL)
 
 func _sprite_rect(key: String, cell: Vector2i) -> Rect2:
 	var base := _base_rect(key, cell)
-	var side := float(WIDTH[key])
+	var side := float(WIDTH[_kind(key)])
 	return Rect2(Vector2(base.get_center().x - side * 0.5, base.end.y - side * 0.90), Vector2.ONE * side)
 
 # Prefer an unobscured first preview near the visible center. Manual drags
 # still allow objects to overlap in perspective when their feet don't collide.
 func _placement_score(key: String, cell: Vector2i, center: Vector2) -> float:
-	var box: Rect2 = _bounds[key]
+	var box: Rect2 = _bounds[_kind(key)]
 	box.position += _sprite_rect(key, cell).position
 	var score := _base_rect(key, cell).get_center().distance_squared_to(center)
 	for other: String in _draft:
-		if _bounds.has(other):
-			var occupied: Rect2 = _bounds[other]
+		var kind := _kind(other)
+		if _bounds.has(kind):
+			var occupied: Rect2 = _bounds[kind]
 			occupied.position += _sprite_rect(other, _cell(other)).position
 			score += box.intersection(occupied).get_area() * 4.0
 	return score
@@ -174,13 +216,13 @@ func _floor_cell(cell: Vector2i) -> bool:
 	return cell.x >= margin and cell.x < COLS - margin
 
 func _fits(key: String, cell: Vector2i) -> bool:
-	var footprint := Rect2i(cell, FOOTPRINT[key])
+	var footprint := Rect2i(cell, FOOTPRINT[_kind(key)])
 	if not _floor_cell(cell) or not _floor_cell(footprint.end - Vector2i.ONE):
 		return false
 	if not _floor_cell(Vector2i(footprint.end.x - 1, cell.y)):
 		return false
 	for other: String in _draft:
-		if other != key and footprint.intersects(Rect2i(_cell(other), FOOTPRINT[other])):
+		if other != key and footprint.intersects(Rect2i(_cell(other), FOOTPRINT[_kind(other)])):
 			return false
 	return true
 
@@ -207,7 +249,7 @@ func _draw() -> void:
 	var invalid := not _selected.is_empty() and not _fits(_selected, _cell(_selected))
 	var tint := Color("df4c41") if invalid else Color("409e53")
 	if not _selected.is_empty():
-		var extent: Vector2i = FOOTPRINT[_selected]
+		var extent: Vector2i = FOOTPRINT[_kind(_selected)]
 		for y in extent.y:
 			for x in extent.x:
 				var cell := _cell(_selected) + Vector2i(x, y)
@@ -215,9 +257,10 @@ func _draw() -> void:
 				draw_rect(tile, Color(tint, 0.55))
 				draw_rect(tile, tint, false, 4)
 	for key: String in _draw_order():
-		if _textures.has(key):
+		var kind := _kind(key)
+		if _textures.has(kind):
 			var color := Color("ffb0a5ce") if key == _selected and invalid else Color.WHITE
-			draw_texture_rect(_textures[key], _sprite_rect(key, _cell(key)), false, color)
+			draw_texture_rect(_textures[kind], _sprite_rect(key, _cell(key)), false, color)
 	if not _selected.is_empty():
 		# The lower rim remains visible even when the object covers the cells.
 		var base := _base_rect(_selected, _cell(_selected))
@@ -229,9 +272,10 @@ func _item_at(point: Vector2) -> String:
 	var keys := _draw_order()
 	keys.reverse()
 	for key: String in keys:
+		var kind := _kind(key)
 		var rect := _sprite_rect(key, _cell(key))
-		if rect.has_point(point) and _masks.has(key):
-			var mask: BitMap = _masks[key]
+		if rect.has_point(point) and _masks.has(kind):
+			var mask: BitMap = _masks[kind]
 			var pixel := Vector2i((point - rect.position) / rect.size * Vector2(mask.get_size()))
 			if mask.get_bitv(pixel):
 				return key

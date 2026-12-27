@@ -312,7 +312,6 @@ func _expanded_breeds(main) -> void:
 	main.open_action("market")
 	await _settle()
 	var seen := {}
-	var previous := []
 	for batch in 3:
 		if batch > 0:
 			if not await _press(main.feature_actions.get_child(0), "Refresh the market with coins"):
@@ -324,20 +323,15 @@ func _expanded_breeds(main) -> void:
 		_check(offered.size() == 6 and offered.all(func(b): return GameState.breed_tier(b) <= GameState.house_level),
 			"Six market offers stay within the cattery's unlocked tier")
 		_check(GameState.market_cats.all(func(offer): return offer.tier == 1), "Market tiers respect a level-one cattery")
-		previous = offered
 	_check(seen.size() <= 6 and seen.keys().all(func(b): return GameState.breed_tier(b) == 1),
 		"Level-one market only offers canonical tier-one breeds")
-	GameState.house_level = 3
-	GameState.refresh_market(true)
-	_check(GameState.market_cats.any(func(offer): return offer.tier == 3),
-		"Level-three market can offer canonical tier-three breeds")
-	_check(GameState.market_cats.all(func(offer): return offer.tier == GameState.breed_tier(offer.breed)),
-		"Market offer tier always matches its breed")
 	_check(GameState.coins == 700, "One free refresh followed by 100 and 200 coins")
 	var rescue := main.feature_actions.get_child(2) as Button
+	var rescue_preview := rescue.text
 	if not await _press(rescue, "Adopt the day's stray after refreshing the market"):
 		return
 	var stray := GameState.cats.front() as Dictionary
+	_check(rescue_preview.ends_with("吸引力 %s" % CafeEconomy.attraction_text(stray)), "Keep the displayed stray attraction after adoption")
 	_check(GameState.BREEDS.has(stray.breed) and stray.health == 45 and stray.satiety == 25 and stray.mood == 30
 		and GameState.coins == 700, "Rescue stays free and brings home a cat that needs care")
 	_check(not main.feature_actions.get_children().any(func(node): return node is Button and node.text.contains("免费领养")),
@@ -348,6 +342,16 @@ func _expanded_breeds(main) -> void:
 	GameState.load_game()
 	_check(GameState.cats.size() == 2 and GameState.cats[1].breed == bought and GameState.market_cats.size() == 5,
 		"The purchased breed and remaining offers persist through reload")
+	GameState.house_level = 3
+	GameState.coins = 2000
+	var has_tier_three := false
+	for batch in 3:
+		GameState.refresh_market(batch == 0)
+		has_tier_three = has_tier_three or GameState.market_cats.any(func(offer): return offer.tier == 3)
+		_check(GameState.market_cats.all(func(offer): return offer.tier == GameState.breed_tier(offer.breed)),
+			"Market offer tier always matches its breed")
+	_check(has_tier_three, "A full deck at level three includes tier-three breeds")
+	await _legacy_market(main)
 	GameState.cats.assign([
 		GameState.make_cat(20, "雪团", "临清狮子猫", "普通", 1, "亲人"),
 		GameState.make_cat(21, "星星", "孟加拉豹猫", "普通", 1, "亲人")
@@ -371,3 +375,32 @@ func _expanded_breeds(main) -> void:
 		"The album groups breeds into ordered tier sections")
 	_check(main.feature_body.text.contains("2 / 13"),
 		"The album shows thirteen breeds and counts each owned breed only once")
+
+
+func _legacy_market(main) -> void:
+	# Saved before star ranks and individual attraction were added.
+	GameState.market_cats.assign([
+		{"id": 100, "name": "云朵", "breed": "银渐层", "quality": 2, "tier": 1,
+			"price": 180, "traits": ["亲人", "好喂养"]},
+		{"id": 101, "name": "小麦", "breed": "英短", "quality": 1, "price": 260}
+	])
+	GameState.save_game()
+	GameState.load_game()
+	var balance := GameState.coins
+	var refreshes := GameState.market_refreshes
+	main.open_action("market")
+	await _settle()
+	var offers: Array = main.feature_actions.get_children().filter(func(child): return child is Button and "吸引力" in child.text)
+	if not _check(offers.size() == 2 and GameState.market_cats.size() == 2 and GameState.coins == balance
+			and GameState.market_refreshes == refreshes, "Open both old market offers without paying or refreshing"):
+		return
+	var preview := GameState.market_preview(GameState.market_cats[0])
+	_check(preview.tier == 2 and preview.traits.has("好喂养") and preview.trait_ranks.size() == preview.traits.size()
+		and offers[0].text.ends_with("吸引力 %s" % CafeEconomy.attraction_text(preview)), "Repair old offers without losing existing tags")
+	if not await _press(offers[0], "Buy a restored market offer"):
+		return
+	GameState.load_game()
+	var cat: Dictionary = GameState.cats.back()
+	_check(GameState.coins == balance - 180 and GameState.market_cats.size() == 1 and cat.name == preview.name
+		and cat.traits == preview.traits and cat.trait_ranks == preview.trait_ranks
+		and is_equal_approx(cat.attraction_roll, preview.attraction_roll), "Persist exactly the cat previewed and charge once")

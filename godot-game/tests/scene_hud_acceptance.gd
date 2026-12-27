@@ -95,6 +95,13 @@ func _room(room: String) -> void:
 	_check(attraction != null and attraction.visible == cafe and
 		(not cafe or attraction.text.begins_with("吸引力 ")),
 		"Show total cafe attraction only in the cafe HUD")
+	var badge: Control = main.top_hud.get_node("CafeTotalAttractionPlate")
+	var coins: Control = main.top_hud.get_node("CoinPlate")
+	_check(badge.visible == cafe and coins.visible and coins.get_global_rect().encloses(
+		main.top_hud.get_node("CoinIcon").get_global_rect()) and
+		coins.get_global_rect().end.y < badge.global_position.y and
+		badge.get_global_rect().end.y <= main.top_hud.get_node("fold_right").global_position.y,
+		"Separate the cafe attraction badge from the balance and right shortcut")
 	var visible_keys := SHARED + ["switch", "cats"] + (CAFE + ["income"] if cafe else HOUSE + ["care"])
 	var hidden_keys := HOUSE + ["care"] if cafe else CAFE + ["income"]
 	var targets: Array[Rect2] = []
@@ -250,6 +257,8 @@ func _shift() -> void:
 	var total_after := CafeEconomy.attraction_text(GameState.get_cat(1))
 	var expected_total := String.num(CafeEconomy.attraction(GameState.get_cat(1)) + CafeEconomy.attraction(GameState.get_cat(2)), 2).trim_suffix(".0")
 	_check("总吸引力 %s" % expected_total in main.feature_body.text, "The roster total updates on assignment")
+	_check(main.top_hud.get_node("CafeTotalAttraction").text == "吸引力 %s" % expected_total,
+		"Update the separate attraction badge when another cat starts work")
 	_check(GameState.cafe_slots[1] == 1 and _room_ids() == [1, 2], "Show newly assigned cat in the cafe")
 	await _close()
 	await _tap(buttons.switch)
@@ -528,6 +537,137 @@ func _living_rooms() -> void:
 	_check(_room_ids() == [1, 2, 3], "The off-duty cat rejoins the cattery")
 
 
+func _furniture() -> void:
+	# Before quantities were stored, a level-two table meant one upgraded piece.
+	GameState.save_game()
+	var old: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(GameState.SAVE_PATH))
+	old.erase("furniture_counts")
+	old.furniture.coffee_table = 2
+	old.furniture.bed = 4
+	old.coins = 1000
+	var file := FileAccess.open(GameState.SAVE_PATH, FileAccess.WRITE)
+	file.store_string(JSON.stringify(old))
+	file.close()
+	GameState.load_game()
+	main.switch_scene("cafe")
+	_check(GameState.furniture_counts.coffee_table == 1 and GameState.furniture_counts.plant == 0
+		and GameState.furniture_counts.bed == 1 and GameState.furniture.bed == 4
+		and GameState.furniture.coffee_table == 2 and main.editor._cell("coffee_table") == Vector2i(8, 6),
+		"Old saves retain furniture levels and positions without giving away duplicates")
+	_check(not GameState.upgrade_furniture("plant") and not GameState.buy_furniture("coffee_table", 0)
+		and not GameState.buy_furniture("coffee_table", 9) and GameState.coins == 1000,
+		"Reject upgrades of unowned items, empty orders and overspending")
+	if not await _open("shop"):
+		return
+	_check(not main.feature_actions.get_children().any(func(node): return node is Button and "升级" in node.text),
+		"Shop only sells furniture")
+	await _tap(main.feature_actions.get_node("Buy_coffee_table"))
+	await _tap(main.feature_actions.find_child("FurniturePlus", true, false))
+	var confirm: Button = main.feature_actions.get_node("ConfirmFurniture")
+	_check("240" in confirm.text and GameState.coins == 1000, "Preview the total before charging the player")
+	await _tap(confirm)
+	_check(GameState.furniture_counts.coffee_table == 3 and GameState.coins == 760
+		and GameState.furniture.coffee_table == 2 and is_equal_approx(main.cafe_service.furniture_effects().price, 1.08),
+		"Pay for two extra tables without changing the level or stacking effects")
+	await _close()
+	if not await _open("bag"):
+		return
+	var item: Button = main.feature_actions.get_node("Furniture_coffee_table")
+	_check("1 / 3" in item.text and not main.feature_actions.has_node("UpgradeFurniture"),
+		"The bag lists placed and owned counts, with upgrades inside the details")
+	await _tap(item)
+	var upgrade: Button = main.feature_actions.get_node("UpgradeFurniture")
+	var labels: Array = main.feature_actions.find_children("*", "Label", true, false).map(func(node): return node.text)
+	_check("440" in upgrade.text and labels.any(func(s): return "+8%" in s) and labels.any(func(s): return "+12%" in s),
+		"Furniture details compare the current and next effects and display the upgrade cost")
+	await _tap(upgrade)
+	_check(GameState.coins == 320 and GameState.furniture.coffee_table == 3
+		and is_equal_approx(main.cafe_service.furniture_effects().price, 1.12),
+		"Charge once for a shared level upgrade")
+	_check(main.feature_actions.get_node("UpgradeFurniture").disabled and
+		not GameState.upgrade_furniture("coffee_table") and GameState.coins == 320,
+		"Disable the next upgrade when it exceeds the remaining balance")
+	await _close()
+	await _table_layout()
+	await _furniture_limits()
+
+
+func _furniture_limits() -> void:
+	GameState.coins = 600 + 760 + 120
+	_check(GameState.upgrade_furniture("coffee_table") and GameState.upgrade_furniture("coffee_table")
+		and not GameState.upgrade_furniture("coffee_table") and GameState.coins == 120,
+		"Stop charging for upgrades at level five")
+	if not await _open("bag"):
+		return
+	await _tap(main.feature_actions.get_node("Furniture_coffee_table"))
+	_check(not main.feature_actions.has_node("UpgradeFurniture"), "Hide the upgrade action at max level")
+	await _close()
+	if not await _open("shop"):
+		return
+	await _tap(main.feature_actions.get_node("Buy_coffee_table"))
+	_check(main.feature_actions.find_child("FurniturePlus", true, false).disabled
+		and main.feature_actions.find_child("FurnitureMinus", true, false).disabled,
+		"One affordable copy disables both quantity controls")
+	await _tap(main.feature_actions.get_node("ConfirmFurniture"))
+	_check(GameState.coins == 0 and GameState.furniture_counts.coffee_table == 4
+		and GameState.furniture.coffee_table == 5 and main.editor.remaining("coffee_table") == 2,
+		"Keep selling copies at the same price after reaching the level cap")
+	await _tap(main.feature_actions.get_node("Buy_coffee_table"))
+	_check(main.feature_actions.get_node("ConfirmFurniture").disabled and
+		not GameState.buy_furniture("coffee_table") and GameState.furniture_counts.coffee_table == 4,
+		"Insufficient coins prevent a purchase and do not change stock")
+	await _close()
+
+
+func _table_layout() -> void:
+	var editor = main.editor
+	var original := GameState.room_layouts.duplicate(true)
+	main.begin_decor()
+	var table: Button = main._tools.get_node("Tray/coffee_table")
+	_check("可放 2" in table.get_node("Count").text, "The tray excludes the table already on the floor")
+	await _tap(table)
+	if not _check(editor._selected == "coffee_table#2", "Select a new copy when the first is on the floor"):
+		return
+	var start: Vector2i = editor._cell("coffee_table#2")
+	var center: Vector2 = editor.get_global_transform() * editor._sprite_rect("coffee_table#2", start).get_center()
+	await _drag(center, Vector2(Vector2i(8, 6) - start) * editor.CELL)
+	_check(editor._cell("coffee_table#2") == start, "A second table cannot overlap the first one")
+	var target := Vector2i(10, 8) if start != Vector2i(10, 8) else Vector2i(11, 8)
+	await _drag(center, Vector2(target - start) * editor.CELL)
+	_check(editor._cell("coffee_table#2") == target and editor._cell("coffee_table") == Vector2i(8, 6),
+		"Dragging one copy leaves the original table in place")
+	await _tap(table)
+	_check(editor._selected == "coffee_table#3" and "已摆完" in table.get_node("Count").text,
+		"The last available table updates the tray immediately")
+	await _tap(table)
+	_check(editor._draft.size() == 4 and GameState.room_layouts == original
+		and GameState.furniture_placed_count("cafe", "coffee_table") == 1,
+		"Further taps cannot exceed inventory or change the saved floor")
+	await _tap(main._tools.get_node("Save"))
+	GameState.load_game()
+	main.switch_scene("cafe")
+	var saved: Dictionary = GameState.room_layouts.cafe.duplicate(true)
+	_check(editor.furnishings().size() == 4 and editor._cell("coffee_table#2") == target
+		and GameState.furniture_counts.coffee_table == 3 and GameState.furniture.coffee_table == 3,
+		"Restore three distinct tables, their shared level and the window after reloading")
+	for save in [false, true]:
+		main.begin_decor()
+		table = main._tools.get_node("Tray/coffee_table")
+		await _tap(table)
+		await _tap(table)
+		await _tap(main._tools.get_node("Remove"))
+		_check(not editor._draft.has("coffee_table#2") and editor._draft.has("coffee_table#3")
+			and "可放 1" in table.get_node("Count").text, "Putting away one table releases only that copy")
+		await _tap(main._tools.get_node("Save" if save else "Cancel"))
+		if save:
+			saved.erase("coffee_table#2")
+		GameState.load_game()
+		main.switch_scene("cafe")
+		_check(GameState.room_layouts.cafe == saved and editor.furnishings().size() == saved.size()
+			and GameState.furniture_placed_count("cafe", "coffee_table") == (2 if save else 3)
+			and GameState.furniture_counts.coffee_table == 3, "Only confirmed removals persist, without losing stock")
+
+
 func _run() -> void:
 	GameState.settings = {"left": true, "right": true, "badges": true}
 	GameState.room_layouts.house = {"litter_box": [12, 4]}
@@ -561,3 +701,4 @@ func _run() -> void:
 	_room_navigation()
 	_cat_stride()
 	_living_rooms()
+	await _furniture()

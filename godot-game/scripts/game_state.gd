@@ -46,6 +46,8 @@ var market_cats: Array[Dictionary] = []
 var events: Array[Dictionary] = []
 var dispatches: Array[Dictionary] = []
 var furniture: Dictionary = {"litter_box": 1, "cat_tree": 0, "bed": 0, "coffee_table": 1, "window": 1, "plant": 0}
+# All copies of a furniture type share a single level.
+var furniture_counts: Dictionary = furniture.duplicate()
 var treatment_slots: Array[Dictionary] = []
 var clinic_beds := 3
 var room_layouts := {"cafe": {"coffee_table": [8, 6], "window": [11, 5]}, "house": {"litter_box": [11, 3]}}
@@ -425,14 +427,18 @@ func refresh_market(free_refresh: bool = false) -> bool:
 
 func market_preview(offer: Dictionary, id := 0) -> Dictionary:
 	var breed := String(offer.breed)
-	var cat := make_cat(id, String(offer.name), breed, quality_name(int(offer.quality)), breed_tier(breed), String(offer.get("trait", "亲人")))
-	if offer.get("traits", []) is Array:
-		cat.traits = offer.traits.duplicate()
-	if offer.get("trait_ranks", {}) is Dictionary:
-		cat.trait_ranks = offer.trait_ranks.duplicate(true)
+	# Generate missing attributes from the listing, independent of the player's next cat ID.
+	var cat := make_cat(int(offer.get("id", 0)), String(offer.name), breed, quality_name(int(offer.quality)),
+		breed_tier(breed), String(offer.get("trait", "亲人")))
+	var tags: Variant = offer.get("traits")
+	var ranks: Variant = offer.get("trait_ranks")
+	if tags is Array:
+		cat.traits = tags.duplicate()
+	cat.trait_ranks = ranks.duplicate() if ranks is Dictionary else {}
 	if offer.has("attraction_roll"):
 		cat.attraction_roll = float(offer.attraction_roll)
 	ensure_traits(cat)
+	cat.id = id
 	return cat
 
 func buy_market_cat(index: int) -> bool:
@@ -440,10 +446,13 @@ func buy_market_cat(index: int) -> bool:
 		return false
 	var offer: Dictionary = market_cats[index]
 	if coins < int(offer.price): return false
-	coins -= int(offer.price)
 	var new_id := 1
 	for cat in cats: new_id = maxi(new_id, int(cat.id) + 1)
-	cats.append(market_preview(offer, new_id))
+	var purchased := market_preview(offer, new_id)
+	if purchased.is_empty():
+		return false
+	coins -= int(offer.price)
+	cats.append(purchased)
 	market_cats.remove_at(index)
 	_save_now()
 	return true
@@ -563,15 +572,38 @@ func resolve_event(event_id: int, accept: bool = true) -> bool:
 			return true
 	return false
 
-func upgrade_furniture(key: String) -> bool:
-	var level: int = int(furniture.get(key, 0))
-	var cost: int = 120 + level * 160
-	if coins < cost or level >= 5: return false
-	coins -= cost
-	furniture[key] = level + 1
-	_save_now()
+const FURNITURE_PRICE := 120
+const FURNITURE_MAX_LEVEL := 5
 
+func furniture_placed_count(room: String, key: String) -> int:
+	var placed := 0
+	for instance: String in room_layouts.get(room, {}):
+		if instance.get_slice("#", 0) == key:
+			placed += 1
+	return placed
+
+func buy_furniture(key: String, quantity := 1) -> bool:
+	if not furniture.has(key) or quantity <= 0 or quantity > coins / FURNITURE_PRICE:
+		return false
+	coins -= FURNITURE_PRICE * quantity
+	furniture_counts[key] = int(furniture_counts.get(key, 0)) + quantity
+	furniture[key] = maxi(1, int(furniture[key]))
+	_save_now()
 	return true
+
+func furniture_upgrade_cost(key: String) -> int:
+	var level := int(furniture.get(key, 0))
+	return FURNITURE_PRICE + level * 160 if level > 0 and level < FURNITURE_MAX_LEVEL else 0
+
+func upgrade_furniture(key: String) -> bool:
+	var cost := furniture_upgrade_cost(key)
+	if cost <= 0 or coins < cost:
+		return false
+	coins -= cost
+	furniture[key] = int(furniture[key]) + 1
+	_save_now()
+	return true
+
 func buy_food(amount: int = 5, premium: bool = false) -> bool:
 	var cost: int = amount * (30 if not premium else 80)
 	if coins < cost: return false
@@ -595,7 +627,7 @@ func _save_now() -> void:
 		"cafe_slots": cafe_slots, "breeding": breeding, "last_saved_at": last_saved_at,
 		"cafe_pending": cafe_pending, "cafe_operation": cafe_operation,
 		"market_refreshes": market_refreshes, "market_cats": market_cats, "events": events,
-		"dispatches": dispatches, "furniture": furniture, "tasks": tasks}
+		"dispatches": dispatches, "furniture": furniture, "furniture_counts": furniture_counts, "tasks": tasks}
 	payload["treatment_slots"] = treatment_slots
 	payload["clinic_beds"] = clinic_beds
 	payload["room_layouts"] = room_layouts
@@ -653,9 +685,12 @@ func load_game() -> void:
 	market_refreshes = int(data.get("market_refreshes", market_refreshes))
 	market_cats.clear()
 	for offer in data.get("market_cats", []):
-		if offer is Dictionary:
-			offer.tier = breed_tier(String(offer.get("breed", "")))
-			market_cats.append(offer)
+		if not offer is Dictionary or not offer.has_all(["name", "breed", "quality", "price"]):
+			continue
+		var preview := market_preview(offer)
+		for field in ["tier", "trait", "traits", "trait_ranks", "attraction_roll"]:
+			offer[field] = preview[field]
+		market_cats.append(offer)
 	events.clear()
 	for event in data.get("events", []):
 		if event is Dictionary: events.append(event)
@@ -665,6 +700,13 @@ func load_game() -> void:
 	var saved_furniture: Variant = data.get("furniture", {})
 	if saved_furniture is Dictionary:
 		furniture.merge(saved_furniture, true)
+	var counts: Variant = data.get("furniture_counts", {})
+	for key in furniture:
+		var level := clampi(int(furniture[key]), 0, FURNITURE_MAX_LEVEL)
+		furniture[key] = level
+		var count := int(counts.get(key, 0)) if counts is Dictionary else 0
+		# A positive legacy level represents exactly one owned piece.
+		furniture_counts[key] = maxi(1, count) if level > 0 else 0
 	tasks = data.get("tasks", tasks)
 	treatment_slots.clear()
 	for cat in cats:

@@ -70,6 +70,7 @@ func _ready() -> void:
 	art_scene.add_child(room_cats)
 	editor.hint.connect(show_notice)
 	editor.focus_requested.connect(_center_item)
+	editor.placement_changed.connect(_update_tray_count)
 	editor.setup(scene_mode, GameState.room_layouts[scene_mode])
 	_build_panel()
 	_build_toolbar()
@@ -478,15 +479,23 @@ func begin_decor() -> void:
 	editor.begin_edit()
 	var index := 0
 	for key in RoomEditor.ROOMS[scene_mode]:
-		var owned := int(GameState.furniture.get(key, 0)) > 0
+		var owned := int(GameState.furniture_counts.get(key, 0)) > 0
 		var action := top_hud.button(tray, key, Rect2(13 + index*226, 5, 218, 184), editor.select_item.bind(key))
 		action.disabled = not owned
 		var sprite := top_hud.image(action, load("res://assets/ui/room_furniture/%s.png" % key), Rect2(39, 0, 140, 140))
 		sprite.self_modulate = Color.WHITE if owned else Color("77716b80")
-		var label := str(CommonActions.NAMES[key]) + ("" if owned else " · 未拥有")
-		top_hud.text(action, label, Rect2(0, 136, 218, 38), 22)
+		top_hud.text(action, "", Rect2(0, 136, 218, 38), 22).name = "Count"
+		_update_tray_count(key)
 		index += 1
 	show_notice("点选家具后拖动，绿色格子可以摆放")
+
+func _update_tray_count(key: String) -> void:
+	var label := _tools.get_node("Tray/%s/Count" % key) as Label
+	var left := editor.remaining(key)
+	var state := "未拥有"
+	if int(GameState.furniture_counts.get(key, 0)) > 0:
+		state = "可放 %d" % left if left else "已摆完"
+	label.text = "%s · %s" % [CommonActions.NAMES[key], state]
 
 func _end_decor(save: bool) -> void:
 	if editor.active_drag():
@@ -502,7 +511,7 @@ func _end_decor(save: bool) -> void:
 	show_notice("已保存布局" if save else "已取消本次调整")
 
 func _center_item(center: Vector2) -> void:
-	art_scene.position.x = PORTRAIT_VIEWPORT.x * .5 - center.x * art_zoom
+	art_scene.position = PORTRAIT_VIEWPORT * .5 - center * art_zoom
 	_clamp_scene()
 
 func _reset_input() -> void:
