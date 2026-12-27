@@ -27,6 +27,8 @@ var _switch: Button
 var _room := ""
 var _level: Label
 var _money: Label
+var _attraction: Label
+var _attraction_plate: Panel
 var _xp: Panel
 var _folds := {}
 var _action_info: Label
@@ -140,10 +142,16 @@ func _build_top() -> void:
 	image(_switch, null, Rect2(14, 12, 70, 70)).name = "Destination"
 	text(_switch, "", Rect2(81, 15, 90, 62), 27, INK).name = "Go"
 	image(_switch, Flat.icon("arrow"), Rect2(162, 20, 54, 54))
-	plate(self, Rect2(513, 31, 187, 70), PAPER, 35)
+	# Keep the balance and the cafe's key attraction metric together in the
+	# upper-right corner.  The second line stays inside the top safe area so it
+	# does not compete with the right-side scene shortcuts below.
+	plate(self, Rect2(513, 19, 187, 107), PAPER, 35)
 	image(self, Flat.icon("coin"), Rect2(513, 33, 66, 66))
-	_money = text(self, "", Rect2(577, 32, 109, 66), 29, INK)
+	_money = text(self, "", Rect2(577, 27, 109, 42), 27, INK)
 	_money.name = "CoinValue"
+	_attraction_plate = plate(self, Rect2(577, 73, 113, 31), "d9efe5", 15)
+	_attraction = text(self, "", Rect2(579, 72, 109, 32), 18, INK)
+	_attraction.name = "CafeTotalAttraction"
 
 func _build_bottom() -> void:
 	image(self, PAPER_STRIP, Rect2(0, 1120, 720, 160))
@@ -215,13 +223,22 @@ func _fit_number(label: Label, value: String, maximum: int) -> void:
 func update_income() -> void:
 	_fit_number(_action_info, "%d 金币" % GameState.cafe_pending, 22)
 
-func refresh(room: String, care: int, free_market: bool, reward: bool, notices: Dictionary) -> void:
+func refresh(room: String, care: int, free_market: bool, reward: bool, notices: Dictionary,
+		total_attraction: float = 0.0) -> void:
 	if _room != room:
 		_room = room
 		_switch.get_node("Destination").texture = Flat.icon("to_house" if room == "cafe" else "to_cafe")
 		_switch.get_node("Go").text = "去猫舍" if room == "cafe" else "去猫咖"
 		_update_sides()
 	_fit_number(_money, str(GameState.coins), 29)
+	if room == "cafe":
+		var attraction_text := String.num(total_attraction, 2).trim_suffix(".0")
+		_fit_number(_attraction, "吸引力 %s" % attraction_text, 18)
+		_attraction.visible = true
+		_attraction_plate.visible = true
+	else:
+		_attraction.visible = false
+		_attraction_plate.visible = false
 	_fit_number(_level, "Lv.%d" % (1 + floori(GameState.reputation / 25.0)), 26)
 	_xp.size.x = 80 * (GameState.reputation % 25) / 25.0
 	_xp.visible = _xp.size.x > 0

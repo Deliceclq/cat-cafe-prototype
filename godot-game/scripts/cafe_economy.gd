@@ -5,6 +5,8 @@ const MAX_LEVEL := 10
 const COSTS := [100, 180, 300, 460, 680, 960, 1320, 1800, 2400]
 const ATTRACT := {"普通": 10, "良好": 16, "稀有": 25, "臻品": 38, "传说": 55}
 const FEES := {"普通": 4, "良好": 6, "稀有": 9, "臻品": 13, "传说": 18}
+const ATTRACT_VARIANCE := {1: 0.08, 2: 0.10, 3: 0.12}
+const SELL_BASE := {"普通": 140, "良好": 260, "稀有": 480, "臻品": 820, "传说": 1320}
 
 static func level(cat: Dictionary) -> int:
 	return clampi(int(cat.get("level", 1)), 1, MAX_LEVEL)
@@ -16,14 +18,73 @@ static func upgrade_cost(cat: Dictionary) -> int:
 static func _tier_bonus(cat: Dictionary) -> int:
 	return 10 * (clampi(int(cat.get("tier", 1)), 1, 3) - 1)
 
+static func _initial_roll(cat: Dictionary) -> float:
+	# New cats store this value so their individual score stays stable after
+	# reloads. Legacy cats without it keep the midpoint until they are saved.
+	if cat.has("attraction_roll"):
+		return clampf(float(cat.get("attraction_roll", 1.0)), 0.8, 1.2)
+	return 1.0
+
+static func attraction_range(cat: Dictionary) -> Array[float]:
+	if cat.is_empty():
+		return [0.0, 0.0]
+	var base := float(ATTRACT.get(cat.get("quality", "普通"), 10))
+	var tier := clampi(int(cat.get("tier", 1)), 1, 3)
+	var spread := float(ATTRACT_VARIANCE.get(tier, 0.08))
+	return [snapped(base * (1.0 - spread), 0.01), snapped(base * (1.0 + spread), 0.01)]
+
+static func attraction_range_text(cat: Dictionary) -> String:
+	var values := attraction_range(cat)
+	return "%s ～ %s" % [String.num(values[0], 2).trim_suffix(".0"), String.num(values[1], 2).trim_suffix(".0")]
+
+static func sell_price(cat: Dictionary) -> int:
+	if cat.is_empty():
+		return 0
+	var base := int(SELL_BASE.get(cat.get("quality", "普通"), 140))
+	base += 80 * (clampi(int(cat.get("tier", 1)), 1, 3) - 1)
+	# Upgrades are refundable at a 50% discount so replacing a trained cat
+	# remains useful without creating an infinite coin loop.
+	return maxi(1, roundi(base * 0.6 + int(cat.get("upgrade_spent", 0)) * 0.5))
+
+static func _trait_list(cat: Dictionary) -> Array:
+	var result: Array = []
+	var raw = cat.get("traits", [])
+	if raw is Array:
+		for item in raw:
+			var tag := String(item)
+			if not tag.is_empty() and not result.has(tag):
+				result.append(tag)
+	var legacy := String(cat.get("trait", ""))
+	if not legacy.is_empty() and not result.has(legacy):
+		result.push_front(legacy)
+	return result
+
+static func _trait_rank(cat: Dictionary, tag: String) -> int:
+	var ranks = cat.get("trait_ranks", {})
+	if ranks is Dictionary and ranks.has(tag):
+		return clampi(int(ranks[tag]), 1, 5)
+	return 1
+
+static func _trait_bonus(cat: Dictionary, tag: String) -> int:
+	# Values are percentage points at rank 5. Lower quality tags scale down.
+	var maximum: int = {"擅长猫咖": 15, "活泼": 5, "聪明": 4, "亲人": 3, "爱撒娇": 3,
+		"擅长派遣": 3, "擅长繁育": 2, "好喂养": 1, "爱干净": 1,
+		"安静": 1, "独立": 1, "贪吃": 0}.get(tag, 0)
+	return roundi(float(maximum) * _trait_rank(cat, tag) / 5.0)
+
+static func _trait_total(cat: Dictionary, tags: Array) -> int:
+	var total := 0
+	for tag in tags:
+		total += _trait_bonus(cat, String(tag))
+	return total
+
 static func attraction(cat: Dictionary, extra_levels: int = 0) -> float:
 	if cat.is_empty():
 		return 0.0
-	var base := int(ATTRACT.get(cat.get("quality", "普通"), 10))
+	var base := float(ATTRACT.get(cat.get("quality", "普通"), 10)) * _initial_roll(cat)
 	var rank := clampi(level(cat) + extra_levels, 1, MAX_LEVEL)
 	var boost := 100 + _tier_bonus(cat) + 2 * (rank - 1)
-	if cat.get("trait", "") == "擅长猫咖":
-		boost += 15
+	boost += _trait_total(cat, _trait_list(cat))
 	var health := 0.8 if int(cat.get("health", 100)) < 50 else 1.0
 	return roundi(base * boost * health) / 100.0
 
@@ -35,7 +96,11 @@ static func interaction_fee(cat: Dictionary) -> int:
 		return 0
 	var base := int(FEES.get(cat.get("quality", "普通"), 4))
 	var boost := 100 + _tier_bonus(cat) + 10 * floori(clampf(float(cat.get("bond", 0)), 0, 100) / 20)
-	match cat.get("trait", ""):
-		"亲人": boost += 5
-		"擅长猫咖": boost += 15
+	var tags := _trait_list(cat)
+	if tags.has("亲人"):
+		boost += 5 + _trait_bonus(cat, "亲人")
+	if tags.has("爱撒娇"):
+		boost += _trait_bonus(cat, "爱撒娇")
+	if tags.has("擅长猫咖"):
+		boost += 15 + _trait_bonus(cat, "擅长猫咖")
 	return roundi(base * boost / 100.0)

@@ -175,24 +175,11 @@ func _run() -> void:
 		"Preview the selected cat's next attraction before spending")
 	var balance := GameState.coins
 	_check(selected.level == 1, "Feeding and play do not upgrade a cat")
-	if not await _press(profile.find_child("UpgradeCat", true, false), "Review the cost before upgrading"):
-		return
-	if not await _press(profile.find_child("CancelUpgrade", true, false), "Cancel the upgrade"):
-		return
-	_check(GameState.coins == balance and selected.level == 1, "Cancel preserves coins and level")
-	if not await _press(profile.find_child("UpgradeCat", true, false), "Open the upgrade confirmation again"):
-		return
-	await _swipe(Vector2(318, 658), Vector2(113, 12))
-	_check(profile.find_child("ConfirmUpgrade", true, false) == null and GameState.coins == balance,
-		"Switching cats cancels the pending confirmation")
-	await _swipe(portrait.get_global_rect().get_center(), Vector2(-110, -10))
-	if not await _press(profile.find_child("UpgradeCat", true, false), "Select the original cat for upgrade"):
-		return
-	if not await _press(profile.find_child("ConfirmUpgrade", true, false), "Confirm this cat's upgrade"):
+	if not await _press(profile.find_child("UpgradeCat", true, false), "Upgrade this cat immediately"):
 		return
 	_check(GameState.coins == 0 and selected.level == 2 and GameState.get_cat(43).level == 1
 		and profile.find_child("CatLevel", true, false).text == "Lv.2",
-		"Charge the displayed price once and level only the selected cat")
+		"Charge the displayed price once without a second confirmation")
 	_check_attraction(profile, selected)
 	_check(CafeEconomy.attraction_text(selected) == next_value, "Match the preview after a fractional attraction gain")
 	if not await _press(profile.find_child("UpgradeCat", true, false), "Try to upgrade with an empty wallet"):
@@ -334,12 +321,18 @@ func _expanded_breeds(main) -> void:
 		for offer in GameState.market_cats:
 			offered.append(offer.breed)
 			seen[offer.breed] = true
-		_check(offered.size() == 6 and offered.all(func(b): return offered.count(b) == 1 and not previous.has(b)),
-			"Six different breeds per batch without repeating the previous batch")
+		_check(offered.size() == 6 and offered.all(func(b): return GameState.breed_tier(b) <= GameState.house_level),
+			"Six market offers stay within the cattery's unlocked tier")
 		_check(GameState.market_cats.all(func(offer): return offer.tier == 1), "Market tiers respect a level-one cattery")
 		previous = offered
-	_check(seen.size() == 13 and GameState.BREEDS.all(func(b): return seen.has(b)),
-		"The first three batches cover all thirteen breeds")
+	_check(seen.size() <= 6 and seen.keys().all(func(b): return GameState.breed_tier(b) == 1),
+		"Level-one market only offers canonical tier-one breeds")
+	GameState.house_level = 3
+	GameState.refresh_market(true)
+	_check(GameState.market_cats.any(func(offer): return offer.tier == 3),
+		"Level-three market can offer canonical tier-three breeds")
+	_check(GameState.market_cats.all(func(offer): return offer.tier == GameState.breed_tier(offer.breed)),
+		"Market offer tier always matches its breed")
 	_check(GameState.coins == 700, "One free refresh followed by 100 and 200 coins")
 	var rescue := main.feature_actions.get_child(2) as Button
 	if not await _press(rescue, "Adopt the day's stray after refreshing the market"):
@@ -366,6 +359,15 @@ func _expanded_breeds(main) -> void:
 		"A kitten inherits a parent's breed")
 	main.open_action("album")
 	await _settle()
-	var grid := main.feature_actions.get_child(0) as GridContainer
-	_check(grid != null and grid.get_child_count() == 13 and main.feature_body.text.contains("2 / 13"),
+	var tier_headers := []
+	var grids := []
+	for child in main.feature_actions.get_children():
+		if child is Label and child.text.contains("阶猫咪"):
+			tier_headers.append(child.text)
+		if child is GridContainer:
+			grids.append(child)
+	_check(tier_headers.size() == 3 and tier_headers[0].begins_with("1 阶") and tier_headers[1].begins_with("2 阶")
+		and tier_headers[2].begins_with("3 阶") and grids.size() == 3,
+		"The album groups breeds into ordered tier sections")
+	_check(main.feature_body.text.contains("2 / 13"),
 		"The album shows thirteen breeds and counts each owned breed only once")

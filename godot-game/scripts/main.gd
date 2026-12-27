@@ -230,7 +230,8 @@ func refresh_ui() -> void:
 	room_cats.visible = not _editing
 	if not _editing:
 		room_cats.refresh(scene_mode, editor.furnishings())
-	top_hud.refresh(scene_mode, house_actions.care_count(), house_actions.market_free(), common_actions.task_ready(), _notices)
+	var total_attraction := cafe_service.total_attraction() if scene_mode == "cafe" else 0.0
+	top_hud.refresh(scene_mode, house_actions.care_count(), house_actions.market_free(), common_actions.task_ready(), _notices, total_attraction)
 	if is_instance_valid(cat_roster) and cat_roster.visible:
 		cat_roster.refresh()
 

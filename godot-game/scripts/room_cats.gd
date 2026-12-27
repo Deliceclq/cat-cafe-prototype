@@ -90,7 +90,7 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 			cat.pause = 1.0 + fmod(index * 1.31, 2.8)
 			if room == "house":
 				cat.resting = _next_rest(cat)
-				cat.pause = 2.1 + fmod(index * 1.31, 2.8)
+				cat.pause = 3.6 + fmod(index * 1.31, 2.8)
 				cat.phase = 0.0
 			cat.turn = id * 2
 			cat.first_walk = index == 0 and room == "cafe"
@@ -204,7 +204,7 @@ func _wander(cat: Dictionary, dt: float) -> void:
 		if cat.route.is_empty():
 			cat.turn += 1
 			cat.resting = _next_rest(cat)
-			cat.pause = _rng.randf_range(2.25, 3.7)
+			cat.pause = _rng.randf_range(3.8, 5.6)
 		return
 	cat.pause -= dt
 	if cat.pause <= 0:

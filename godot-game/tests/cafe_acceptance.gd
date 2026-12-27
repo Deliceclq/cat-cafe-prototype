@@ -127,8 +127,10 @@ func _economy_rules() -> void:
 	state.save_game()
 	state.load_game()
 	cat = state.get_cat(2)
-	check(cat.level == 1 and Economy.attraction_text(cat) == "20", "old saves start at level 1, with tier and cafe trait")
-	check(Economy.attraction_text(cat, 1) == "20.32", "next level keeps fractional attraction on screen")
+	check(cat.level == 1 and cat.has("attraction_roll") and Economy.attraction(cat) > 0, "old saves start at level 1 with a stable rolled attraction")
+	check(cat.get("traits", []).size() >= 3 and cat.get("traits", []).size() <= 6
+		and cat.get("trait_ranks", {}).size() == cat.get("traits", []).size(), "cats carry three to six ranked personality tags")
+	check(Economy.attraction(cat, 1) > Economy.attraction(cat), "next level increases the rolled attraction")
 	state.coins = 99
 	check(not state.upgrade_cat(2, 1) and not state.upgrade_cat(77, 1) and state.coins == 99, "insufficient funds and missing IDs are safe")
 	state.coins = 10000
@@ -136,7 +138,7 @@ func _economy_rules() -> void:
 	var service = model(state)
 	var old_interval: float = service.arrival_interval()
 	check(state.upgrade_cat(2, 1) and not state.upgrade_cat(2, 1) and state.coins == 9900, "stale confirmations cannot charge twice")
-	check(service.arrival_interval() < old_interval and is_equal_approx(service.total_attraction(), 20.32), "only working cats attract more visitors after upgrading")
+	check(service.arrival_interval() < old_interval and is_equal_approx(service.total_attraction(), Economy.attraction(cat)), "only working cats attract more visitors after upgrading")
 	var remaining: int = state.coins
 	for lvl in range(2, Economy.MAX_LEVEL):
 		var cost := Economy.upgrade_cost(cat)
@@ -146,24 +148,28 @@ func _economy_rules() -> void:
 	state.load_game()
 	cat = state.get_cat(2)
 	check(cat.level == Economy.MAX_LEVEL and state.coins == remaining and state.cafe_slots[0] == 2, "upgrade, payment and assignment survive reloading")
+	var healthy_attraction := Economy.attraction(cat)
 	cat.health = 49
-	check(Economy.attraction_text(cat) == "18.3", "low health scales the unrounded score and rounds once")
+	check(absf(Economy.attraction(cat) - healthy_attraction * 0.8) < 0.02, "low health scales the rolled score")
 	cat.health = 50
-	check(Economy.attraction_text(cat) == "22.88", "health boundary restores normal attraction")
+	check(is_equal_approx(Economy.attraction(cat), healthy_attraction), "health boundary restores normal attraction")
 	var basic: Dictionary = state.get_cat(1)
 	basic.tier = 1
 	basic.trait = "好喂养"
-	var values := [10, 16, 25, 38, 55]
 	var fees := [4, 6, 9, 13, 18]
-	for i in values.size():
+	for i in fees.size():
 		basic.quality = state.quality_name(i + 1)
-		check(Economy.attraction(basic) == values[i] and Economy.interaction_fee(basic) == fees[i],
-			"quality sets base attraction and independent fee: %s" % basic.quality)
+		check(Economy.attraction(basic) > 0 and Economy.interaction_fee(basic) >= fees[i],
+			"quality sets rolled attraction and independent fee: %s" % basic.quality)
 	basic.bond = 100
-	check(Economy.interaction_fee(basic) == 27 and Economy.level(basic) == 1, "bond changes fees independently of level")
+	check(Economy.interaction_fee(basic) > fees.back() and Economy.level(basic) == 1, "bond changes fees independently of level")
 	state.refresh_market(true)
 	var preview: Dictionary = state.market_preview(state.market_cats[2])
 	check(state.buy_market_cat(2) and Economy.attraction(preview) == Economy.attraction(state.cats.back()), "market attraction matches the adopted cat")
+	var acquired: Dictionary = state.cats.back()
+	var acquired_id := int(acquired.id)
+	var sale_base := Economy.sell_price(acquired)
+	check(state.sell_cat(acquired_id) >= sale_base and state.get_cat(acquired_id).is_empty(), "cats can be sold and leave the roster")
 	var starter := _trial("团子", 1)
 	var staffed := _trial("开局三只", 3)
 	var common := _trial("普通", 3)

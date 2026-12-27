@@ -83,6 +83,9 @@ var _record: Button
 var _arrows: Array[Button] = []
 var _list: Control
 var _capacity: Label
+var _header_attraction: Label
+var _sell_button: Button
+var _sell_label: Label
 var _indicator: Control
 var _marker: Panel
 var _shelf: Control
@@ -98,7 +101,6 @@ var _toys: Label
 var _empty: Label
 var _profile: Control
 var _current := -1
-var _confirm_level := 0
 var _detail: Control
 var _stats: Control
 var _extra: Control
@@ -205,6 +207,9 @@ func _build_header() -> void:
 	_plate(_profile, Rect2(240, 221, 240, 240), "ffefcd", 120)
 	var title := _text(_profile, "猫咪档案", Rect2(226, 96, 268, 76), 46)
 	title.add_theme_font_override("font", _display)
+	_sell_button = _button(_profile, "SellCat", Rect2(526, 168, 132, 58), _sell_current)
+	_plate(_sell_button, Rect2(0, 0, 132, 58), "f3c7b6", 29)
+	_sell_label = _text(_sell_button, "出售", Rect2(4, 0, 124, 58), 22, "7d3429")
 	for pane in [_list, _profile]:
 		var key := "BackToList" if pane == _profile else "CloseRoster"
 		var back := _button(pane, key, Rect2(52, 89, 96, 96) if pane == _profile else Rect2(13, 20, 96, 96), _back)
@@ -214,6 +219,11 @@ func _build_header() -> void:
 	_put(_list, HeaderArt.new(), Rect2(0, 0, 720, 106))
 	var caption := _text(_list, "我的猫咪", Rect2(238, 23, 244, 76), 45)
 	caption.add_theme_font_override("font", _display)
+	# Keep the selected cat's attraction in the title area. It is the key
+	# management value and should remain visible before opening the profile.
+	_plate(_list, Rect2(255, 101, 210, 42), "d9efe5", 21)
+	_header_attraction = _text(_list, "吸引力  —", Rect2(260, 101, 200, 42), 21, "28594b")
+	_header_attraction.name = "HeaderAttraction"
 	_icon(_list, "cat_head", 569, 65, 48)
 	_capacity = _text(_list, "", Rect2(591, 37, 111, 56), 27)
 	for direction in [-1, 1]:
@@ -291,7 +301,6 @@ func show_list() -> void:
 
 func _show_page(viewing: bool) -> void:
 	_cancel_gesture()
-	_confirm_level = 0
 	_profile.visible = viewing
 	_list.visible = not viewing
 	_feedback.hide()
@@ -325,7 +334,6 @@ func _select_cat(id: int) -> void:
 	if cat.is_empty():
 		return
 	_current = id
-	_confirm_level = 0
 	_feedback.hide()
 	refresh()
 	_reveal_selected()
@@ -472,6 +480,10 @@ func refresh() -> void:
 	var cats := GameState.cats
 	var count := cats.size()
 	_capacity.text = "%d / %d" % [count, 4 + GameState.house_level]
+	if count > 0 and not GameState.get_cat(_current).is_empty():
+		_header_attraction.text = "吸引力  %s" % CafeEconomy.attraction_text(GameState.get_cat(_current))
+	else:
+		_header_attraction.text = "吸引力  —"
 	_stock.text = "猫粮   %d 份" % GameState.food_stock
 	_toys.text = "玩具   %d 次" % GameState.toy_uses
 	_empty.visible = count == 0
@@ -500,9 +512,10 @@ func refresh() -> void:
 			_snapshot[i] = fields
 		if current:
 			var details := fields + [cat.tier, cat.quality, cat.trait, cat.satiety, cat.health,
-				cat.mood, cat.bond, _profile.visible, GameState.food_stock, GameState.toy_uses, CafeEconomy.level(cat)]
+				cat.mood, cat.bond, cat.get("traits", []), cat.get("trait_ranks", {}), cat.get("attraction_roll", 1.0),
+				cat.get("upgrade_spent", 0), _profile.visible, GameState.food_stock, GameState.toy_uses, CafeEconomy.level(cat)]
 			if _profile.visible:
-				details.append_array([_confirm_level, GameState.coins])
+				details.append_array([GameState.coins])
 			if _detail.get_meta("fields", []) != details:
 				_draw_selected(cat, states)
 				_detail.set_meta("fields", details)
@@ -581,7 +594,13 @@ func _draw_meta(cat: Dictionary, state: Array) -> void:
 	if _profile.visible:
 		var badge := Rect2(x + 18, y - 23, badge_width - 18, 46)
 		_plate(_stats, badge, "d9efe5", 23)
-		_text(_stats, "猫咖吸引力  %s" % CafeEconomy.attraction_text(cat), badge, 25, "28594b").name = "CafeAttraction"
+		var attraction := _text(_stats, "猫咖吸引力  %s" % CafeEconomy.attraction_text(cat), badge, 25, "28594b")
+		attraction.name = "CafeAttraction"
+		attraction.mouse_filter = Control.MOUSE_FILTER_STOP
+		attraction.tooltip_text = "初始吸引力范围：%s" % CafeEconomy.attraction_range_text(cat)
+		attraction.gui_input.connect(func(event: InputEvent) -> void:
+			if (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT) or (event is InputEventScreenTouch and event.pressed):
+				_tell("同品质同品阶初始范围：%s" % CafeEconomy.attraction_range_text(cat)))
 	else:
 		_icon(_stats, state[0], x + 31, y, 37)
 		_text(_stats, state[1], Rect2(x + 55, y - 20, badge_width - 54, 40), 23, state[2])
@@ -589,8 +608,20 @@ func _draw_meta(cat: Dictionary, state: Array) -> void:
 func _draw_extra(cat: Dictionary, states: Array) -> void:
 	_clear(_extra)
 	_plate(_extra, Rect2(65, 0, 590, 128), "f7f0e1", 35)
-	_text(_extra, str(cat.trait), Rect2(100, 6, 520, 58), 28)
-	var half := minf(244, UI.font().get_string_size(str(cat.trait), HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x / 2)
+	var tags: Array = cat.get("traits", [cat.get("trait", "亲人")])
+	var tag_parts := PackedStringArray()
+	var ranks: Dictionary = cat.get("trait_ranks", {})
+	for item in tags:
+		var tag := String(item)
+		var rank := clampi(int(ranks.get(tag, 1)), 1, 5)
+		tag_parts.append("%s %s" % [tag, "★".repeat(rank)])
+	var tag_text := "  ·  ".join(tag_parts)
+	var tag_label := _text(_extra, tag_text, Rect2(76, 2, 568, 66), 18)
+	tag_label.name = "PersonalityTags"
+	tag_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tag_label.clip_text = false
+	tag_label.add_theme_constant_override("line_spacing", 0)
+	var half := minf(244, UI.font().get_string_size(tag_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 23).x / 2)
 	_icon(_extra, "leaf", 360 - half - 34, 36, 43).flip_h = true
 	_icon(_extra, "leaf", 360 + half + 34, 36, 43)
 	for i in states.size():
@@ -604,9 +635,24 @@ func _draw_extra(cat: Dictionary, states: Array) -> void:
 	_icon(_extra, "wand", 394, 564, 53)
 	_text(_extra, "玩具剩余  %d 次" % GameState.toy_uses, Rect2(431, 536, 214, 56), 24)
 
+func _sell_current() -> void:
+	var cat := GameState.get_cat(_current)
+	if cat.is_empty():
+		return
+	var price := GameState.sell_cat(_current)
+	if price <= 0:
+		_tell("当前猫咪正在繁育、治疗或派遣中，暂时不能出售")
+		return
+	_tell("已出售 %s，获得 %d 金币" % [cat.name, price])
+	_current = -1 if GameState.cats.is_empty() else int(GameState.cats[0].id)
+	_show_page(false)
+	care_changed.emit()
+
 func _draw_upgrade(cat: Dictionary) -> void:
 	var level := CafeEconomy.level(cat)
 	var cost := CafeEconomy.upgrade_cost(cat)
+	if _sell_label:
+		_sell_label.text = "出售  %d" % CafeEconomy.sell_price(cat)
 	_plate(_extra, Rect2(65, 416, 590, 108), "f7f0e1", 32)
 	_text(_extra, "Lv.%d" % level, Rect2(80, 425, 100, 43), 29).name = "CatLevel"
 	_icon(_extra, "coin", 207, 446, 37)
@@ -616,37 +662,13 @@ func _draw_upgrade(cat: Dictionary) -> void:
 		_text(_extra, "已满级", Rect2(380, 432, 257, 76), 28, "28594b").name = "MaxLevel"
 		return
 	_text(_extra, "下级吸引力  %s" % CafeEconomy.attraction_text(cat, 1), Rect2(76, 467, 294, 43), 24, "28594b").name = "NextAttraction"
-	if _confirm_level == level:
-		var cancel := _button(_extra, "CancelUpgrade", Rect2(369, 432, 93, 76), _cancel_upgrade)
-		_plate(cancel, Rect2(0, 0, 93, 76), UI.PAPER, 32)
-		_text(cancel, "取消", Rect2(0, 0, 93, 76), 23)
-		var confirm := _button(_extra, "ConfirmUpgrade", Rect2(470, 429, 170, 82), _upgrade.bind(int(cat.id), level))
-		_plate(confirm, Rect2(0, 0, 170, 82), UI.YELLOW, 32)
-		_text(confirm, "确认升级\n%d 金币" % cost, Rect2(1, 1, 168, 80), 22)
-		return
-	var upgrade := _button(_extra, "UpgradeCat", Rect2(380, 432, 257, 76), _preview_upgrade.bind(int(cat.id), level))
+	var upgrade := _button(_extra, "UpgradeCat", Rect2(380, 432, 257, 76), _upgrade.bind(int(cat.id), level))
 	_plate(upgrade, Rect2(0, 0, 257, 76), UI.YELLOW if GameState.coins >= cost else "e7dfcf", 38)
 	_text(upgrade, "升级  ·  %d 金币" % cost, Rect2(4, 4, 249, 68), 25)
 
-func _preview_upgrade(id: int, level: int) -> void:
-	var cat := GameState.get_cat(id)
-	if cat.is_empty() or not _profile.visible or _current != id or CafeEconomy.level(cat) != level:
-		return
-	var missing := CafeEconomy.upgrade_cost(cat) - GameState.coins
-	if missing > 0:
-		_tell("金币不足，还差 %d 金币" % missing)
-		return
-	_confirm_level = level
-	refresh()
-
-func _cancel_upgrade() -> void:
-	_confirm_level = 0
-	refresh()
-
 func _upgrade(id: int, level: int) -> void:
-	if not _profile.visible or _current != id or _confirm_level != level:
+	if not _profile.visible or _current != id:
 		return
-	_confirm_level = 0
 	var cat := GameState.get_cat(id)
 	if cat.is_empty() or CafeEconomy.level(cat) != level:
 		return

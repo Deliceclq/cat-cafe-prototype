@@ -191,8 +191,11 @@ func _market() -> void:
 	_ui.add_feature_button("今日刷新次数已用完" if count >= 10 else label, _refresh_offers.bind(free), count >= 10, "arrow", Flat.YELLOW)
 	var today := Time.get_date_string_from_system()
 	if GameState.tasks.get("stray_day", "") != today:
-		var pick := posmod(today.hash(), GameState.BREEDS.size())
-		var stray := [RESCUE_NAMES[pick], GameState.BREEDS[pick]]
+		var available_breeds: Array = GameState.BREEDS.filter(func(item: String) -> bool: return GameState.breed_tier(item) <= clampi(GameState.house_level, 1, 3))
+		if available_breeds.is_empty():
+			available_breeds = [GameState.BREEDS[0]]
+		var pick := posmod(today.hash(), available_breeds.size())
+		var stray := [RESCUE_NAMES[pick % RESCUE_NAMES.size()], available_breeds[pick]]
 		_ui.panel_line("流浪猫救助  ·  领养后记得喂食和陪玩")
 		var rescue := _rescue_cat(0, stray)
 		_ui.add_feature_button("免费领养   ·   %s   ·   %s\nLv.1   ·   吸引力 %s" % [stray[0], stray[1], Economy.attraction_text(rescue)],
@@ -227,6 +230,7 @@ func _purchase(offer: Dictionary) -> void:
 
 func _rescue_cat(id: int, stray: Array) -> Dictionary:
 	var cat := GameState.make_cat(id, stray[0], stray[1], "普通", 1, "亲人")
+	GameState.normalize_cat_tier(cat)
 	cat.health = 45
 	cat.satiety = 25
 	cat.mood = 30

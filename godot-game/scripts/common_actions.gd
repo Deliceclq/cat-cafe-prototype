@@ -76,39 +76,52 @@ func _album() -> void:
 		var coat := _coat(cat.breed)
 		if not coat.is_empty():
 			counts[coat] = int(counts.get(coat, 0)) + 1
-	_ui.panel_start("album", "猫咪图鉴", "已点亮 %d / %d    ·    迎接新伙伴，点亮剪影" % [counts.size(), GameState.BREEDS.size()])
-	var grid := GridContainer.new()
-	grid.columns = 3
-	grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	grid.add_theme_constant_override("h_separation", 18)
-	grid.add_theme_constant_override("v_separation", 14)
-	_ui.feature_actions.add_child(grid)
-	for breed in GameState.BREEDS:
-		var coat := _coat(breed)
-		var total := int(counts.get(coat, 0))
-		var card := VBoxContainer.new()
-		grid.add_child(card)
-		var portrait := Control.new()
-		portrait.custom_minimum_size = Vector2(148, 150)
-		portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		card.add_child(portrait)
-		var plate := Panel.new()
-		plate.add_theme_stylebox_override("panel", Flat.box("ffebad" if total else "ece5d8", 75))
-		_ui.top_hud.place(portrait, plate, Rect2(1, 2, 146, 146))
-		var texture := AtlasTexture.new()
-		texture.atlas = Roster.SHEET
-		texture.region = Roster.REGIONS[coat]
-		texture.filter_clip = true
-		var image: TextureRect = _ui.top_hud.image(portrait, texture, Rect2(15, 11, 118, 120))
-		if not total:
-			image.self_modulate = Color.BLACK
-		var label := Label.new()
-		label.text = "%s  ×%d" % [breed, total] if total else "%s  未解锁" % breed
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		label.add_theme_font_override("font", Flat.font())
-		label.add_theme_color_override("font_color", Color(Flat.INK if total else Flat.MUTED))
-		label.add_theme_font_size_override("font_size", 20)
-		card.add_child(label)
+	_ui.panel_start("album", "猫咪图鉴", "已点亮 %d / %d    ·    按品阶查看血统" % [counts.size(), GameState.BREEDS.size()])
+	# Keep each tier in its own section so progression is immediately readable.
+	for tier in [1, 2, 3]:
+		var tier_breeds: Array = GameState.BREEDS.filter(func(item: String) -> bool:
+			return GameState.breed_tier(item) == tier)
+		if tier_breeds.is_empty():
+			continue
+		var heading := Label.new()
+		heading.text = "%d 阶猫咪   ·   %s" % [tier, ["常见血统", "稀有花色", "特殊品种"][tier - 1]]
+		heading.add_theme_font_override("font", Flat.font())
+		heading.add_theme_color_override("font_color", Color(Flat.INK))
+		heading.add_theme_font_size_override("font_size", 27)
+		heading.custom_minimum_size = Vector2(0, 42)
+		_ui.feature_actions.add_child(heading)
+		var grid := GridContainer.new()
+		grid.columns = 3
+		grid.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		grid.add_theme_constant_override("h_separation", 18)
+		grid.add_theme_constant_override("v_separation", 14)
+		_ui.feature_actions.add_child(grid)
+		for breed in tier_breeds:
+			var coat := _coat(breed)
+			var total := int(counts.get(coat, 0))
+			var card := VBoxContainer.new()
+			grid.add_child(card)
+			var portrait := Control.new()
+			portrait.custom_minimum_size = Vector2(148, 150)
+			portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			card.add_child(portrait)
+			var plate := Panel.new()
+			plate.add_theme_stylebox_override("panel", Flat.box("ffebad" if total else "ece5d8", 75))
+			_ui.top_hud.place(portrait, plate, Rect2(1, 2, 146, 146))
+			var texture := AtlasTexture.new()
+			texture.atlas = Roster.SHEET
+			texture.region = Roster.REGIONS[coat]
+			texture.filter_clip = true
+			var image: TextureRect = _ui.top_hud.image(portrait, texture, Rect2(15, 11, 118, 120))
+			if not total:
+				image.self_modulate = Color.BLACK
+			var label := Label.new()
+			label.text = "%s  ×%d" % [breed, total] if total else "%s  未解锁" % breed
+			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			label.add_theme_font_override("font", Flat.font())
+			label.add_theme_color_override("font_color", Color(Flat.INK if total else Flat.MUTED))
+			label.add_theme_font_size_override("font_size", 20)
+			card.add_child(label)
 
 func _events() -> void:
 	var pending := GameState.events.filter(func(item): return item.get("status") == "待处理")
