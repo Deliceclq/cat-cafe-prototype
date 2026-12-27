@@ -128,7 +128,7 @@ func _action_button(parent: Node, key: String, area: Rect2) -> Button:
 func _badge(node: Button, key: String, corner: Vector2) -> void:
 	var alert := text(node, "", Rect2(corner - Vector2(34, 0), Vector2(34, 31 if key == "market" else 34)), 18 if key == "market" else 19, "fffdf6")
 	alert.name = "Hint"
-	var fill := "387a69" if key in ["market", "shift"] else "e95740"
+	var fill := "387a69" if key in ["cats", "market", "shift"] else "e95740"
 	alert.add_theme_stylebox_override("normal", Flat.box(fill, 17, PAPER, 3))
 	alert.hide()
 	_hints[key] = alert
@@ -186,7 +186,7 @@ func _build_bottom() -> void:
 		item.custom_minimum_size = Vector2(180, 145)
 		image(item, Flat.icon(key), Rect2(41, 1, 98, 98)).name = "Icon"
 		text(item, LABELS[key], Rect2(4, 88, 172, 42), 25, INK)
-		if key in ["breed", "task"]:
+		if key in ["cats", "breed", "task"]:
 			_badge(item, key, Vector2(174, -10) if key == "breed" else Vector2(155, 5))
 
 func _build_quick(key: String, color: String) -> void:
@@ -272,6 +272,7 @@ func refresh(room: String, care: int, free_market: bool, reward: bool, notices: 
 		_fit_number(_care_info, "%d 只待照护" % care if care else "状态良好", 22)
 	var jobs := GameState.events.filter(func(e): return e.get("status") == "待处理").size()
 	_hint("event", str(jobs) if jobs else "")
+	_hint("cats", "" if GameState.care_wish().is_empty() else "心愿")
 	_hint("task", "领" if reward else "")
 	_hint("shift", "+" if GameState.cafe_slots.has(-1) else "")
 	_hint("market", "免费" if free_market else "")

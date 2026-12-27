@@ -287,6 +287,11 @@ func _care() -> void:
 	await _tap(main.feature_actions.find_child("CareFeedAll", true, false))
 	_check(GameState.food_stock == 0 and GameState.get_cat(1).satiety == 65, "Feed from today's care")
 	_check(not hint.visible and GameState.cafe_pending == 63, "Clear care badge and leave income untouched")
+	await _tap(main.feature_actions.find_child("CareFeedAll", true, false))
+	_check(main._page == "shop" and main.feature_actions.has_node("ShopGrid/Item_food")
+		and main.feature_actions.get_node("ShopGrid").get_child_count() == 2, "Empty food goes to the food filter only")
+	await _tap(main.feature_actions.get_node("ShopReturn"))
+	_check(main._page == "care" and GameState.food_stock == 0, "Return without placing an order")
 	await _close()
 	var original := GameState.cats.duplicate(true)
 	var toys := GameState.toy_uses
@@ -405,7 +410,7 @@ func _action(prefix: String) -> void:
 
 func _reminders() -> void:
 	GameState.add_event("常客来信", "邀请拍摄明信片", 45)
-	GameState.tasks.daily_feed = 5
+	GameState.tasks.daily_feed = 3
 	GameState.tasks.daily_letter = 0
 	GameState.room_cleanliness = 20
 	main.refresh_ui()
@@ -430,8 +435,9 @@ func _reminders() -> void:
 		and tasks.get_node("TaskTabs/TaskDaily/Ready").visible, "Show five daily objectives and the reward indicator")
 	await _tap(tasks.get_node("daily_feed/Claim_daily_feed"))
 	_check(GameState.coins == coins + 45 and GameState.food_stock == food + 3 and GameState.reputation == reputation + 1
-		and not buttons.task.get_node("Hint").visible and tasks.get_node("daily_feed/Claim_daily_feed").disabled,
-		"Claim three meals once and clear the daily reminder")
+		and buttons.task.get_node("Hint").visible == GameState.Tasks.ready(GameState.tasks, false)
+		and tasks.get_node("daily_feed/Claim_daily_feed").disabled,
+		"Claim three meals once and keep the reminder only for other available rewards")
 	await _tap(tasks.get_node("TaskTabs/TaskWeekly"))
 	_check(tasks.find_children("Claim_weekly_*", "Button", true, false).size() == 4
 		and tasks.get_node("weekly_collect/Claim_weekly_collect").disabled, "Open the four unfinished weekly goals")
@@ -460,9 +466,11 @@ func _reminders() -> void:
 	await _action("去商店补充治疗加速")
 	_check(main._page == "shop" and GameState.get_cat(1).treatment, "An empty stock sends players to the shop without ending treatment")
 	coins = GameState.coins
-	await _tap(main.feature_actions.get_node("BuyBoost_clinic"))
-	_check(GameState.treatment_boosts == 1 and GameState.coins == coins - GameState.BOOST_PRICES.clinic,
-		"Buy one treatment boost at the listed price")
+	await _tap(main.feature_actions.find_child("Buy_clinic", true, false))
+	_check(GameState.coins == coins and GameState.treatment_boosts == 0, "Inspect the boost before charging")
+	await _tap(main.feature_actions.get_node("ConfirmItem"))
+	_check(main._page == "clinic" and GameState.treatment_boosts == 1 and GameState.coins == coins - GameState.BOOST_PRICES.clinic,
+		"Buy one treatment boost at the listed price and return without spending the boost")
 	await _close()
 	await _open("clinic")
 	await _action("立即康复")
@@ -548,6 +556,19 @@ func _dispatch_rules() -> void:
 		state.cats.append(cat)
 	var lead := state.get_cat(1)
 	_check(state.Dispatch.quote(lead, 2).reward == 80, "No hidden bonus for a neutral cat")
+	var high := lead.duplicate(true)
+	high.tier = 10
+	_check(state.Dispatch.quote(high, 2).reward == 109 and state.Dispatch.extra_amount([high], 480) == 1,
+		"Tier scales the individual quote but does not grant an untrained cat extra items")
+	for level in range(1, 11):
+		lead.level = level
+		var amount := 1 + (level - 1) / 3
+		_check(state.Dispatch.extra_amount([high, lead], 480) == amount
+			and state.Dispatch.extra_amount([lead], 240) == mini(3, amount)
+			and state.Dispatch.extra_amount([lead], 120) == mini(2, amount)
+			and state.Dispatch.extra_amount([lead], 30) == 1 and state.Dispatch.extra_amount([lead], 5) == 1,
+			"The most trained cat boosts long-trip drops within each duration cap")
+	lead.level = 1
 	var multipliers := [1, 5, 18, 32, 56]
 	var lengths := [5, 30, 120, 240, 480]
 	for i in lengths.size():
@@ -611,6 +632,17 @@ func _dispatch_rules() -> void:
 	state.dispatches.append({"cat_id": 1, "line": 1, "finish": 0, "reward": 110})
 	_check(state.process_dispatches() == 110 and state.food_stock == 12 and state.toy_uses == 7,
 		"Legacy trips grant their original coins without bonus items")
+	state.get_cat(1).satiety = 100
+	_check(state.start_dispatch(1, 0, 480), "A level ten starter can lead a long trip")
+	var job: Dictionary = state.dispatches.front()
+	job.extra = "premium_food"
+	job.extra_amount = state.Dispatch.extra_amount([state.get_cat(1)], 480)
+	job.finish = 0
+	var stock := state.premium_food
+	state.save_game()
+	_check(state.load_game() and state.process_dispatches() > 0 and state.premium_food == stock + 4
+		and state.dispatch_history["0"].extra == "高级猫粮 ×4" and state.process_dispatches() == 0,
+		"Reload pays the sealed four-item drop once and shows the correct receipt")
 	state.free()
 	GameState.save_game()
 
@@ -655,9 +687,16 @@ func _cat_stride() -> void:
 	_check(variants.size() == GameState.BREEDS.size(), "All breeds have a distinct coat and tint combination")
 	_check(Roster.REGIONS.keys() == coats, "Use the same order for the portrait and animation sheets")
 	_check(Cat.STAND.get_size() == Cat.CELL * Vector2(10, ceili(coats.size()/2.0)), "Each coat has five standing frames")
-	_check(Cat.SHEETS.size() == 6, "Load all movement sheets")
+	_check(Cat.SHEETS.size() == 7, "Load all movement sheets")
 	for index in coats.size():
 		var start := index * Cat.FRAMES_PER_COAT
+		_check(Cat.pages_for(coats[index]) == [index / 2], "Load exactly one page per coat, including jumps")
+		for f in 6:
+			var t := (f + .5) / 6.0
+			var region := Cat.cell_for(index, "jump", t)
+			var page := Cat.sheet_for(index, "jump", t)
+			_check(Cat.SHEETS.find(page) * 100 + region.y * 10 + region.x == start + 44 + f
+				and page.get_height() >= (region.y + 1) * 184, "Jump frame fits the coat page")
 		var slots := []
 		for k in 8:
 			var t := (k + .5) / 8.0
@@ -811,6 +850,109 @@ func _living_rooms() -> void:
 	_check(_room_ids() == [1, 2, 3], "The off-duty cat rejoins the cattery")
 
 
+func _shop_bounds() -> Array:
+	return [main._frame.get_global_rect(), main.feature_panel.find_child("CloseFeature", true, false).get_global_rect()]
+
+
+func _shop() -> void:
+	main.switch_scene("cafe")
+	var coins := GameState.coins
+	var food := GameState.food_stock
+	var toys := GameState.toy_uses
+	var premium := GameState.premium_food
+	var boosts := GameState.breed_boosts
+	GameState.coins = 2000
+	if not await _open("shop"):
+		return
+	var actions: Control = main.feature_actions
+	var grid := actions.get_node("ShopGrid") as GridContainer
+	var bounds := _shop_bounds()
+	var filters: Rect2 = main.feature_tabs.get_node("ShopFilters").get_global_rect()
+	var first: Vector2 = grid.get_child(0).global_position
+	_check(grid.columns == 3 and grid.get_child_count() == 8 and grid.get_child(3).position.x == grid.get_child(0).position.x
+		and grid.get_child(3).position.y > grid.get_child(2).position.y, "Eight cattery products in three columns")
+	for item in grid.get_children():
+		var buy: Button = item.find_child("Buy_*", true, false)
+		_check(buy.text == "购买" and item.get_node("Art").texture != null and item.get_node("Price").text.is_valid_int()
+			and buy.position.y >= item.get_node("Price").get_rect().end.y and item.get_global_rect().encloses(buy.get_global_rect()),
+			"Art, unit price and independent purchase button fit on each card")
+	_check(main._scroll.get_global_rect().encloses(grid.get_child(5).get_global_rect()),
+		"Two complete rows visible at once")
+	await _drag(grid.get_child(4).get_node("Inspect").get_global_rect().get_center(), Vector2(0, -180))
+	await _settle()
+	_check(actions.has_node("ShopGrid") and main._scroll.scroll_vertical > 0 and GameState.coins == 2000,
+		"Dragging a product scrolls the list without activating its detail or buying")
+	_check(main.feature_tabs.get_node("ShopFilters").get_global_rect() == filters, "Keep filters pinned during a swipe")
+	main._scroll.scroll_vertical = 0
+	await _settle()
+	await _drag(grid.get_child(1).get_node("Buy_premium").get_global_rect().get_center(), Vector2(0, -146))
+	await _settle()
+	_check(main._scroll.scroll_vertical > 0 and actions.has_node("ShopGrid") and GameState.coins == 2000,
+		"Swiping from a purchase button also scrolls without opening the item")
+	main._scroll.scroll_vertical = 600
+	await _settle()
+	var offset: int = main._scroll.scroll_vertical
+	await _tap(actions.find_child("Buy_breed", true, false))
+	_check(_shop_bounds() == bounds and main.feature_tabs.get_child_count() == 0, "Keep the same sheet for a purchase preview")
+	await _tap(actions.get_node("BackToShop"))
+	_check(offset > 0 and main._scroll.scroll_vertical == offset and GameState.coins == 2000,
+		"Return to the same row after inspecting a product below the fold")
+	main._scroll.scroll_vertical = 0
+	await _settle()
+	await _tap(main.feature_tabs.find_child("Filter_food", true, false))
+	_check(_shop_bounds() == bounds and actions.get_node("ShopGrid/Item_food").global_position == first,
+		"A short food list starts in the same position as the full catalog")
+	_check(actions.get_node("ShopGrid").get_child_count() == 2, "Filter to the two meal options")
+	await _tap(actions.find_child("Buy_food", true, false))
+	var confirm_rect: Rect2 = actions.get_node("ConfirmItem").get_global_rect()
+	await _tap(actions.find_child("ItemPlus", true, false))
+	_check(_shop_bounds() == bounds and actions.get_node("ConfirmItem").get_global_rect() == confirm_rect,
+		"Changing quantity keeps the sheet and confirmation button steady")
+	_check(GameState.food_stock == food and GameState.coins == 2000 and "60" in actions.get_node("ConfirmItem").text,
+		"Preview two single servings without charging")
+	await _tap(actions.get_node("ConfirmItem"))
+	_check(GameState.food_stock == food + 2 and GameState.coins == 1940 and actions.get_node("ShopGrid").get_child_count() == 2
+		and str(food + 2) in actions.get_node("ShopGrid/Item_food/Stock").text, "Keep the filter and show updated stock")
+	await _tap(actions.find_child("Buy_premium", true, false))
+	await _tap(actions.get_node("BackToShop"))
+	_check(GameState.coins == 1940 and GameState.premium_food == premium, "Leaving premium food detail never charges")
+	await _tap(main.feature_tabs.find_child("Filter_toy", true, false))
+	_check(_shop_bounds() == bounds, "Single toy keeps the shop size")
+	await _tap(actions.find_child("Buy_toy", true, false))
+	await _tap(actions.get_node("ConfirmItem"))
+	_check(GameState.coins == 1880 and GameState.toy_uses == toys + 1, "Buy one use of the ordinary toy")
+	await _tap(main.feature_tabs.find_child("Filter_boost", true, false))
+	_check(_shop_bounds() == bounds, "Boost filter keeps the shop size")
+	await _tap(actions.find_child("Buy_breed", true, false))
+	await _tap(actions.find_child("ItemPlus", true, false))
+	await _tap(actions.get_node("ConfirmItem"))
+	var balance := 1880 - 2 * GameState.boost_price("breed")
+	_check(GameState.breed_boosts == boosts + 2 and GameState.coins == balance and GameState.load_game()
+		and GameState.breed_boosts == boosts + 2 and GameState.coins == balance,
+		"Charge the current level price for two boosts and persist both")
+	_check(not GameState.buy_food(-2) and not GameState.buy_food(0, true) and not GameState.buy_toys(-3)
+		and not GameState.buy_boost("breed", -1) and not GameState.buy_boost("clinic", 100000)
+		and not GameState.buy_toys(9223372036854775807) and GameState.coins == balance,
+		"Reject invalid, overflowing and unaffordable orders")
+	await _tap(main.feature_tabs.find_child("Filter_house", true, false))
+	_check(_shop_bounds() == bounds, "Cattery furniture keeps the shop size")
+	_check(actions.get_node("ShopGrid").get_child_count() == 3 and actions.find_child("Buy_bed", true, false) != null,
+		"Browse cattery furniture from the cafe")
+	await _tap(main.feature_tabs.find_child("Shop_cafe", true, false))
+	_check(_shop_bounds() == bounds and actions.get_node("ShopGrid").get_child(0).global_position == first,
+		"Cafe furniture keeps the same sheet and card positions")
+	_check(actions.get_node("ShopGrid").get_child_count() == 3 and not main.feature_tabs.has_node("ShopFilters")
+		and actions.find_child("Buy_plant", true, false) != null, "Switch to cafe furniture without switching scenes")
+	await _tap(main.feature_tabs.find_child("Shop_all", true, false))
+	_check(actions.get_node("ShopGrid").get_child_count() == 8 and main.scene_mode == "cafe", "Return to all cattery supplies")
+	await _close()
+	GameState.coins = coins
+	GameState.food_stock = food
+	GameState.toy_uses = toys
+	GameState.breed_boosts = boosts
+	GameState.save_game()
+
+
 func _furniture() -> void:
 	# Before quantities were stored, a level-two table meant one upgraded piece.
 	GameState.save_game()
@@ -833,9 +975,10 @@ func _furniture() -> void:
 		"Reject upgrades of unowned items, empty orders and overspending")
 	if not await _open("shop"):
 		return
-	_check(not main.feature_actions.get_children().any(func(node): return node is Button and "升级" in node.text),
+	await _tap(main.feature_tabs.find_child("Shop_cafe", true, false))
+	_check(not main.feature_actions.find_children("*", "Button", true, false).any(func(node): return "升级" in node.text),
 		"Shop only sells furniture")
-	await _tap(main.feature_actions.get_node("Buy_coffee_table"))
+	await _tap(main.feature_actions.find_child("Buy_coffee_table", true, false))
 	await _tap(main.feature_actions.find_child("FurniturePlus", true, false))
 	var confirm: Button = main.feature_actions.get_node("ConfirmFurniture")
 	_check("240" in confirm.text and GameState.coins == 1000, "Preview the total before charging the player")
@@ -878,7 +1021,8 @@ func _furniture_limits() -> void:
 	await _close()
 	if not await _open("shop"):
 		return
-	await _tap(main.feature_actions.get_node("Buy_coffee_table"))
+	await _tap(main.feature_tabs.find_child("Shop_cafe", true, false))
+	await _tap(main.feature_actions.find_child("Buy_coffee_table", true, false))
 	_check(main.feature_actions.find_child("FurniturePlus", true, false).disabled
 		and main.feature_actions.find_child("FurnitureMinus", true, false).disabled,
 		"One affordable copy disables both quantity controls")
@@ -886,7 +1030,7 @@ func _furniture_limits() -> void:
 	_check(GameState.coins == 0 and GameState.furniture_counts.coffee_table == 4
 		and GameState.furniture.coffee_table == 5 and main.editor.remaining("coffee_table") == 2,
 		"Keep selling copies at the same price after reaching the level cap")
-	await _tap(main.feature_actions.get_node("Buy_coffee_table"))
+	await _tap(main.feature_actions.find_child("Buy_coffee_table", true, false))
 	_check(main.feature_actions.get_node("ConfirmFurniture").disabled and
 		not GameState.buy_furniture("coffee_table") and GameState.furniture_counts.coffee_table == 4,
 		"Insufficient coins prevent a purchase and do not change stock")
@@ -945,8 +1089,7 @@ func _table_layout() -> void:
 
 
 func _invitation() -> void:
-	var offer: Array = GameState.Visits.OFFERS.birthday
-	GameState.queue_event(offer[0], offer[2], offer[3], {"kind": "visit", "offer": "birthday"})
+	GameState.Visits.invite(GameState, "birthday")
 	var item: Dictionary = GameState.events.front()
 	var coins := GameState.coins
 	await _open("event")
@@ -962,7 +1105,9 @@ func _invitation() -> void:
 	await _tap(actions.get_node(key))
 	await _tap(actions.get_node("VisitCat2"))
 	await _tap(actions.get_node("VisitCat1"))
-	var expected := GameState.Visits.quote(GameState, "birthday", [1, 2])
+	var expected := GameState.Visits.quote(GameState, item, [1, 2])
+	_check(("%d 金币" % expected) in actions.get_node("AcceptVisit0").text,
+		"Show the exact party payout before confirmation")
 	await _tap(actions.get_node("AcceptVisit0"))
 	_check(not actions.has_node(key) and item.status == "已完成" and GameState.coins == coins + expected,
 		"A two-cat invitation returns to the inbox and pays exactly the quote")
@@ -1003,6 +1148,7 @@ func _run() -> void:
 	_room_navigation()
 	_cat_stride()
 	_living_rooms()
+	await _shop()
 	await _furniture()
 	await _nursery()
 	await _adoptions()
@@ -1018,6 +1164,7 @@ func _run() -> void:
 		if pair.size() == 2 and pair[0] not in booked:
 			booked.append(pair[0])
 	_check(booked.size() == 7, "Seven distinct guest and cat meeting spots in the level ten panorama")
+	preload("res://tests/perch_rules.gd").run(main, _check)
 
 
 func _adoptions() -> void:
@@ -1108,11 +1255,21 @@ func _nursery() -> void:
 		GameState.make_cat(3, "橘宝", "橘猫", "普通", 1, "爱撒娇")])
 	GameState.house_level = 1
 	GameState.coat_misses = {"英短": 5}
+	GameState.collected_coats.clear()
 	GameState.cafe_slots.assign([-1, -1, -1])
 	GameState.reconcile_cafe_slots()
 	GameState.save_game()
 	main.refresh_ui()
 	var options: Control = main.feature_actions
+	main._welcome.open(main, {"away_seconds": 1800, "income": 90, "served": 3, "fees": 15,
+		"tips": 6, "capped": false, "trips": [], "letters": 0, "photos": 0, "cured": 0})
+	await _settle()
+	_check(main._welcome._suggestions.size() <= 3 and options.has_node("WelcomePair"),
+		"Include a near-guaranteed breed among the three return suggestions")
+	await _tap(options.get_node("WelcomePair"))
+	_check(main._page == "breed" and options.has_node("ConfirmBreeding") and GameState.breeding.is_empty(),
+		"The return shortcut previews a pair without locking either cat")
+	await _close()
 	await _open("breed")
 	await _action("奶糖")
 	await _action("小白")
@@ -1146,6 +1303,9 @@ func _nursery() -> void:
 	_check(main.feature_title.text == "小猫出生啦" and not GameState.birth_unread
 		and GameState.cats.size() == 4 and GameState.pending_kitten.is_empty() and "吸引力" in main.feature_body.text
 		and not buttons.breed.get_node("Hint").visible and GameState.free_cat_spaces() == 0, "Reveal the kitten and its attraction score before showing a full house")
+	_check("补上空位" in options.get_node("KittenChoice/Attraction").text
+		and "金币" in options.get_node("KittenChoice/AdoptionValue").text
+		and options.find_child("Discovery", true, false) != null, "See a vacancy, adoption offer and new coat at birth")
 	var baby := GameState.get_cat(GameState.last_kitten_id)
 	_check(baby.coat_variant == "星雾蓝" and baby.odd_eyes and baby.traits.has("好喂养"), "Both rolls can succeed alongside tag inheritance")
 	await _action("查看小猫档案")
@@ -1156,6 +1316,13 @@ func _nursery() -> void:
 			profile.find_child("FeedCat", true, false).get_global_rect()), "The kitten's lineage and look remain readable on the profile")
 	await _tap(profile.get_node("BackToList"))
 	await _tap(main.cat_roster.find_child("CloseRoster", true, false))
+	var best := GameState.Adoption.best_offer(GameState, GameState.adoption_board(), baby)
+	await _tap(options.get_node("KittenChoice/ViewOffer"))
+	_check(main._page == "adoption" and main.feature_title.text == best.family and options.has_node("Candidate%d" % baby.id)
+		and GameState.cats.size() == 4, "The birth quote opens the best matching family without giving away the kitten")
+	await _close()
+	await _open("breed")
+	await _action("查看上次出生记录")
 	await _action("返回繁育室")
 	await _action("奶糖")
 	await _action("小白")

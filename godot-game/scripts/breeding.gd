@@ -108,16 +108,20 @@ static func tend(store, step: int, choice: String) -> bool:
 		store.save_game()
 	return true
 
+static func base_minutes(store, first: Dictionary, second: Dictionary) -> int:
+	var tier := maxi(store.breed_tier(first.breed), store.breed_tier(second.breed))
+	return MINUTES_BY_TIER[tier - 1]
+
 static func forecast(store, first: Dictionary, second: Dictionary) -> Dictionary:
 	var kinds := []
 	var skill := 0
 	var eye_rate := 3
 	var qualities := []
 	var cap_rank := int(store.market_quality_limit())
-	var tier := maxi(store.breed_tier(first.breed), store.breed_tier(second.breed))
 	var bond := _both(first, second, "bond")
 	var faster := (10 if _both(first, second, "satiety") >= 90 else 0) + (5 if bond >= 40 else 0)
-	var seconds := roundi(int(MINUTES_BY_TIER[tier - 1]) * 60 * (100 - faster) / 100.0)
+	var minutes := base_minutes(store, first, second)
+	var seconds := roundi(minutes * 60 * (100 - faster) / 100.0)
 	var quality_bonus := 8 if bond >= 100 else (3 if bond >= 60 else 0)
 	var coat_bonus := (3 if _both(first, second, "mood") >= 90 else 0) + (3 if bond >= 100 else 0)
 	for parent in [first, second]:
@@ -142,7 +146,7 @@ static func forecast(store, first: Dictionary, second: Dictionary) -> Dictionary
 		var attempts := int(store.coat_misses.get(kind, 0))
 		outcomes.append({"breed": kind, "rate": 100 if attempts >= GUARANTEE - 1 else rare_rate})
 	return {"outcomes": outcomes, "eyes": eye_rate, "qualities": qualities, "improve": improve,
-		"quality_bonus": quality_bonus, "coat_bonus": coat_bonus, "seconds": seconds,
+		"quality_bonus": quality_bonus, "coat_bonus": coat_bonus, "seconds": seconds, "base_minutes": minutes,
 		"faster": faster, "favor_shared": true,
 		"favor_top": [int(first.get("bond", 0)) >= 60, int(second.get("bond", 0)) >= 60],
 		"parent_ranks": [first.get("trait_ranks", {}).duplicate(), second.get("trait_ranks", {}).duplicate()]}

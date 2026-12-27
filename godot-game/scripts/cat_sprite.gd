@@ -1,5 +1,5 @@
 extends RefCounted
-## 44 regular poses per coat, plus five reversible transition frames.
+## 50 regular poses per coat, plus five reversible transition frames.
 ## Motion state belongs to each view, never to the business simulation.
 const STAND := preload("res://assets/ui/cat_roster/stand.png")
 const CatVariant := preload("res://scripts/cat_variant.gd")
@@ -10,7 +10,7 @@ const ANCHOR := Vector2(92, 162)
 const SWISH := [0, 1, 0, 2, 3, 2]
 const WALK_FRAMES := 8
 const STAND_FRAMES := 5
-const FRAMES_PER_COAT := 44
+const FRAMES_PER_COAT := 50
 const SHEET_CAPACITY := 100
 const COLUMNS := 10
 const STRETCH := [0, 23, 24, 25, 26, 27, 27, 27, 27, 26, 25, 24, 23, 0]
@@ -84,6 +84,7 @@ static func frame_for(action: String, phase: float) -> int:
 	match action:
 		"stand": return clampi(floori(phase * STAND_FRAMES / STAND_TIME), 0, STAND_FRAMES - 1)
 		"walk": return 15 + posmod(floori(phase * WALK_FRAMES), WALK_FRAMES)
+		"jump": return 44 + clampi(floori(phase * 6), 0, 5)
 		"pet": return 11 + posmod(floori(phase * 3.75), 4)
 		"groom": return 7 + posmod(floori(phase * 4.0), 4)
 		"doze": return 5 + posmod(floori(phase * 1.35), 2)
@@ -112,7 +113,7 @@ static func paint(canvas: Control, pos: Vector2, coat: String, action: String, f
 	var index := maxi(0, COATS.find(coat))
 	var sheet := sheet_for(index, action, phase)
 	var cell := Vector2(cell_for(index, action, phase))
-	var breath := 1.0 if action in ["walk", "stand"] else 1.0 + .009 * sin(phase * 3.5)
+	var breath := 1.0 if action in ["walk", "stand", "jump"] else 1.0 + .009 * sin(phase * 3.5)
 	canvas.draw_set_transform(pos, 0.0, Vector2(facing, breath) * scale_factor * DRAW_SCALE)
 	canvas.draw_texture_rect_region(sheet, Rect2(-ANCHOR, CELL), Rect2(cell * CELL, CELL), tint)
 	if rare.a > 0 or eyes >= 0:

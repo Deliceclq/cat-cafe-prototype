@@ -320,10 +320,12 @@ func _build_detail() -> void:
 	_put(_profile, _extra, Rect2(0, 588, 720, 590))
 
 func show_list() -> void:
-	_current = -1 if GameState.cats.is_empty() else int(GameState.cats[0].id)
+	var first := -1 if GameState.cats.is_empty() else int(GameState.cats[0].id)
+	_current = int(GameState.care_wish().get("id", first))
 	show()
 	_show_page(false)
 	_slide_shelf(0)
+	_reveal_selected()
 
 func _show_page(viewing: bool) -> void:
 	_hide_tip()
@@ -351,12 +353,14 @@ func _show_page(viewing: bool) -> void:
 func _open_current() -> void:
 	show_profile(_current)
 
-func show_profile(id: int) -> void:
+func show_profile(id: int, show_bond := false) -> void:
 	if GameState.get_cat(id).is_empty():
 		return
 	if _current != id:
 		_select_cat(id)
 	_show_page(true)
+	if show_bond:
+		_care_info(3)
 
 func _select_cat(id: int) -> void:
 	_hide_tip()
@@ -578,16 +582,21 @@ func refresh() -> void:
 	if not _same_order(cats):
 		_build_rows(cats)
 	# Keep buttons stable during the simulation's one-second refresh.
+	var request := GameState.care_wish()
 	for i in count:
 		var cat: Dictionary = cats[i]
 		var current := int(cat.id) == _current
 		var states := _states(cat)
+		var wish := request if int(request.get("id", -1)) == int(cat.id) else {}
 		var fields := [cat.id, cat.name, cat.breed, states, int(cat.satiety) < 60, current,
-			cat.get("coat_variant", ""), cat.get("odd_eyes", false)]
+			cat.get("coat_variant", ""), cat.get("odd_eyes", false), wish]
 		if _snapshot[i] != fields:
 			var row := _rows.get_child(i) as Button
 			_clear(row)
 			_draw_row(row, cat, current, states[0])
+			if not wish.is_empty():
+				_plate(row, Rect2(4, 26, 40, 40), "ffe0d8", 20)
+				_icon(row, "bond", 24, 46, 32).name = "WishHeart"
 			_snapshot[i] = fields
 		if current:
 			var details := fields + [cat.tier, cat.quality, cat.trait, cat.satiety, cat.health,
@@ -598,7 +607,7 @@ func refresh() -> void:
 			if _profile.visible:
 				details.append_array([GameState.coins, Regulars.profile(cat)])
 			if _detail.get_meta("fields", []) != details:
-				_draw_selected(cat, states)
+				_draw_selected(cat, states, wish)
 				_detail.set_meta("fields", details)
 
 func _draw_row(row: Button, cat: Dictionary, current: bool, state: Array) -> void:
@@ -616,7 +625,7 @@ func _draw_row(row: Button, cat: Dictionary, current: bool, state: Array) -> voi
 		_plate(row, Rect2(90, 25, 38, 38), UI.YELLOW if hungry else UI.MINT, 19)
 		_icon(row, "bowl" if hungry else state[0], 109, 44, 31)
 
-func _draw_selected(cat: Dictionary, states: Array) -> void:
+func _draw_selected(cat: Dictionary, states: Array, wish: Dictionary) -> void:
 	_clear(_portrait_art)
 	_clear(_stats)
 	var viewing := _profile.visible
@@ -626,7 +635,15 @@ func _draw_selected(cat: Dictionary, states: Array) -> void:
 		art = Rect2(26, 22, 380, 385)
 	_art(_portrait_art, portrait_for(cat), art)
 	_icon(_portrait_art, "shine", 50, 94, 39)
-	_icon(_portrait_art, "heart_note", 385, 61, 116).name = "HeartNote"
+	if wish.is_empty():
+		_icon(_portrait_art, "heart_note", 385, 61, 116).name = "HeartNote"
+	else:
+		var x := 480 if viewing else 485
+		var y := (226 if viewing else 155) - CONTENT_Y
+		_plate(_stats, Rect2(x, y, 180, 78), "ffeadf", 25)
+		_icon(_stats, "bond", x + 28, y + 23, 32)
+		_text(_stats, wish.text, Rect2(x + 45, y + 2, 112, 39), 25, "813e36").name = "CareWish"
+		_text(_stats, "额外亲密 +%d" % wish.bonus, Rect2(x + 6, y + 39, 168, 32), 21, "99523f")
 	var title := str(cat.name)
 	var appearance := Genetics.appearance(cat)
 	if not appearance.is_empty():
@@ -1055,7 +1072,7 @@ func _feed_one(chosen := false, premium := false) -> void:
 	elif not chosen and GameState.premium_food > 0:
 		_choose_supply(true)
 	elif GameState.feed(_current, 20, premium):
-		_after_care("剩余猫粮 %d 份" % (GameState.food_stock + GameState.premium_food), before)
+		_after_care("剩余猫粮 %d 份" % (GameState.food_stock + GameState.premium_food), before, "feed")
 	else:
 		_tell("猫粮不足，请前往商店补充")
 
@@ -1068,11 +1085,11 @@ func _play(chosen := false, premium := false) -> void:
 		_choose_supply(false)
 		return
 	if GameState.play(_current, premium):
-		_after_care("玩具剩余 %d 次" % (GameState.toy_uses + GameState.premium_toys), before)
+		_after_care("玩具剩余 %d 次" % (GameState.toy_uses + GameState.premium_toys), before, "play")
 	else:
 		_tell("玩具次数不足，请前往商店补充")
 
-func _after_care(message: String, before := {}) -> void:
+func _after_care(message: String, before := {}, action := "") -> void:
 	care_changed.emit()
 	# Use real differences after caps, e.g. a meal at 95 satiety grants only 5.
 	if not before.is_empty():
@@ -1082,7 +1099,9 @@ func _after_care(message: String, before := {}) -> void:
 			var gain := int(cat[stat[0]]) - int(before[stat[0]])
 			if gain > 0:
 				changes.append("%s +%d" % [stat[1], gain])
-		if changes.size() <= 2:
+		if int(cat.bond) - int(before.bond) > int(GameState.Care.BOND_GAINS[action]):
+			changes.insert(0, "心愿达成")
+		elif changes.size() <= 2:
 			changes.append(message)
 		message = "    ".join(changes)
 	var note := _portrait_art.get_node_or_null("HeartNote") as TextureRect

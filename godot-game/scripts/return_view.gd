@@ -5,10 +5,15 @@ extends RefCounted
 const Flat = preload("res://scripts/flat_ui.gd")
 const Roster = preload("res://scripts/cat_roster.gd")
 const Dispatch = preload("res://scripts/dispatch.gd")
+const Adoption = preload("res://scripts/adoption.gd")
+const Genetics = preload("res://scripts/breeding.gd")
 const GREEN := "266552"
 var _ui
 var _collect_button: Button
-var _goal: Button
+var _goals: Array[Button] = []
+var _suggestions: Array = []
+var _refills := 0
+var _heading: Label
 var _collected := 0
 
 func _row(height: int, fill: String) -> Control:
@@ -48,20 +53,25 @@ func open(main, report: Dictionary) -> void:
 		if not cat.is_empty():
 			name_label.size.x = 368
 			hud.text(row, "›", Rect2(505, 10, 50, 49), 34, GREEN)
-			hud.button(row, "WelcomeStar", Rect2(0, 0, 578, 125), main.open_cat_profile.bind(int(star.id)))
+			var link: Button = hud.button(row, "WelcomeStar", Rect2(0, 0, 578, 125), main.open_cat_profile.bind(int(star.id)))
+			link.mouse_filter = Control.MOUSE_FILTER_PASS
 		hud.text(row, "互动 %d 次   ·   评价 %.1f   ·   %d 金币" % [
 			star.visits, float(star.rating) / maxi(1, int(star.visits)), star.fees],
 			Rect2(136, 62, 435, 45), 21, GREEN).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	_collect_button = main.add_feature_button("", _collect, false, "income", Flat.YELLOW)
 	_collect_button.name = "WelcomeCollect"
-	_goal = main.add_feature_button("", main.open_house_action.bind("house"), false, "house", "f5ecda")
-	_goal.name = "WelcomeHouse"
-	_goal.custom_minimum_size.y = 70
-	_goal.add_theme_font_size_override("font_size", 21)
-	if GameState.birth_unread or GameState.basket_ready():
-		var prompt := "小猫在猫篮等你    ·    选择去留" if GameState.basket_ready() else "小猫出生啦    ·    去打开猫篮"
-		main.add_feature_button(prompt, main.open_action.bind("breed"),
-			false, "market", "ffdfd6").name = "WelcomeBirth"
+	_refills = int(report.get("refills", 0))
+	_goals.clear()
+	_suggestions.clear()
+	_heading = main.panel_line("今天值得做的事")
+	_heading.custom_minimum_size.y = 36
+	_heading.add_theme_color_override("font_color", Color(GREEN))
+	for i in 3:
+		var button: Button = main.add_feature_button("", _follow.bind(i), false, "paw", ["ffeadb", "e2f1e9", "f5ecda"][i])
+		button.custom_minimum_size.y = 70
+		button.add_theme_font_size_override("font_size", 21)
+		_goals.append(button)
+	_refresh_goals()
 	if not report.trips.is_empty():
 		var trips: Array = report.trips
 		var bonus := PackedStringArray()
@@ -84,12 +94,6 @@ func open(main, report: Dictionary) -> void:
 	if not mail.is_empty():
 		main.add_feature_button("    ·    ".join(mail) + "    ›", main.open_action.bind("event"),
 			false, "event", "f3e9dc").name = "WelcomeLetters"
-	if report.get("refills", 0):
-		main.add_feature_button("领养委托更新 %d 单" % report.refills, main.open_action.bind("adoption"),
-			false, "heart_note", "e1f2e7").name = "WelcomeOrders"
-	if GameState.Breeding.care_ready(GameState.breeding):
-		main.add_feature_button("猫窝有动静    ·    去照护", main.open_action.bind("breed"),
-			false, "breed", "ffdfd6").name = "WelcomeTend"
 	if report.cured:
 		main.panel_line("治疗室里有 %d 只猫咪康复了" % report.cured)
 	var care := int(main.house_actions.care_count())
@@ -99,24 +103,153 @@ func open(main, report: Dictionary) -> void:
 	if GameState.market_unseen():
 		main.add_feature_button("宠物市场已上新    ·    看今日推荐", main.open_house_action.bind("market"),
 			false, "market", "f8ebd1").name = "WelcomeMarket"
-	tick()
+	_update_income()
 
 func tick() -> void:
+	_update_income()
+	_refresh_goals()
+
+func _update_income() -> void:
 	var pending := GameState.cafe_pending
 	_collect_button.disabled = _collected > 0 or pending == 0
 	if _collected > 0:
 		_collect_button.text = "已收取 %d 金币" % _collected
 	else:
 		_collect_button.text = "收取全部待收收益   ·   %d 金币" % pending if pending else "暂无待收收益"
-	var cost := GameState.house_upgrade_cost()
-	var gap := cost - GameState.coins - (0 if _collected else pending)
-	if cost == 0:
-		_goal.text = "猫舍已满级    ·    目前可养 %d 只猫" % GameState.house_capacity()
-	elif gap > 0:
-		_goal.text = ("收取后" if not _collected and pending > 0 else "") + "距猫舍 %d 级还差 %d 金币" % [GameState.house_level + 1, gap]
-	else:
-		_goal.text = ("收取后" if GameState.coins < cost else "现在") + "可以将猫舍升至 %d 级" % (GameState.house_level + 1)
-	_goal.text += "    ›"
+
+static func litter_goal(store) -> Dictionary:
+	if store.birth_unread or store.basket_ready():
+		var prompt := "猫篮里的小猫等你安置" if store.basket_ready() else "小猫出生啦，打开猫篮看看"
+		return {"key": "Birth", "icon": "market", "text": prompt}
+	if Genetics.care_ready(store.breeding):
+		return {"key": "Tend", "icon": "breed", "text": "猫窝有动静，去照护"}
+	if not store.breeding.is_empty():
+		return {}
+	# A mixed pair may also produce the other breed. Count kittens of this
+	# breed, never the number of attempts with the recommended parents.
+	var best := {}
+	var checked := {}
+	for cat in store.cats:
+		if cat.at_cafe or not store.cat_unavailable_reason(cat).is_empty():
+			continue
+		var kind: String = store.canonical_breed(cat.breed)
+		if checked.has(kind):
+			continue
+		checked[kind] = true
+		var left := Genetics.GUARANTEE - int(store.coat_misses.get(kind, 0))
+		if left > 2 or store.collected_coats.has(kind):
+			continue
+		var pair := Adoption.recommend(store, {"breed": kind})
+		if pair.is_empty() or (not best.is_empty() and (left > best.left or (left == best.left and pair.chance <= best.chance))):
+			continue
+		best = {"key": "Pair", "icon": "breed", "ids": pair.ids, "left": left, "chance": pair.chance,
+			"text": "%s  ·  最多再生 %d 只同品种必得限定色" % [kind, left]}
+	return best
+
+static func bond_goal(store) -> Dictionary:
+	var best := {}
+	for cat in store.cats:
+		var bond := int(cat.bond)
+		var target := mini(100, (bond / 20 + 1) * 20)
+		var ready := ""
+		if bond >= 80 and cat.get("trained_tag", "") == "":
+			ready = "可培养一个标签"
+		elif bond >= 100 and cat.get("specialty", "") == "":
+			ready = "可选永久专精"
+		elif bond == 100 or (cat.mood >= 100 and cat.satiety >= 100) or cat.sick or cat.get("treatment", false):
+			continue
+		var gap := target - bond if ready.is_empty() else 0
+		if not best.is_empty() and best.gap <= gap:
+			continue
+		# An increased percentage can round to the same coin amount.
+		var perk: String = {20: "提高派遣收益", 40: "解锁配对减时", 60: "增强高星遗传",
+			80: "培养标签", 100: "选择专精"}[target]
+		var hint := ready if not ready.is_empty() else "再加 %d 亲密可%s" % [gap, perk]
+		best = {"key": "Bond", "icon": "bond", "id": cat.id, "gap": gap, "text": "%s  ·  %s" % [str(cat.name).left(7), hint]}
+	var wish: Dictionary = store.care_wish()
+	if not wish.is_empty() and int(best.get("gap", 1)) > 0:
+		return {"key": "Wish", "icon": "love", "id": wish.id,
+			"text": "%s%s  ·  额外亲密 +%d" % [str(wish.name).left(6), wish.text, wish.bonus]}
+	return best
+
+static func order_goal(store, orders: Array) -> Dictionary:
+	var best := {}
+	# Recommend a family for a home-bred cat, never a locked, unopened or
+	# working cat. Compare actual bonuses, not the cat's refunded upgrades.
+	for cat in store.cats:
+		if cat.get("parents", []).is_empty():
+			continue
+		var offer := Adoption.best_offer(store, orders, cat)
+		if offer.is_empty() or (not best.is_empty() and best.bonus >= offer.bonus):
+			continue
+		best = {"key": "Orders", "icon": "heart_note", "id": cat.id, "order": offer.order, "bonus": offer.bonus,
+			"text": "%s符合委托  ·  额外奖励 %d 金币" % [str(cat.name).left(6), offer.bonus]}
+	return best
+
+func _expansion_goal() -> Dictionary:
+	var house := GameState.house_upgrade_cost() > 0
+	var cost: int = GameState.house_upgrade_cost() if house else _ui.cafe_service.expansion_cost()
+	if cost <= 0 or (not house and _ui.scene_mode != "cafe"):
+		return {}
+	var gap := cost - GameState.coins - (0 if _collected else GameState.cafe_pending)
+	var target := "%s %d 级" % ["猫舍" if house else "猫咖", 1 + (GameState.house_level if house else GameState.cafe_level)]
+	var intro := "收取后" if not _collected and GameState.cafe_pending > 0 and GameState.coins < cost else ""
+	var note := "距%s还差 %d 金币" % [target, gap] if gap > 0 else "可升级到" + target
+	return {"key": "House" if house else "Cafe", "icon": "house" if house else "cafe", "text": intro + note}
+
+func _refresh_goals() -> void:
+	var rows := []
+	var nursery := litter_goal(GameState)
+	if not nursery.is_empty():
+		rows.append(nursery)
+	var bond := bond_goal(GameState)
+	var request := order_goal(GameState, GameState.adoptions.get("orders", []))
+	# Never ask the player to both train and give away the same cat.
+	if request.get("id", -1) == bond.get("id", -2):
+		if int(bond.get("gap", 0)) > 4:
+			bond = {}
+		else:
+			request = {}
+	if request.is_empty() and _refills > 0:
+		request = {"key": "Orders", "icon": "heart_note", "text": "领养委托更新 %d 单" % _refills}
+	var choices := [request, bond] if int(bond.get("gap", 0)) > 4 else [bond, request]
+	for goal in choices:
+		if not goal.is_empty():
+			rows.append(goal)
+	if GameState.Tasks.ready(GameState.tasks, false) or GameState.Tasks.ready(GameState.tasks, true):
+		rows.append({"key": "Task", "icon": "task", "text": "店长任务已完成，去领取奖励"})
+	if rows.size() < 2 and GameState.dispatches.is_empty() and GameState.cats.any(func(cat): return GameState.dispatch_unavailable_reason(cat, 0).is_empty()):
+		rows.append({"key": "Dispatch", "icon": "dispatch", "text": "派遣路线空闲，选一队猫咪出发"})
+	var expansion := _expansion_goal()
+	if not expansion.is_empty():
+		rows = rows.slice(0, 2)
+		rows.append(expansion)
+	rows = rows.slice(0, 3)
+	_heading.visible = not rows.is_empty()
+	if rows == _suggestions and not rows.is_empty():
+		return
+	_suggestions = rows
+	for i in _goals.size():
+		_goals[i].name = "Suggestion%d" % i
+		_goals[i].visible = i < rows.size()
+	for i in rows.size():
+		var button := _goals[i]
+		button.name = "Welcome" + str(rows[i].key)
+		button.text = rows[i].text + "   ›"
+		button.icon = Flat.icon(rows[i].icon)
+
+func _follow(index: int) -> void:
+	if index >= _suggestions.size():
+		return
+	var goal: Dictionary = _suggestions[index]
+	match goal.key:
+		"Birth", "Tend", "Pair": _ui.open_action("breed", goal)
+		"Orders": _ui.open_action("adoption", goal)
+		"Bond", "Wish":
+			if not GameState.get_cat(int(goal.id)).is_empty():
+				_ui.open_cat_profile(int(goal.id), goal.get("gap", -1) == 0)
+		"House", "Dispatch": _ui.open_house_action(str(goal.key).to_lower())
+		"Task", "Cafe": _ui.open_action(str(goal.key).to_lower())
 
 func _collect() -> void:
 	if _collected > 0:

@@ -14,10 +14,13 @@ var _selected_id := ""
 var _show_all := false
 var _timers: Array[Dictionary] = []
 
-func open(main) -> void:
+func open(main, order_id := "") -> void:
 	_ui = main
 	_hud = main.top_hud
-	_board()
+	if order_id.is_empty():
+		_board()
+	else:
+		_candidates(order_id, false)
 
 func refresh(new_day: bool) -> void:
 	if new_day or _ui.feature_actions.has_node("Order0"):
@@ -51,6 +54,7 @@ func _row(height: int) -> Control:
 
 func _card(key: String, height: int, callback: Callable, fill: String) -> Button:
 	var card: Button = _hud.button(_ui.feature_actions, key, Rect2(0, 0, 578, height), callback)
+	card.mouse_filter = Control.MOUSE_FILTER_PASS
 	card.custom_minimum_size = Vector2(578, height)
 	card.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_hud.plate(card, Rect2(0, 0, 578, height), fill, 28)
@@ -161,7 +165,7 @@ func _preview(id: String, pair: Dictionary) -> void:
 		_candidates(id, _show_all)
 		_ui.show_notice("推荐已更新，请重新查看")
 		return
-	_ui.house_actions.preview_pair(pair.ids, pair.focus)
+	_ui.open_action("breed", pair)
 
 func _candidates(id: String, show_all: bool) -> void:
 	_selected_id = id
@@ -191,6 +195,8 @@ func _candidates(id: String, show_all: bool) -> void:
 	if not shown:
 		_ui.panel_line("还没有符合要求的猫咪")
 	_pair_tip(order)
+	if GameState.adoptions.orders.find(order) >= 3:
+		_ui.panel_line("猫舍每升 1 级，进阶和稀有委托的奖励加成增加 10%。已收到的委托保留原价。")
 
 func _candidate(order: Dictionary, cat: Dictionary, show_all: bool) -> void:
 	var reason := GameState.adoption_reason(order, cat)

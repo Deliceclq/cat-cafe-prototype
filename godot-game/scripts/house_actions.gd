@@ -19,8 +19,9 @@ var _timers: Array[Dictionary] = []
 var _nursery := Nursery.new()
 var _adoption := preload("res://scripts/adoption_view.gd").new()
 var _shown_cleanliness := -1
+var _shown_wish := {}
 
-func open(key: String, main) -> void:
+func open(key: String, main, context: Dictionary = {}) -> void:
 	_ui = main
 	_timers.clear()
 	match key:
@@ -30,15 +31,11 @@ func open(key: String, main) -> void:
 		"clean": _clean()
 		"house": _house()
 		"care": _care()
-		"breed": _nursery.open(main, _capacity_hint())
-		"adoption": _adoption.open(main)
+		"breed": _nursery.open(main, _capacity_hint(), context.get("ids", []), context.get("focus", {}))
+		"adoption": _adoption.open(main, context.get("order", ""))
 
 func refresh_adoption(new_day: bool) -> void:
 	_adoption.refresh(new_day)
-
-func preview_pair(pair: Array, focus: Dictionary) -> void:
-	_timers.clear()
-	_nursery.open(_ui, _capacity_hint(), pair, focus)
 
 func _done(key: String, message: String) -> void:
 	open(key, _ui)
@@ -60,6 +57,8 @@ func tick() -> void:
 	_adoption.tick()
 	if is_instance_valid(_ui) and _ui._page in ["clean", "house"] and _shown_cleanliness != GameState.room_cleanliness:
 		open(_ui._page, _ui)
+	if is_instance_valid(_ui) and _ui._page == "care" and _shown_wish != GameState.care_wish():
+		open("care", _ui)
 	for timer in _timers:
 		if is_instance_valid(timer.label) and timer.label.is_visible_in_tree():
 			timer.label.text = _remaining(timer.text, timer.finish)
@@ -103,7 +102,7 @@ func _treat(id: int) -> void:
 
 func _boost(id: int) -> void:
 	if GameState.treatment_boosts <= 0:
-		_ui.open_action("shop")
+		_ui.common_actions.open_shop(_ui, "boost")
 		return
 	if GameState.use_treatment_boost(id):
 		GameState.process_treatments()
@@ -122,7 +121,7 @@ func _dispatch() -> void:
 		var route: Dictionary = Dispatch.ROUTES[line]
 		var jobs := _active_route(line)
 		if jobs.is_empty():
-			var label := "%s   ·   选择时长与猫咪\n每只 5 分钟   %s" % [route.name, Dispatch.reward_text([route])]
+			var label := "%s   ·   选择时长与猫咪\n5 分钟基础   %s" % [route.name, Dispatch.reward_text([route])]
 			_ui.add_feature_button(label, _choose.bind(line, []), false,
 				TRIP_ICONS[line], TRIP_COLORS[line])
 			continue
@@ -224,9 +223,13 @@ func _set_duration(line: int, selected: Array, minutes: int) -> void:
 
 func _choose(line: int, selected: Array, minutes := Dispatch.DEFAULT_MINUTES) -> void:
 	var route: Dictionary = Dispatch.ROUTES[line]
+	var team := selected.map(func(id): return GameState.get_cat(int(id)))
+	var bonus := Dispatch.extra_label(line)
+	if not team.is_empty():
+		bonus += " ×%d" % Dispatch.extra_amount(team, minutes)
 	var prompt := "已选 %d / %d  ·  %s  ·  每只饱腹 −%d\n整队 %d%% 概率带回%s" % [
 		selected.size(), Dispatch.LIMIT, Dispatch.duration_label(minutes), Dispatch.satiety_cost(line, minutes),
-		Dispatch.DURATIONS[minutes].chance, Dispatch.extra_label(line)]
+		Dispatch.DURATIONS[minutes].chance, bonus]
 	_ui.panel_start("dispatch", route.name, prompt)
 	var preview := _trip_reward(line, selected, minutes)
 	var base := Dispatch.base_reward(line, minutes)
@@ -265,7 +268,8 @@ func _choose(line: int, selected: Array, minutes := Dispatch.DEFAULT_MINUTES) ->
 		var button: Button = _ui.add_feature_button(label, _choose.bind(line, updated, minutes), not chosen and not reason.is_empty(),
 			"", Flat.MINT if chosen else "f8ebce", Roster.coat_for(cat))
 		Roster.tint_button_icon(button, cat)
-	_ui.panel_line("等级、心情、亲密、擅长派遣和%s影响金币。" % route.tag)
+	_ui.panel_line("品阶、等级、心情、亲密、擅长派遣和%s影响金币。" % route.tag)
+	_ui.panel_line("队中最高等级达 4、7、10 级时，额外道具可带回 2、3、4 份。需分别派遣至少 2、4、8 小时。")
 	_ui.add_feature_button("返回路线列表", _dispatch, false, "back")
 
 func _send(line: int, selected: Array, preview: String, minutes: int) -> void:
@@ -499,10 +503,17 @@ func care_count() -> int:
 
 func _care() -> void:
 	_ui.panel_start("care", "今日照护", "需要照护 %d 只   ·   猫粮 %d 份   ·   玩具 %d 次" % [care_count(), GameState.food_stock + GameState.premium_food, GameState.toy_uses + GameState.premium_toys])
+	_shown_wish = GameState.care_wish()
+	if not _shown_wish.is_empty():
+		var cat := GameState.get_cat(_shown_wish.id)
+		var text := "%s%s   ·   额外亲密 +%d\n小心愿，不完成也没关系" % [str(cat.name).left(6), _shown_wish.text, _shown_wish.bonus]
+		var link: Button = _ui.add_feature_button(text, _ui.open_cat_profile.bind(int(cat.id)), false, "", "ffeadf", Roster.coat_for(cat))
+		link.name = "CareWish"
+		Roster.tint_button_icon(link, cat)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 14)
 	_ui.feature_actions.add_child(row)
-	var feed: Button = _ui.add_feature_button("一键全员喂食", func(): _done("care", Roster.feed_all()), false, "bowl", Flat.YELLOW)
+	var feed: Button = _ui.add_feature_button("一键全员喂食", _feed_all, false, "bowl", Flat.YELLOW)
 	feed.name = "CareFeedAll"
 	var play: Button = _ui.add_feature_button("一键陪玩", func(): _done("care", GameState.play_all()), false, "wand", Flat.MINT)
 	play.name = "CarePlayAll"
@@ -515,7 +526,7 @@ func _care() -> void:
 		var regular := mini(amount, GameState.toy_uses)
 		var premium := mini(amount - regular, GameState.premium_toys)
 		if regular + premium == 0:
-			_ui.add_feature_button("玩具用完了，去商店补充", _ui.open_action.bind("shop"), false, "shop")
+			_ui.add_feature_button("玩具用完了，去商店补充", _ui.common_actions.open_shop.bind(_ui, "toy"), false, "shop")
 		else:
 			var cost := "普通玩具 %d 次" % regular if regular else ""
 			if premium:
@@ -532,3 +543,9 @@ func _care() -> void:
 		Roster.tint_button_icon(button, cat)
 	if cats.any(func(cat): return cat.sick):
 		_ui.add_feature_button("前往治疗室", _clinic, false, "clinic", "ffe1d6")
+
+func _feed_all() -> void:
+	if GameState.food_stock + GameState.premium_food == 0 and GameState.cats.any(func(cat): return cat.satiety < 100):
+		_ui.common_actions.open_shop(_ui, "food")
+		return
+	_done("care", Roster.feed_all())

@@ -2,17 +2,31 @@ extends RefCounted
 ## Visitor requests run on the cafe's active business clock. No separate
 ## wall clock, pending reward or offline timer to replay when a save loads.
 const Tasks = preload("res://scripts/tasks.gd")
+const Progression = preload("res://scripts/progression.gd")
 const LIMIT := 3
+const MATCH_BONUS := {"photo": 40, "birthday": 30, "fan": 40}
 const OFFERS := {
-	"photo": ["摄影师来访", "camera", "选一只猫拍封面照。限定色或异瞳可多得 40 金币。", 65],
-	"birthday": ["小朋友的生日会", "cake", "选两只健康的猫陪小朋友过生日。每只有「亲人」的猫多得 30 金币。", 90],
+	"photo": ["摄影师来访", "camera", "选一只猫拍封面照。限定色或异瞳可多得 %d 金币。", 65],
+	"birthday": ["小朋友的生日会", "cake", "选两只健康的猫参加生日会。每带一只「亲人」的猫多得 %d 金币。", 90],
 	"dessert": ["甜点探店", "menu", "博主想尝一尝招牌小蛋糕。切换后，新客人也会使用甜点菜单。", 75],
-	"play": ["来抱抱我吧", "love", "选一只猫陪玩，消耗普通玩具 1 次，心情 +12，亲密度共 +8。", 0],
+	"play": ["来抱抱我吧", "love", "选一只猫陪玩，消耗普通玩具 1 次，心情 +12，亲密度 +8。满足陪玩心愿另有加成。", 0],
 	"table": ["桌脚有点晃", "decor", "请师傅加固咖啡桌，或自己动手。暂时搁置也不影响营业。", 0],
 	"show": ["展会邀请", "star", "选一只猫参加 5 分钟展会。消耗饱腹 9，不影响原有排班，回程领取派遣收入和出场费。", 95],
 	"market": ["旅行商人的背包", "bag", "两份特价补给任选一份，只能买一次。", 0],
-	"fan": ["窗边的老朋友", "heart_note", "选一只在岗猫陪客人合影，亲密度 +4。和常客相识的猫多得 40 金币。", 60]
+	"fan": ["窗边的老朋友", "heart_note", "选一只在岗猫陪客人合影，亲密度 +4。和常客相识的猫多得 %d 金币。", 60]
 }
+
+static func invite(store, key: String) -> void:
+	# Lock the fee and each match bonus together when the invitation arrives.
+	var step := clampi(int(store.cafe_level), 1, Progression.RELEASE_LEVEL) - 1
+	var percent := 100 + 25 * step + 10 * step * step
+	var row: Array = OFFERS[key]
+	var details := {"kind": "visit", "offer": key}
+	var description: String = row[2]
+	if MATCH_BONUS.has(key):
+		details.match_bonus = roundi(MATCH_BONUS[key] * percent / 100.0)
+		description = description % details.match_bonus
+	store.queue_event(row[0], description, roundi(row[3] * percent / 100.0), details)
 
 static func pending(store) -> Array:
 	return store.events.filter(func(e): return e.get("kind") == "visit" and e.get("status") == "待处理")
@@ -64,8 +78,7 @@ static func advance(store) -> int:
 		var key := _next(store, blocked)
 		if key.is_empty():
 			break
-		var row: Array = OFFERS[key]
-		store.queue_event(row[0], row[2], row[3], {"kind": "visit", "offer": key})
+		invite(store, key)
 		op.last_visit = key
 		blocked.append(key)
 		count += 1
@@ -93,11 +106,14 @@ static func reason(store, key: String, cat: Dictionary) -> String:
 		return "普通玩具不足"
 	return ""
 
-static func extra(key: String, cat: Dictionary) -> int:
+static func extra(event: Dictionary, cat: Dictionary) -> int:
+	var key: String = event.offer
+	# Older invitations quote the original fixed fee in their description.
+	var bonus := int(event.get("match_bonus", MATCH_BONUS.get(key, 0)))
 	match key:
-		"photo": return 40 if cat.get("odd_eyes", false) or not cat.get("coat_variant", "").is_empty() else 0
-		"birthday": return 30 if "亲人" in cat.get("traits", []) else 0
-		"fan": return 40 if int(cat.get("regular", {}).get("stage", 0)) > 0 else 0
+		"photo": return bonus if cat.get("odd_eyes", false) or not cat.get("coat_variant", "").is_empty() else 0
+		"birthday": return bonus if "亲人" in cat.get("traits", []) else 0
+		"fan": return bonus if int(cat.get("regular", {}).get("stage", 0)) > 0 else 0
 	return 0
 
 static func needed(key: String) -> int:
@@ -105,10 +121,10 @@ static func needed(key: String) -> int:
 		return 2
 	return 1 if key in ["photo", "show", "play", "fan"] else 0
 
-static func quote(store, key: String, ids: Array) -> int:
-	var amount: int = OFFERS[key][3]
+static func quote(store, event: Dictionary, ids: Array) -> int:
+	var amount := int(event.reward)
 	for id in ids:
-		amount += extra(key, store.get_cat(int(id)))
+		amount += extra(event, store.get_cat(int(id)))
 	return amount
 
 # Resolve against current state. The event, spend and reward share one save.
@@ -128,7 +144,7 @@ static func finish(store, id: int, ids: Array, decline := false, option := 0) ->
 				if not reason(store, key, cat).is_empty() or cat in cats:
 					return false
 				cats.append(cat)
-			var amount := quote(store, key, ids)
+			var amount := quote(store, event, ids)
 			match key:
 				"show":
 					if not store._prepare_dispatch(ids, 2, 5):

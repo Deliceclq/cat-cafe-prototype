@@ -7,6 +7,9 @@ const Adoption = preload("res://scripts/adoption.gd")
 const Visits = preload("res://scripts/visitor_events.gd")
 const Tasks = preload("res://scripts/tasks.gd")
 const BOOST_PRICES := {"breed": 450, "clinic": 120}
+const FOOD_PRICE := 30
+const PREMIUM_FOOD_PRICE := 80
+const TOY_PRICE := 60
 
 const SAVE_PATH := "user://cat_cafe_save.json"
 const APP_VERSION := "godot-0.1.0"
@@ -281,6 +284,11 @@ func get_cat(cat_id: int) -> Dictionary:
 			return cat
 	return {}
 
+func care_wish() -> Dictionary:
+	if not tasks.has("wish_action"):
+		return {}
+	return Care.wish(tasks, get_cat(int(tasks.get("wish_cat", -1))))
+
 func feed(cat_id: int, amount: int = 20, premium := false) -> bool:
 	if premium and premium_food <= 0 or not premium and food_stock <= 0:
 		return false
@@ -293,10 +301,10 @@ func feed(cat_id: int, amount: int = 20, premium := false) -> bool:
 		cat.premium_seconds = Care.PREMIUM_SECONDS
 	else:
 		food_stock -= 1
+	Care.reward_care(tasks, cat, "feed")
 	cat.satiety = mini(100, int(cat.satiety) + amount)
 	cat.health = mini(100, int(cat.health) + 2)
 	cat.mood = mini(100, int(cat.mood) + 3)
-	cat.bond = mini(100, int(cat.bond) + 2)
 	tasks.daily_feed = int(tasks.get("daily_feed", 0)) + 1
 	_save_now()
 	return true
@@ -316,8 +324,8 @@ func _play_once(cat: Dictionary, premium: bool) -> bool:
 		premium_toys -= 1
 	else:
 		toy_uses -= 1
+	Care.reward_care(tasks, cat, "play")
 	cat.mood = mini(100, int(cat.mood) + (24 if premium else 12))
-	cat.bond = mini(100, int(cat.bond) + 4)
 	tasks.daily_play = int(tasks.get("daily_play", 0)) + 1
 	return true
 
@@ -491,8 +499,9 @@ func process_breeding() -> bool:
 	first.breeding = false
 	second.breeding = false
 	birth_unread = true
+	var minutes := int(breeding.get("odds", {}).get("base_minutes", Breeding.base_minutes(self, first, second)))
 	breeding.clear()
-	Tasks.count(tasks, "breed")
+	Tasks.count_birth(tasks, minutes)
 	_save_now()
 	return true
 
@@ -839,6 +848,7 @@ func _prepare_dispatch(ids: Array, line: int, minutes: int) -> bool:
 		var job := Dispatch.quote(cat, line, minutes)
 		if extra:
 			job.extra = Dispatch.EXTRAS[line].pick_random()
+			job.extra_amount = Dispatch.extra_amount(team.values(), minutes)
 			extra = false
 		job.finish = finish
 		cat.dispatching = true
@@ -876,16 +886,18 @@ func process_dispatches() -> int:
 		food_stock += result.food
 		toy_uses += result.toys
 		match result.extra_key:
-			"premium_food": premium_food += 1
-			"breed_boosts": breed_boosts += 1
-			"treatment_boosts": treatment_boosts += 1
-			"premium_toys": premium_toys += 1
+			"premium_food": premium_food += result.extra_amount
+			"breed_boosts": breed_boosts += result.extra_amount
+			"treatment_boosts": treatment_boosts += result.extra_amount
+			"premium_toys": premium_toys += result.extra_amount
 	coins += reward
 	Tasks.count(tasks, "dispatch", last_dispatch_results.size())
 	last_dispatch_reward = Dispatch.reward_text(last_dispatch_results)
-	var drops := last_dispatch_results.filter(func(result): return not result.extra.is_empty())
-	if not drops.is_empty():
-		last_dispatch_reward = "派遣带回 %d 金币和 %d 份惊喜" % [reward, drops.size()]
+	var drops := 0
+	for result in last_dispatch_results:
+		drops += int(result.extra_amount)
+	if drops:
+		last_dispatch_reward = "派遣带回 %d 金币和 %d 份惊喜" % [reward, drops]
 	_save_now()
 	return reward
 
@@ -936,6 +948,7 @@ func _care_minute() -> void:
 			if int(cat.health) < 50: cat.sick = true
 		if bool(cat.sick):
 			cat.sick_since = int(cat.get("sick_since", Time.get_unix_time_from_system()))
+	Care.wish_minute(tasks, cats)
 	reconcile_cafe_slots()
 
 func start_treatment(cat_id: int) -> bool:
@@ -1056,9 +1069,10 @@ func upgrade_furniture(key: String) -> bool:
 	return true
 
 func buy_food(amount: int = 5, premium: bool = false) -> bool:
-	var cost: int = amount * (30 if not premium else 80)
-	if coins < cost: return false
-	coins -= cost
+	var price := PREMIUM_FOOD_PRICE if premium else FOOD_PRICE
+	if amount <= 0 or amount > coins / price:
+		return false
+	coins -= amount * price
 	if premium:
 		premium_food += amount
 	else:
@@ -1072,22 +1086,22 @@ func boost_price(kind: String) -> int:
 		return roundi(base * pow(1.4, house_level - 1) / 10.0) * 10
 	return base
 
-func buy_boost(kind: String) -> bool:
+func buy_boost(kind: String, amount := 1) -> bool:
 	var price := boost_price(kind)
-	if price <= 0 or coins < price:
+	if price <= 0 or amount <= 0 or amount > coins / price:
 		return false
-	coins -= price
+	coins -= price * amount
 	if kind == "breed":
-		breed_boosts += 1
+		breed_boosts += amount
 	else:
-		treatment_boosts += 1
+		treatment_boosts += amount
 	_save_now()
 	return true
 
 func buy_toys(amount: int = 3) -> bool:
-	var cost: int = amount * 60
-	if coins < cost: return false
-	coins -= cost
+	if amount <= 0 or amount > coins / TOY_PRICE:
+		return false
+	coins -= amount * TOY_PRICE
 	toy_uses += amount
 	_save_now()
 	return true

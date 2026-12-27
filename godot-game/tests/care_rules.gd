@@ -15,6 +15,7 @@ static func _group():
 	return state
 
 static func run(check: Callable) -> void:
+	_wishes(check)
 	var group = _group()
 	var working: Dictionary = group.cats[0]
 	var resting: Dictionary = group.cats[1]
@@ -92,3 +93,45 @@ static func run(check: Callable) -> void:
 	check.call(furnished.cats[0].sick and furnished.cafe_slots[0] == -1,
 		"A neglected cat still loses health and leaves its shift when sick online")
 	furnished.free()
+
+static func _wishes(check: Callable) -> void:
+	var group = _group()
+	group.tick_cat_needs(180)
+	check.call(group.care_wish().is_empty(), "Wait before the first optional wish on a new or legacy save")
+	group.save_game()
+	check.call(group.load_game() and group.tick_cat_needs(60) and group.care_wish().id == 1
+		and group.care_wish().action == "play", "Restore the wish countdown and let an affectionate cat ask for play")
+	group.toy_uses = 0
+	check.call(not group.play(1) and group.care_wish().bonus == 3 and group.get_cat(1).bond == 0,
+		"No toys means no rewards and the request stays available")
+	group.toy_uses = 4
+	check.call(group.feed(1) and group.get_cat(1).bond == 2 and group.play(2) and group.get_cat(2).bond == 4
+		and group.care_wish().id == 1, "Neither the wrong interaction nor a different cat claims the wish")
+	group.offline_care(7200)
+	group.save_game()
+	check.call(group.load_game() and group.care_wish().id == 1 and group.play(1) and group.get_cat(1).bond == 9
+		and group.care_wish().is_empty(), "Keep one wish offline and pay its bonus on the matching action")
+	check.call(group.load_game() and group.play(1) and group.get_cat(1).bond == 13
+		and group.care_wish().is_empty(), "Reopening a save cannot duplicate a wish bonus")
+	group.get_cat(2).trait = "贪吃"
+	group.tick_cat_needs(14 * 60)
+	check.call(group.care_wish().is_empty(), "Leave a break after the previous wish")
+	group.tick_cat_needs()
+	check.call(group.care_wish().id == 2 and group.care_wish().action == "feed", "Rotate requests by cat and preference")
+	group.get_cat(2).bond = 97
+	group.premium_food = 1
+	check.call(group.care_wish().bonus == 1 and group.feed(2, 20, true) and group.get_cat(2).bond == 100
+		and group.premium_food == 0 and group.care_wish().is_empty(), "Preview only the remaining possible bond on a premium meal")
+	group.tick_cat_needs(15 * 60)
+	check.call(group.care_wish().id == 3, "Another eligible cat gets a turn")
+	group.tick_cat_needs(15 * 60)
+	check.call(group.care_wish().id == 1 and group.get_cat(3).bond == 0 and group.get_cat(3).health == 100,
+		"Ignoring a request never penalizes the cat or queues a backlog")
+	group.get_cat(1).mood = 30
+	group.play_all()
+	check.call(group.get_cat(1).bond == 20 and group.care_wish().is_empty(), "One-click care grants the bonus once")
+	group.get_cat(1).sick = true
+	group.get_cat(3).treatment = true
+	group.tick_cat_needs(15 * 60)
+	check.call(group.care_wish().is_empty(), "Skip sick, treated and max-bond cats")
+	group.free()

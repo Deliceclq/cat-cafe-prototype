@@ -5,14 +5,14 @@ const Roster = preload("res://scripts/cat_roster.gd")
 const Visits = preload("res://scripts/visitor_events.gd")
 const Dispatch = preload("res://scripts/dispatch.gd")
 const SUMMARY := {
-	"photo": "选 1 只拍封面    ·    65 金币起",
-	"birthday": "选 2 只陪伴    ·    90 金币起",
-	"dessert": "换上甜点菜单    ·    75 金币",
+	"photo": "选 1 只拍封面    ·    %d 金币起",
+	"birthday": "选 2 只陪伴    ·    %d 金币起",
+	"dessert": "换上甜点菜单    ·    %d 金币",
 	"play": "陪玩 1 次    ·    亲密度 +8",
 	"table": "修好咖啡桌    ·    声望 +1 或 +2",
-	"show": "派遣 5 分钟    ·    额外 95 金币",
+	"show": "派遣 5 分钟    ·    额外 %d 金币",
 	"market": "限购一份    ·    半价补给",
-	"fan": "选 1 只在岗猫    ·    60 金币起"
+	"fan": "选 1 只在岗猫    ·    %d 金币起"
 }
 
 var _ui
@@ -23,7 +23,10 @@ var _ids := []
 func card(main, item: Dictionary) -> void:
 	_ui = main
 	var key: String = item.offer
-	var title := "%s    ›\n%s" % [item.title, SUMMARY[key]]
+	var summary: String = SUMMARY[key]
+	if int(item.reward) > 0:
+		summary = summary % int(item.reward)
+	var title := "%s    ›\n%s" % [item.title, summary]
 	var button: Button = main.add_feature_button(title, _open.bind(item), false, Visits.OFFERS[key][1], "ffedc8")
 	button.name = "Visit%d" % item.id
 	button.custom_minimum_size.y = 108
@@ -49,7 +52,7 @@ func _draw() -> void:
 			var ready: bool = GameState.cafe_operation.is_open and not _ui.cafe_service.active_cats().is_empty()
 			if not ready:
 				_ui.panel_line("先让猫咪上岗并开始营业")
-			_choice("使用甜点菜单    ·    获得 75 金币", "cake", not ready)
+			_choice("使用甜点菜单    ·    获得 %d 金币" % _item.reward, "cake", not ready)
 		_:
 			_pick_cats()
 	_ui.add_feature_button("婉拒邀请", _finish.bind(true, 0), false, "close", "f6dfd4").name = "DeclineVisit"
@@ -59,29 +62,32 @@ func _choice(title: String, glyph: String, disabled: bool, option := 0) -> void:
 
 func _pick_cats() -> void:
 	var total := Visits.needed(_key)
-	var amount := Visits.quote(GameState, _key, _ids)
+	var amount := Visits.quote(GameState, _item, _ids)
 	var label := "确认参加    ·    获得 %d 金币" % amount
 	if _key == "play":
 		label = "陪玩一次    ·    普通玩具 −1"
 		if GameState.toy_uses < 1:
-			_ui.add_feature_button("补充玩具 1 次    ·    60 金币", _restock, GameState.coins < 60, "yarn", Flat.YELLOW)
+			_ui.add_feature_button("补充玩具 1 次    ·    %d 金币" % GameState.TOY_PRICE, _restock, GameState.coins < GameState.TOY_PRICE, "yarn", Flat.YELLOW)
 	elif _key == "show":
-		label = "派去展会    ·    回程额外 95 金币"
+		label = "派去展会    ·    回程额外 %d 金币" % amount
 		if not _ids.is_empty():
 			amount += int(Dispatch.quote(GameState.get_cat(_ids[0]), 2).reward)
 			label = "派去展会    ·    回程共 %d 金币" % amount
 	_ui.panel_line("已选 %d / %d    ·    点头像选择，再点取消" % [_ids.size(), total])
 	_choice(label, "check", _ids.size() != total)
+	var wish := GameState.care_wish() if _key == "play" else {}
 	for cat in GameState.cats:
 		var blocked := Visits.reason(GameState, _key, cat)
 		var id := int(cat.id)
-		var extra := Visits.extra(_key, cat)
+		var extra := Visits.extra(_item, cat)
 		var info := blocked
 		if info.is_empty():
 			if _key == "show":
 				info = "饱腹 %d  ·  派遣 %d 金币" % [cat.satiety, Dispatch.quote(cat, 2).reward]
 			elif _key == "play":
 				info = "心情 %d    ·    亲密度 %d" % [cat.mood, cat.bond]
+				if wish.get("action") == "play" and wish.id == id:
+					info = "心愿  ·  亲密度 %d → %d" % [cat.bond, mini(100, int(cat.bond) + 8 + int(wish.bonus))]
 			else:
 				info = "额外 +%d 金币" % extra if extra else cat.breed
 		var title := "%s%s  ·  %s" % ["已选  " if id in _ids else "", cat.name, info]

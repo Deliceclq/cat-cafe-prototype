@@ -331,10 +331,33 @@ static func away_traffic(elapsed: float) -> float:
 	return MIN_AWAY_TRAFFIC + (1.0 - MIN_AWAY_TRAFFIC) * exp(-extra / 4500.0)
 
 func total_attraction() -> float:
+	return _team_attraction(active_cats())
+
+func _team_attraction(team: Array) -> float:
 	var total := 0.0
-	for cat in active_cats():
+	for cat in team:
 		total += Economy.attraction(cat)
 	return snappedf(total * (1.0 + Progression.house_bonus(store.house_level) / 100.0), 0.01)
+
+# Preview a vacancy or the weakest occupied slot. Rounding each team total
+# first keeps the quoted difference in sync with the cafe HUD.
+func staffing_preview(cat: Dictionary) -> Dictionary:
+	if cat.is_empty() or cat.at_cafe or not store.cat_unavailable_reason(cat).is_empty():
+		return {}
+	var team := active_cats()
+	var before := _team_attraction(team)
+	var replaced := {}
+	if team.size() >= store.cafe_slots.size() and not team.is_empty():
+		var weakest := 0
+		for i in range(1, team.size()):
+			if Economy.attraction(team[i]) < Economy.attraction(team[weakest]):
+				weakest = i
+		replaced = team[weakest]
+		team[weakest] = cat
+	else:
+		team.append(cat)
+	var after := _team_attraction(team)
+	return {"replaced": replaced, "delta": snappedf(after - before, 0.01)}
 
 func arrival_interval() -> float:
 	var menu: Dictionary = MENUS[String(store.cafe_operation["menu"])]

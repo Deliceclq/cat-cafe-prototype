@@ -17,6 +17,7 @@ const Tasks = preload("res://scripts/tasks.gd")
 
 var _ui
 var _visitors := preload("res://scripts/visitor_view.gd").new()
+var _shop := preload("res://scripts/shop_view.gd").new()
 var _weekly := false
 
 func open(key: String, main) -> void:
@@ -27,7 +28,7 @@ func open(key: String, main) -> void:
 		"album": _album()
 		"event": _events()
 		"task": _tasks(Tasks.ready(GameState.tasks, true) and not Tasks.ready(GameState.tasks, false))
-		"shop": _shop()
+		"shop": open_shop(main)
 		"decor": _decor()
 
 func _manager() -> void:
@@ -325,9 +326,10 @@ func task_ready() -> bool:
 func _tasks(weekly: bool) -> void:
 	tick_day()
 	_weekly = weekly
-	var intro := "周一零点刷新   ·   本周按猫舍 %d 级设定目标" % GameState.tasks.task_week_level if weekly else "每天零点更新   ·   每项另得 1 声望"
+	var intro := "每天零点更新   ·   每项另得 1 声望"
 	if weekly:
-		intro += "\n每项另得 3 声望"
+		intro = "周一刷新  ·  猫舍 %d 级  ·  每项 +3 声望" % GameState.tasks.task_week_level
+		intro += "\n每窝 1～4 点，按基础时长计算，加速不减分"
 	_ui.panel_start("task", "店长任务", intro)
 	var hud = _ui.top_hud
 	var tabs := Control.new()
@@ -509,68 +511,9 @@ func _upgrade_furniture(key: String) -> void:
 		_ui.show_notice("金币不足或家具已满级")
 	_furniture_detail(key)
 
-func _shop() -> void:
-	_ui.panel_start("shop", "商店", "持有 %d 金币    ·    猫粮 %d 份    ·    玩具 %d 次" % [
-		GameState.coins, GameState.food_stock, GameState.toy_uses])
-	_ui.add_feature_button("普通猫粮 ×5  ·  饱腹 +20  ·  150 金币", _buy.bind(GameState.buy_food.bind(5), "普通猫粮"), GameState.coins < 150, "food", "fff0c6")
-	_ui.add_feature_button("高级猫粮 ×5  ·  饱腹 +40  ·  400 金币\n1 小时内自然饱腹消耗减半", _buy.bind(GameState.buy_food.bind(5, true), "高级猫粮"), GameState.coins < 400, "bowl", "ffe0c3")
-	_ui.add_feature_button("普通玩具 ×3  ·  心情 +12  ·  180 金币", _buy.bind(GameState.buy_toys.bind(3), "玩具"), GameState.coins < 180, "wand", "d9eee6")
-	for kind in GameState.BOOST_PRICES:
-		var price := GameState.boost_price(kind)
-		var label := "繁育加速" if kind == "breed" else "治疗加速"
-		var item_name := "%s ×1   ·   %s   ·   %d 金币" % [label, "原时长 −10%\n每窝限 3 份" if kind == "breed" else "立即康复", price]
-		_ui.add_feature_button(item_name, _buy.bind(GameState.buy_boost.bind(kind), label), GameState.coins < price,
-			kind, "fbe8d5").name = "BuyBoost_" + kind
-	_ui.panel_line("%s家具    ·    购买后可在装饰中摆放" % ROOM_NAMES[_ui.scene_mode])
-	for key in ROOMS[_ui.scene_mode]:
-		var caption := "购买%s    ·    %d 金币    ·    已有 %d 件" % [NAMES[key], GameState.FURNITURE_PRICE, GameState.furniture_counts[key]]
-		var item: Button = _ui.add_feature_button(caption, _purchase_detail.bind(key))
-		item.name = "Buy_" + key
-		_furniture_icon(item, key)
-
-func _purchase_detail(key: String, quantity := 1) -> void:
-	var cost := GameState.FURNITURE_PRICE * quantity
-	_ui.panel_start("shop", "购买%s" % NAMES[key], "持有 %d 金币    ·    已有 %d 件" % [GameState.coins, GameState.furniture_counts[key]])
-	_furniture_line(key, int(GameState.furniture[key]))
-	_ui.panel_line("单价 %d 金币    ·    同款效果不叠加" % GameState.FURNITURE_PRICE)
-	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 18)
-	_ui.feature_actions.add_child(row)
-	for delta in [-1, 0, 1]:
-		if delta == 0:
-			var count: Label = _ui.panel_line("%d 件" % quantity)
-			count.reparent(row, false)
-			count.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			continue
-		var next: int = quantity + delta
-		var step: Button = _ui.add_feature_button("+" if delta > 0 else "-", _purchase_detail.bind(key, next),
-			next < 1 or next * GameState.FURNITURE_PRICE > GameState.coins, "", Flat.MINT)
-		step.name = "FurniturePlus" if delta > 0 else "FurnitureMinus"
-		step.reparent(row, false)
-		step.custom_minimum_size.x = 110
-	var label := "确认购买    ·    %d 金币" % cost
-	if cost > GameState.coins:
-		label += "（金币不足）"
-	var confirm: Button = _ui.add_feature_button(label, _purchase_furniture.bind(key, quantity), cost > GameState.coins, "coin", Flat.YELLOW)
-	confirm.name = "ConfirmFurniture"
-	_ui.add_feature_button("返回商店", _shop, false, "back")
-
-func _purchase_furniture(key: String, quantity: int) -> void:
-	if GameState.buy_furniture(key, quantity):
-		_ui.cafe_service.refresh_configuration()
-		_ui.show_notice("已购入%s ×%d，可前往装饰摆放" % [NAMES[key], quantity])
-		_ui.refresh_ui()
-	else:
-		_ui.show_notice("金币不足")
-	_shop()
-
-func _buy(purchase: Callable, item: String) -> void:
-	if purchase.call():
-		_ui.show_notice("已购入%s" % item)
-		_ui.refresh_ui()
-	else:
-		_ui.show_notice("金币不足")
-	_shop()
+func open_shop(main, category := "all") -> void:
+	_ui = main
+	_shop.open(main, category, NAMES, _effect_text)
 
 func _decor() -> void:
 	var room: String = _ui.scene_mode
@@ -579,4 +522,4 @@ func _decor() -> void:
 	for key in ROOMS[room]:
 		var level := int(GameState.furniture.get(key, 0))
 		_furniture_line(key, level, _stock_text(key, room) if level else "")
-	_ui.add_feature_button("去商店购买家具", _shop, false, "shop", Flat.MINT)
+	_ui.add_feature_button("去商店购买家具", open_shop.bind(_ui, room), false, "shop", Flat.MINT)

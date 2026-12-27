@@ -10,7 +10,7 @@ static func run(check: Callable) -> void:
 	var monday := {"year": 2026, "month": 12, "day": 28, "weekday": Time.WEEKDAY_MONDAY}
 	var friday := {"year": 2027, "month": 1, "day": 1, "weekday": Time.WEEKDAY_FRIDAY}
 	store.house_level = 2
-	store.tasks = {"daily_feed": 4, "daily_play": 1, "weekly_collect": 800, "market_day": "2026-12-27"}
+	store.tasks = {"daily_feed": 2, "daily_play": 1, "weekly_collect": 800, "market_day": "2026-12-27"}
 	Tasks.roll(store, sunday)
 	var day := Tasks.keys(store.tasks, false)
 	var unique := {}
@@ -18,11 +18,33 @@ static func run(check: Callable) -> void:
 		unique[key] = true
 	check.call(day.size() == 5 and unique.size() == 5 and day[0] == "daily_feed",
 		"Five distinct daily goals include a care activity")
-	check.call(store.tasks.daily_feed == 4 and store.tasks.weekly_collect == 800 and not Tasks.ready(store.tasks, false),
+	check.call(store.tasks.daily_feed == 2 and store.tasks.weekly_collect == 800 and not Tasks.ready(store.tasks, false),
 		"Keep the legacy counters on the first board without granting unearned rewards")
 	var peer := State.new()
 	Tasks.roll(peer, sunday)
 	check.call(day == Tasks.keys(peer.tasks, false), "A local date produces a stable daily board")
+	peer.house_level = 9
+	Tasks.roll(peer, monday)
+	check.call(Tasks.target(peer.tasks, "weekly_collect") == 952000 and Tasks.target(peer.tasks, "weekly_breed") == 18,
+		"A late-game collection target covers about eight half-day receipts")
+	peer.tasks.erase("task_week_coins")
+	peer.tasks.weekly_collect = 280000
+	check.call(not Tasks.roll(peer, monday) and Tasks.claimable(peer.tasks, "weekly_collect"),
+		"Older saves retain a finished but unclaimed collection target for the current week")
+	for minutes in [1, 30, 120, 240]:
+		Tasks.count_birth(peer.tasks, minutes)
+	check.call(peer.tasks.daily_breed == 4 and peer.tasks.weekly_breed == 10, "One kitten per birth, one to four weekly points")
+	peer.cats.assign([peer.make_cat(1, "小白", "尼伯龙猫", "普通", 9, "亲人"),
+		peer.make_cat(2, "小黑", "英短", "普通", 1, "好喂养")])
+	for cat in peer.cats:
+		cat.satiety = 100
+		cat.bond = 50
+	peer.breed_boosts = 1
+	check.call(peer.start_breeding(1, 2) and peer.breeding.odds.seconds < 240 * 60 and peer.accelerate_breeding(),
+		"A well-cared pair can use a booster on a shortened four-hour litter")
+	peer.breeding.finish = 0
+	check.call(peer.process_breeding() and not peer.process_breeding() and peer.tasks.daily_breed == 5
+		and peer.tasks.weekly_breed == 14, "Birth counts the original duration once even after boosts")
 	peer.free()
 	var food := store.food_stock
 	store.tasks.daily_feed += 1

@@ -19,6 +19,12 @@ const FAMILIES := [
 const TALENTS := ["擅长猫咖", "擅长派遣", "擅长繁育", "好喂养", "爱撒娇", "爱干净"]
 const BONUS_SCALE := [100, 120, 150, 200, 300, 450, 700, 1050, 1550, 2300]
 
+static func _bonus(base: int, slot: int, level: int, difficulty: int) -> int:
+	# Advanced and rare families pay a premium for an established cattery.
+	# Keep repeatable, easy requests at their existing difficulty-based rate.
+	var premium := 100 + 10 * (level - 1) if slot >= 3 else 100
+	return roundi(base * BONUS_SCALE[difficulty - 1] * premium / 10000.0)
+
 static func refresh(store, now := int(Time.get_unix_time_from_system())) -> bool:
 	var today := Time.get_date_string_from_system()
 	var board: Dictionary = store.adoptions
@@ -82,7 +88,7 @@ static func generate(store, day: String) -> Dictionary:
 		order.family = home[0]
 		order.message = home[1]
 		order.glyph = home[2]
-		order.bonus = roundi(order.bonus * BONUS_SCALE[level - 1] / 100.0)
+		order.bonus = _bonus(order.bonus, i, level, level)
 		order.cat = {}
 	return {"day": day, "orders": orders, "completed": 0}
 
@@ -128,7 +134,7 @@ static func _refill(store, board: Dictionary, slot: int) -> Dictionary:
 			order.need = "繁育 · %s及以上的%s" % [store.quality_name(order.quality), order.breed]
 			order.bonus = 194
 	# A one-minute kitten should not yield the top-tier bonus on repeat.
-	order.bonus = roundi(order.bonus * BONUS_SCALE[scale - 1] / 100.0)
+	order.bonus = _bonus(order.bonus, slot, level, scale)
 	return order
 
 static func matches(store, order: Dictionary, cat: Dictionary) -> bool:
@@ -147,6 +153,22 @@ static func matches(store, order: Dictionary, cat: Dictionary) -> bool:
 	if order.get("coat", false) and cat.get("coat_variant", "") == "":
 		return false
 	return true
+
+# Only quote requests this cat could actually complete. Eligibility and the
+# active order are checked again by the adoption sheet before any handover.
+static func best_offer(store, orders: Array, cat: Dictionary) -> Dictionary:
+	var best := {}
+	var count := 0
+	for order in orders:
+		if not store.adoption_reason(order, cat).is_empty():
+			continue
+		count += 1
+		if best.is_empty() or int(order.bonus) > int(best.bonus):
+			best = order
+	if best.is_empty():
+		return {}
+	return {"count": count, "order": best.id, "family": best.family, "bonus": int(best.bonus),
+		"total": store.CafeEconomy.sell_price(cat) + int(best.bonus)}
 
 # A pinned tag is inherited, but its star count is capped at quality + 1.
 # Mirror Genetics.newborn's two quality rolls and never roll a kitten here.

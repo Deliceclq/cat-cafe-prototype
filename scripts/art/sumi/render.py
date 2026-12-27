@@ -72,9 +72,10 @@ def pose(i):
     stretch = [.15,.38,.62,.86,1.][i-29] if 29<=i<34 else 0.
     peek = [.48,1.,-.42,-.89][i-34] if 34<=i<38 else 0.
     chase = 38<=i<50
+    jump = 50<=i<56
     spin = (i-37)/13 if chase else 0.
     spring = min(1., sin(spin*pi)*2.3)
-    rise = (i-22)/6 if turn else float(walk)+.9*spring+.78*stretch
+    rise = (i-22)/6 if turn else float(walk or jump)+.9*spring+.78*stretch
     idle = 1-rise
     sit = 0. if portrait else idle
     phase = (i-15)/8 if walk else (spin*2 if chase else 0.)
@@ -148,6 +149,32 @@ def pose(i):
         hx -= .13*spring
         hz += .07*sin(spin*4*pi)**2
         pitch += 8*spring
+    if jump:
+        # Compress with feet planted, push off the hind paws, then tuck
+        # the back legs until the forepaws reach for the landing surface.
+        # Translation of the whole animal is ballistic in room_cats.gd.
+        squat, slope, reach, tuck, trail, lift, nod = [
+            (.18,  .04, .04, .00, .00, .00,  5),
+            (.39,  .08, .10, .00, .00, .00, 10),
+            (.06,  .31, .30, .00, .25, .35, 14),
+            (.02,  .13, .32, .49, .08, .30,  4),
+            (.03, -.19, .33, .37, .00, .02, -7),
+            (.30, -.12, .14, .15, .00, .00, -5),
+        ][i-50]
+        weight = smooth(.02,.85,z)
+        Z += (-squat - slope * np.clip(y*1.6,-1,1))*weight
+        Z += leg*(fore*lift + (1-fore)*tuck)
+        Y += leg*((1-fore)*(trail - .65*tuck) - fore*reach)
+        Y += weight*fore*(.10*squat - .22*reach)
+        hy += .10*squat - .22*reach
+        hz += -squat + slope*.85
+        pitch -= nod
+        yaw -= 4
+        # Counterbalance the pitch with a backward tail sweep.
+        sweep = tail*smooth(1.18,2.56,z)
+        Y += sweep*(.05 + .13*(trail+tuck))
+        X += sweep*(.10 + .14*(trail+tuck))
+        Z -= sweep*(.14 + .95*(trail+tuck))
     if portrait:
         hy,hz,pitch = 0,0,-4
     if sleep:
@@ -223,5 +250,5 @@ def pose(i):
     np.savez_compressed(out / ('pose%02d.npz'%i),xyz=buf[::-1,:,:3].astype('f2'), alpha=(buf[::-1,:,3]>.5))
     print('BAKED',i,flush=True)
 
-for i in (map(int,only) if only else range(50)):
+for i in (map(int,only) if only else range(56)):
     pose(i)

@@ -6,8 +6,7 @@ const Visits = preload("res://scripts/visitor_events.gd")
 const Dispatch = preload("res://scripts/dispatch.gd")
 
 static func _offer(state, key: String) -> int:
-	var row: Array = Visits.OFFERS[key]
-	state.queue_event(row[0], row[2], row[3], {"kind": "visit", "offer": key})
+	Visits.invite(state, key)
 	return int(state.events.front().id)
 
 static func run(check: Callable) -> void:
@@ -67,6 +66,12 @@ static func run(check: Callable) -> void:
 	state.toy_uses = 1
 	check.call(Visits.finish(state, play, [2]) and state.toy_uses == 0 and state.cats[1].bond == 8
 		and state.cats[1].mood == 84, "Play consumes one toy and grants the promised mood and bond")
+	state.tasks.wish_action = "play"
+	state.tasks.wish_cat = 2
+	state.toy_uses = 1
+	check.call(Visits.finish(state, _offer(state, "play"), [2]) and state.cats[1].bond == 19
+		and state.toy_uses == 0 and state.care_wish().is_empty(),
+		"A matched play invitation consumes one toy and one care wish")
 	var dessert := _offer(state, "dessert")
 	cash = state.coins
 	state.cafe_operation.is_open = false
@@ -97,4 +102,20 @@ static func run(check: Callable) -> void:
 	state.dispatches[0].finish = 0
 	check.call(state.process_dispatches() == reward and state.coins == reward and state.process_dispatches() == 0
 		and not state.cats[0].dispatching, "The show pays its dispatch and invitation bonus exactly once")
+	state.cafe_level = 5
+	var middle := _offer(state, "photo")
+	var offer: Dictionary = state.events.front()
+	check.call(offer.reward == 234 and "144 金币" in offer.description and Visits.quote(state, offer, [1]) == 378,
+		"A developed cafe earns more for the invitation and the matching cat")
+	state.cafe_level = 10
+	state.save_game()
+	cash = state.coins
+	check.call(state.load_game() and Visits.finish(state, middle, [1]) and state.coins == cash + 378,
+		"Saving and expanding the cafe do not reprice a pending offer")
+	var late := _offer(state, "photo")
+	check.call(Visits.quote(state, state.events.front(), [1]) == 1192 and Visits.finish(state, late, [1])
+		and state.coins == cash + 378 + 1192, "New photo fees grow with the cafe and match the selection preview")
+	state.queue_event("摄影师来访", "旧邀请", 65, {"kind": "visit", "offer": "photo"})
+	check.call(Visits.quote(state, state.events.front(), [1]) == 105,
+		"Pre-update invitations retain their original flat cat bonus")
 	state.free()

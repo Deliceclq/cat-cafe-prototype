@@ -225,4 +225,15 @@ static func _check_refills(state, kitten_id: int, previous_id: String, check: Ca
 	Adoption.refresh(state, current + 300)
 	check.call(board[0].bonus == 96 and int(board[0].round) == 3,
 		"Easy repeat requests do not scale to a ten-tier payout for one-minute kittens")
+	var high := Adoption.generate(state, "2027-01-01")
+	var rare := 2916 if high.orders[5].has("eyes") else 1416
+	check.call(high.orders[0].bonus == 96 * 23 and high.orders[3].bonus == 8478
+		and high.orders[4].bonus == 10488 and high.orders[5].bonus == roundi(rare * 23 * 1.9),
+		"Only advanced and rare new orders get the cattery premium")
+	var old_offer: int = board[3].bonus
+	board[4].cat = {"name": "测试"}
+	Adoption.complete(state, board[4], current)
+	Adoption.refresh(state, current + 1800)
+	check.call(board[4].bonus == 1368 and board[4].stars == 5 and board[3].bonus == old_offer,
+		"A repeat five-star requirement uses its difficulty limit without repricing other slots")
 	state.house_level = level

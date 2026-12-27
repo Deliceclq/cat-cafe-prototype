@@ -3,6 +3,9 @@ extends RefCounted
 
 const State = preload("res://scripts/game_state.gd")
 const Breeding = preload("res://scripts/breeding.gd")
+const Nursery = preload("res://scripts/breeding_view.gd")
+const ReturnView = preload("res://scripts/return_view.gd")
+const Service = preload("res://scripts/cafe_service.gd")
 
 static func run(check: Callable) -> void:
 	var state := State.new()
@@ -21,6 +24,7 @@ static func run(check: Callable) -> void:
 		"All thirty breeds have a named rare coat and colour")
 	_check_bonuses(state, check)
 	_check_care(check)
+	_check_goals(check)
 	check.call(not state.start_breeding(1, 1) and not state.start_breeding(1, 2, {"parent": 1, "tag": "贪吃"})
 		and not state.start_breeding(1, 2, {"parent": 2, "tag": "独立"}), "Reject self-pairs and forged focus tags")
 	var coins := state.coins
@@ -63,10 +67,15 @@ static func run(check: Callable) -> void:
 		and not state.get_cat(1).breeding and not state.get_cat(2).breeding and state.birth_unread
 		and state.coat_misses["英短"] == 5 and not state.collected_eyes.has("英短") and state.tasks.daily_breed == 1,
 		"An unopened basket releases the parents without revealing the result on reload")
+	check.call(Nursery.new_discoveries(state) == PackedStringArray(["限定色", "异瞳"])
+		and ReturnView.litter_goal(state).key == "Birth" and not state.collected_coats.has("英短"),
+		"Recommend opening the basket without publishing its two first-time album entries")
 	check.call(not state.start_breeding(1, 2) and state.reveal_birth() and not state.reveal_birth()
 		and state.cats.size() == 3 and not state.birth_unread and state.tasks.daily_breed == 1,
 		"An unopened kitten cannot be overwritten or collected twice")
 	var kitten := state.get_cat(3)
+	check.call(Nursery.new_discoveries(state).is_empty() and ReturnView.litter_goal(state).is_empty(),
+		"Opening the basket consumes its announcement, not the stored discoveries")
 	check.call(state.get_cat(2).dispatching and state.sell_cat(2) == 0, "An active dispatch prevents a sale after the birth")
 	check.call(kitten.traits == expected.traits and kitten.quality == expected.quality and kitten.trait_ranks == expected.trait_ranks
 		and kitten.odd_eyes and kitten.coat_variant == Breeding.rare_name("英短"), "Reload never rerolls breeding results")
@@ -135,6 +144,55 @@ static func run(check: Callable) -> void:
 	check.call(state.load_game() and Breeding.boost_seconds(state.breeding) == 60 and state.accelerate_breeding()
 		and state.load_game() and Breeding.boost_seconds(state.breeding) == 60,
 		"Legacy jobs without a forecast take one snapshot and keep it after consuming a boost")
+	state.free()
+
+static func _check_goals(check: Callable) -> void:
+	var state := State.new()
+	state.house_level = 5
+	var one := state.make_cat(1, "奶糖", "英短", "普通", 1, "安静")
+	var two := state.make_cat(2, "团子", "布偶", "良好", 2, "亲人")
+	var three := state.make_cat(3, "阿福", "英短", "稀有", 1, "安静")
+	var baby := state.make_cat(4, "豆豆", "橘猫", "良好", 1, "独立")
+	baby.parents = [{"name": "奶糖"}, {"name": "团子"}]
+	state.cats.assign([one, two, three, baby])
+	state.coat_misses = {"英短": Breeding.GUARANTEE - 1}
+	var pair := ReturnView.litter_goal(state)
+	check.call(pair.key == "Pair" and pair.ids == [1, 3] and pair.left == 1 and state.breeding.is_empty(),
+		"Recommend a same-breed pair for a missing guaranteed coat without starting it")
+	state.put_at_cafe(1, 0)
+	state.put_at_cafe(3, 1)
+	check.call(ReturnView.litter_goal(state).is_empty(), "Never recommend occupied parents")
+	var cafe := Service.new(state)
+	var before := cafe.total_attraction()
+	var preview := cafe.staffing_preview(baby)
+	check.call(preview.replaced.is_empty() and not baby.at_cafe and state.put_at_cafe(4, 2)
+		and is_equal_approx(preview.delta, cafe.total_attraction() - before) and cafe.staffing_preview(baby).is_empty(),
+		"Vacancy prediction includes the house bonus and does not double-count a staff cat")
+	state.remove_from_cafe(2)
+	state.put_at_cafe(2, 2)
+	before = cafe.total_attraction()
+	preview = cafe.staffing_preview(baby)
+	check.call(preview.replaced.id == one.id and state.cafe_slots == [1, 3, 2], "A full shift compares to the weakest cat without unstaffing it")
+	state.remove_from_cafe(0)
+	check.call(state.put_at_cafe(4, 0) and is_equal_approx(preview.delta, cafe.total_attraction() - before),
+		"Replacement prediction equals the change in displayed team attraction")
+	var orders := [
+		{"id": "closed", "family": "林叔", "cat": {"name": "牛奶"}, "bonus": 900},
+		{"id": "rare", "family": "阿晴", "cat": {}, "eyes": true, "bonus": 888},
+		{"id": "best", "family": "奶奶", "cat": {}, "breed": "橘猫", "bonus": 200},
+		{"id": "other", "family": "小麦", "cat": {}, "born": true, "bonus": 96}]
+	check.call(ReturnView.order_goal(state, orders).is_empty(), "Working cats have no available handover")
+	state.remove_from_cafe(0)
+	var offer := state.Adoption.best_offer(state, orders, baby)
+	check.call(offer.count == 2 and offer.total == 200 + state.CafeEconomy.sell_price(baby)
+		and ReturnView.order_goal(state, orders).order == "best", "Choose the highest valid family bonus and quote the full payout")
+	baby.dispatching = true
+	check.call(state.Adoption.best_offer(state, orders, baby).is_empty(), "Dispatch blocks an adoption quote")
+	baby.bond = 77
+	check.call(ReturnView.bond_goal(state).gap == 3 and ReturnView.bond_goal(state).id == 4, "Offer the closest bond milestone")
+	two.bond = 100
+	two.trained_tag = "亲人"
+	check.call(ReturnView.bond_goal(state).gap == 0 and ReturnView.bond_goal(state).id == 2, "An unclaimed specialty outranks a future bond perk")
 	state.free()
 
 static func _check_basket(state, check: Callable) -> void:

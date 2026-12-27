@@ -8,12 +8,13 @@ const LIMIT := 3
 const GENERAL_PER_STAR := 5
 const SPECIALTY_PER_STAR := 3
 const BOND_BONUS := 5
+const TIER_BONUS := 4
 const DURATIONS := {
-	5: {"coins": 1, "items": 1, "cost": 5, "chance": 10},
-	30: {"coins": 5, "items": 2, "cost": 10, "chance": 20},
-	120: {"coins": 18, "items": 3, "cost": 18, "chance": 38},
-	240: {"coins": 32, "items": 4, "cost": 26, "chance": 55},
-	480: {"coins": 56, "items": 5, "cost": 36, "chance": 75}
+	5: {"coins": 1, "items": 1, "cost": 5, "chance": 10, "extra_cap": 1},
+	30: {"coins": 5, "items": 2, "cost": 10, "chance": 20, "extra_cap": 1},
+	120: {"coins": 18, "items": 3, "cost": 18, "chance": 38, "extra_cap": 2},
+	240: {"coins": 32, "items": 4, "cost": 26, "chance": 55, "extra_cap": 3},
+	480: {"coins": 56, "items": 5, "cost": 36, "chance": 75, "extra_cap": 4}
 }
 const DEFAULT_MINUTES := 5
 # The regular's photo invitation always uses the short walk.
@@ -33,6 +34,13 @@ static func extra_label(line: int) -> String:
 	for key in EXTRAS[line]:
 		labels.append(Tasks.ITEMS[key])
 	return "或".join(labels)
+
+static func extra_amount(cats: Array, minutes: int) -> int:
+	# A trained starter can lead the team just as well as a rare cat.
+	var level := 1
+	for cat in cats:
+		level = maxi(level, Economy.level(cat))
+	return mini(int(DURATIONS[minutes].extra_cap), 1 + (level - 1) / 3)
 
 static func duration_label(minutes: int) -> String:
 	return "%d小时" % (minutes / 60) if minutes >= 60 and minutes % 60 == 0 else "%d分钟" % minutes
@@ -55,6 +63,7 @@ static func quote(cat: Dictionary, line: int, minutes := DEFAULT_MINUTES) -> Dic
 	var mood := int(cat.get("mood", 72))
 	var bonus := 10 if mood >= 80 else (-10 if mood < 60 else 0)
 	bonus += 4 * (Economy.level(cat) - 1)
+	bonus += TIER_BONUS * (clampi(int(cat.get("tier", 1)), 1, Economy.MAX_TIER) - 1)
 	bonus += GENERAL_PER_STAR * tag_rank(cat, "擅长派遣") + SPECIALTY_PER_STAR * tag_rank(cat, route.tag)
 	bonus += Bond.skill(cat, Bond.DISPATCH) + Bond.specialty(cat, Bond.DISPATCH)
 	if int(cat.get("bond", 0)) >= 20:
@@ -70,12 +79,13 @@ static func quote(cat: Dictionary, line: int, minutes := DEFAULT_MINUTES) -> Dic
 static func crew_result(jobs: Array, names: PackedStringArray) -> Dictionary:
 	var first: Dictionary = jobs.front()
 	var result := {"line": int(first.line), "minutes": int(first.get("minutes", 0)),
-		"names": "、".join(names), "reward": 0, "food": 0, "toys": 0, "extra": "", "extra_key": ""}
+		"names": "、".join(names), "reward": 0, "food": 0, "toys": 0, "extra": "", "extra_key": "", "extra_amount": 0}
 	for job in jobs:
 		var key: String = job.get("extra", "")
 		if key in EXTRAS[result.line]:
 			result.extra_key = key
-			result.extra = Tasks.ITEMS[key] + " ×1"
+			result.extra_amount = int(job.get("extra_amount", 1))
+			result.extra = "%s ×%d" % [Tasks.ITEMS[key], result.extra_amount]
 		for field in ["reward", "food", "toys"]:
 			result[field] += int(job.get(field, 0))
 	return result

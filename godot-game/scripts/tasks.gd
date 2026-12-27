@@ -3,17 +3,17 @@ extends RefCounted
 ## player first opens the panel. Only the local calendar rotates the board.
 
 const DAILY := {
-	"daily_feed": {"name": "喂食猫咪", "target": 5, "unit": "次", "icon": "bowl", "item": "food_stock", "amount": 3},
-	"daily_play": {"name": "陪猫咪玩耍", "target": 3, "unit": "次", "icon": "wand", "item": "premium_toys", "amount": 1},
+	"daily_feed": {"name": "喂食猫咪", "target": 3, "unit": "次", "icon": "bowl", "item": "food_stock", "amount": 3},
+	"daily_play": {"name": "陪猫咪玩耍", "target": 2, "unit": "次", "icon": "wand", "item": "premium_toys", "amount": 1},
 	"daily_breed": {"name": "繁育小猫", "target": 1, "unit": "只", "icon": "breed", "item": "breed_boosts", "amount": 1},
 	"daily_dispatch": {"name": "完成派遣", "target": 2, "unit": "队", "icon": "dispatch", "item": "premium_food", "amount": 2},
 	"daily_serve": {"name": "接待客人", "target": 100, "unit": "人", "icon": "cafe", "item": "coins", "amount": 120},
 	"daily_adopt": {"name": "完成领养委托", "target": 1, "unit": "单", "icon": "heart_note", "item": "premium_food", "amount": 3},
 	"daily_promo": {"name": "举办宣传活动", "target": 1, "unit": "场", "icon": "promo", "item": "toy_uses", "amount": 3},
-	"daily_letter": {"name": "处理来信", "target": 2, "unit": "封", "icon": "event", "item": "treatment_boosts", "amount": 1}
+	"daily_letter": {"name": "处理来信", "target": 1, "unit": "封", "icon": "event", "item": "treatment_boosts", "amount": 1}
 }
 const WEEKLY := {
-	"weekly_breed": {"name": "繁育小猫", "target": 10, "step": 1, "unit": "只", "icon": "breed", "item": "breed_boosts", "amount": 4},
+	"weekly_breed": {"name": "繁育小猫", "target": 10, "step": 1, "unit": "点", "icon": "breed", "item": "breed_boosts", "amount": 4},
 	"weekly_dispatch": {"name": "完成派遣", "target": 15, "step": 2, "unit": "队", "icon": "dispatch", "item": "premium_food", "amount": 8},
 	"weekly_serve": {"name": "接待客人", "target": 1500, "step": 500, "unit": "人", "icon": "cafe", "item": "premium_toys", "amount": 5},
 	"weekly_collect": {"name": "收取猫咖收益", "target": 40000, "step": 30000, "unit": "金币", "icon": "income", "item": "breed_boosts", "amount": 3}
@@ -57,6 +57,10 @@ static func roll(store, date := Time.get_date_dict_from_system()) -> bool:
 		data.task_day = _daily_keys(today)
 	if week_changed or not data.has("task_week_level"):
 		data.task_week_level = clampi(int(store.house_level), 1, 10)
+		# An existing board without a locked quote keeps its original target
+		# until next Monday, even if the player has yet to claim it.
+		var step := int(data.task_week_level) - 1
+		data.task_week_coins = WEEKLY.weekly_collect.target + step * WEEKLY.weekly_collect.step + step * (step - 1) * 12000
 	store.last_daily_reset = today
 	store.last_weekly_reset = monday
 	return true
@@ -71,6 +75,19 @@ static func count(data: Dictionary, action: String, amount := 1) -> void:
 	if WEEKLY.has(week_key):
 		data[week_key] = int(data.get(week_key, 0)) + amount
 
+static func birth_points(base_minutes: int) -> int:
+	var points := 1
+	for threshold in [30, 120, 240]:
+		if base_minutes >= threshold:
+			points += 1
+	return points
+
+static func count_birth(data: Dictionary, base_minutes: int) -> void:
+	# Count actual kittens for dailies. Feeding, nest care and boosters
+	# never lower the weekly credit.
+	count(data, "breed")
+	data.weekly_breed += birth_points(base_minutes) - 1
+
 static func keys(data: Dictionary, weekly: bool) -> Array:
 	return WEEKLY.keys() if weekly else data.get("task_day", [])
 
@@ -78,6 +95,8 @@ static func definition(key: String) -> Dictionary:
 	return WEEKLY.get(key, DAILY.get(key, {}))
 
 static func target(data: Dictionary, key: String) -> int:
+	if key == "weekly_collect" and data.has("task_week_coins"):
+		return int(data.task_week_coins)
 	var task := definition(key)
 	var level := clampi(int(data.get("task_week_level", 1)), 1, 10)
 	return int(task.target) + (level - 1) * int(task.get("step", 0))

@@ -77,7 +77,7 @@ function Invoke-GodotCheck {
 Write-Output "Isolated Godot project: $verificationRoot"
 Invoke-GodotCheck -Phase 'import' -GodotArguments @('--headless', '--path', $verificationRoot, '--editor', '--import', '--quit')
 if ($HudOnly) {
-  Invoke-GodotCheck -Phase 'hud' -GodotArguments @('--headless', '--path', $verificationRoot, '--fixed-fps', '30', '--quit-after', '1500', 'res://tests/scene_hud_acceptance.tscn')
+  Invoke-GodotCheck -Phase 'hud' -GodotArguments @('--headless', '--path', $verificationRoot, '--fixed-fps', '30', '--quit-after', '2400', 'res://tests/scene_hud_acceptance.tscn')
   return
 }
 if ($RosterOnly) {

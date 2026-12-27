@@ -6,6 +6,7 @@ const Flat = preload("res://scripts/flat_ui.gd")
 const Cat = preload("res://scripts/cat_sprite.gd")
 const Guest = preload("res://scripts/guest_sprite.gd")
 const Paths = preload("res://scripts/room_paths.gd")
+const Perch = preload("res://scripts/perch.gd")
 const WebArt := preload("res://scripts/web_art.gd")
 const ICONS = preload("res://assets/ui/flat_hud/icons.png")
 const IconMap = preload("res://assets/ui/flat_hud/regions.gd")
@@ -66,6 +67,10 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 			_motion_retry_at.clear()
 		else:
 			for cat in _visible_cats:
+				# Only the saved layout owns landing points. A moved or
+				# removed platform must never leave a cat floating in midair.
+				if not cat.perch.is_empty():
+					Perch.cancel(cat)
 				cat.pos = _nav.nearest(cat.pos)
 				_stop(cat)
 				cat.partner = -1
@@ -103,6 +108,9 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 			cat.turn = id * 2
 			cat.first_walk = index == 0 and room == "cafe"
 			cat.partner = -1
+			cat.perch = {}
+			cat.perch_after = _time
+			cat.last_perch = ""
 		cat.coat = Roster.coat_for(data)
 		cat.tint = Roster.tint_for(data)
 		cat.rare = Roster.variant_for(data)
@@ -243,15 +251,56 @@ func _next_rest(cat: Dictionary) -> String:
 	cat.rest_pool.erase(action)
 	return action
 
+func _try_perch(cat: Dictionary) -> bool:
+	if cat.unwell or cat.partner >= 0 or not cat.perch.is_empty() or not cat.route.is_empty():
+		return false
+	if _room == "cafe" and service.cat_actors.get(cat.id, {}).get("customer_id", -1) >= 0:
+		return false
+	var choice := Perch.choose(cat, _items, _nav, _visible_cats, _guests)
+	if choice.is_empty():
+		return false
+	cat.perch = choice
+	_target(cat, choice.launch, "perch:" + str(choice.key))
+	cat.first_walk = false
+	return true
+
+func _pace(cat: Dictionary) -> float:
+	# Match the eight drawn poses to a relaxed 12–14 fps walk at every depth.
+	return (12.0 + int(cat.id) % 3) * Cat.STRIDE / Cat.WALK_FRAMES * _zoom_at(cat.pos)
+
+func _use_furniture(cat: Dictionary, dt: float) -> bool:
+	var p: Dictionary = cat.perch
+	var called: bool = _room == "cafe" and service.cat_actors.get(cat.id, {}).get("customer_id", -1) >= 0
+	if p.stage == "approach":
+		if called or cat.unwell:
+			_stop(cat)
+			cat.perch = {}
+			return false
+		if _move(cat, dt, _pace(cat)):
+			return true
+		if cat.pos.distance_to(p.launch) > 1.0:
+			_stop(cat)
+			cat.perch = {}
+			cat.perch_after = _time + 4.0
+			return false
+		Perch.ascend(cat)
+	if Perch.advance(cat, dt, called or cat.unwell):
+		return true
+	cat.last_perch = p.key
+	cat.perch = {}
+	cat.perch_after = _time + _rng.randf_range(11.0, 21.0)
+	_stop(cat)
+	cat.resting = "sit"
+	cat.pause = _rng.randf_range(1.0, 2.0)
+	return false
+
 func _wander(cat: Dictionary, dt: float) -> void:
 	if cat.unwell:
 		if not cat.route.is_empty():
 			_stop(cat)
 		Cat.rest(cat, "doze", dt)
 		return
-	# Match the eight drawn poses to a relaxed 12–14 fps walk at every depth.
-	var pace := (12.0 + int(cat.id) % 3) * Cat.STRIDE / Cat.WALK_FRAMES
-	if _move(cat, dt, pace * _zoom_at(cat.pos)):
+	if _move(cat, dt, _pace(cat)):
 		if cat.route.is_empty():
 			cat.turn += 1
 			cat.resting = _next_rest(cat)
@@ -259,6 +308,8 @@ func _wander(cat: Dictionary, dt: float) -> void:
 		return
 	cat.pause -= dt
 	if cat.pause <= 0:
+		if _time >= cat.perch_after and _try_perch(cat):
+			return
 		# Small groups gravitate toward the middle of the initial viewport.
 		# A full room spreads out to use the whole floor.
 		var spread := 177.0 + maxi(0, _visible_cats.size() - 2) * 50
@@ -365,6 +416,8 @@ func advance(dt: float) -> void:
 	for cat in _visible_cats:
 		if Cat.motion_files != null and not cat.waiting.is_empty():
 			continue
+		if not cat.perch.is_empty() and _use_furniture(cat, dt):
+			continue
 		if _room == "cafe" and _visit(cat, dt):
 			continue
 		if cat.partner >= 0:
@@ -394,7 +447,11 @@ func _draw() -> void:
 	for guest in _guests.values():
 		queue.append({"depth": guest.pos.y + 1.0, "object": guest})
 	for cat in _visible_cats:
-		queue.append({"depth": cat.pos.y, "object": cat})
+		# Height above the floor must not put the cat behind its support.
+		var depth: float = cat.pos.y
+		if not cat.perch.is_empty() and cat.perch.stage != "approach":
+			depth = maxf(cat.perch.depth, cat.pos.y)
+		queue.append({"depth": depth, "object": cat})
 	queue.sort_custom(func(a,b): return a.depth < b.depth)
 	for entry in queue:
 		var obj: Dictionary = entry.object
@@ -404,7 +461,14 @@ func _draw() -> void:
 		var pos: Vector2 = obj.pos
 		var zoom := _zoom_at(pos)
 		var feline := obj.has("coat")
-		_shadow(pos, (53 if feline else 42) * zoom)
+		var elevated: bool = feline and not obj.perch.is_empty() and obj.perch.stage != "approach"
+		if elevated:
+			zoom = _zoom_at(obj.perch.launch)
+			var lift: float = obj.perch.lift
+			if lift < 1.0:
+				_shadow(pos + Vector2.DOWN * lift * 10.0, (48.0 - 22.0 * lift) * zoom, 1.0 - lift)
+		else:
+			_shadow(pos, (53 if feline else 42) * zoom)
 		if feline:
 			Cat.paint(self, pos, obj.coat, obj.action, obj.facing, obj.phase, zoom, obj.tint, obj.rare, obj.eyes)
 			if obj.action == "pet":
@@ -433,8 +497,10 @@ func _draw() -> void:
 
 var _regular_badge := Flat.box("fff7e9f0", 19, "f6c5a3", 2)
 
-func _shadow(pos: Vector2, radius: float) -> void:
+func _shadow(pos: Vector2, radius: float, opacity := 1.0) -> void:
 	draw_set_transform(pos - Vector2(0, 5), 0.0, Vector2(1,.23))
+	var color := Color("54261315")
+	color.a *= opacity
 	for i in 4:
-		draw_circle(Vector2.ZERO, radius - i * 5, Color("54261315"), true, -1, true)
+		draw_circle(Vector2.ZERO, radius - i * 5, color, true, -1, true)
 	draw_set_transform(Vector2.ZERO)

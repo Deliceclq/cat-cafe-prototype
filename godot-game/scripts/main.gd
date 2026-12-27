@@ -27,6 +27,7 @@ var common_actions := CommonActions.new()
 var feature_panel := Control.new()
 var feature_title: Label
 var feature_body: Label
+var feature_tabs := Control.new()
 var feature_actions := VBoxContainer.new()
 var _sheet := Control.new()
 var _frame := Panel.new()
@@ -378,7 +379,7 @@ func logout() -> void:
 		field.clear()
 	switch_scene("cafe")
 
-func open_action(key: String) -> void:
+func open_action(key: String, context: Dictionary = {}) -> void:
 	if not logged_in or _editing or (is_instance_valid(cat_roster) and cat_roster.visible):
 		return
 	# Opening another action cancels a pending switch, never the download.
@@ -409,7 +410,7 @@ func open_action(key: String) -> void:
 				show_notice("已收取 %d 金币" % amount if amount else "等客人结账后再来收取吧")
 		"care", "breed", "clinic", "market", "clean", "dispatch", "house", "adoption":
 			if scene_mode == "house" or key in ["breed", "adoption"]:
-				house_actions.open(key, self)
+				house_actions.open(key, self, context)
 		"shift", "menu", "promo", "report", "cafe":
 			cafe_actions.open(key, self)
 		"task", "shop", "manager", "event", "album", "bag", "decor":
@@ -432,9 +433,9 @@ func _open_cat_menu() -> void:
 	_reset_input()
 	cat_roster.show_list()
 
-func open_cat_profile(id: int) -> void:
+func open_cat_profile(id: int, show_bond := false) -> void:
 	_open_cat_menu()
-	cat_roster.show_profile(id)
+	cat_roster.show_profile(id, show_bond)
 
 func _return_to_management() -> void:
 	open_action(scene_mode)
@@ -465,6 +466,7 @@ func _build_panel() -> void:
 	feature_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	feature_body.clip_text = false
 	feature_body.add_theme_constant_override("line_spacing", 4)
+	top_hud.place(_sheet, feature_tabs, Rect2(41, 225, 578, 155))
 	_scroll.name = "Options"
 	_scroll.position = Vector2(33, 237)
 	_scroll.size = Vector2(594, 200)
@@ -486,9 +488,10 @@ func _build_panel() -> void:
 
 func panel_start(key: String, title: String, description: String) -> void:
 	_cancel_room_switch()
-	for child in feature_actions.get_children():
-		feature_actions.remove_child(child)
-		child.queue_free()
+	for group in [feature_tabs, feature_actions]:
+		for child in group.get_children():
+			group.remove_child(child)
+			child.queue_free()
 	_page = key
 	var kind := 0
 	if key in ["shift", "cafe", "return"] or key in SceneHUD.MANAGEMENT.cafe:
@@ -517,11 +520,17 @@ func panel_start(key: String, title: String, description: String) -> void:
 func _fit_sheet() -> void:
 	if not feature_panel.visible:
 		return
-	var intro := maxf(48, feature_body.get_combined_minimum_size().y)
+	# Catalog, filters and quantity previews share one stationary sheet.
+	var shop := _page == "shop"
+	var intro := 48.0 if shop else maxf(48, feature_body.get_combined_minimum_size().y)
 	feature_body.size.y = intro
 	var gap := 0 if feature_actions.get_child_count() == 0 else 24
 	var y := 153 + intro + gap
-	var height := clampf(feature_actions.get_combined_minimum_size().y + 3, 0, 1100 - y)
+	if shop:
+		y = feature_tabs.position.y
+		if feature_tabs.get_child_count() > 0:
+			y += feature_tabs.size.y + 14
+	var height := 1100 - y if shop else clampf(feature_actions.get_combined_minimum_size().y + 3, 0, 1100 - y)
 	_scroll.position.y = y
 	_scroll.size.y = height
 	_frame.size.y = y + height + 37
@@ -567,6 +576,8 @@ func add_feature_button(value: String, callback: Callable, disabled := false,
 	var item := Button.new()
 	item.text = value
 	item.disabled = disabled
+	# A swipe starting on a list action must reach its ScrollContainer.
+	item.mouse_filter = Control.MOUSE_FILTER_PASS
 	item.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	item.custom_minimum_size = Vector2(0, 82)
 	item.pressed.connect(callback)
@@ -728,6 +739,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		_return_to_management()
 	elif feature_panel.visible and _page == "event" and feature_actions.has_node("VisitBack"):
 		open_action("event")
+	elif feature_panel.visible and _page == "shop" and feature_actions.has_node("BackToShop"):
+		feature_actions.get_node("BackToShop").pressed.emit()
 	elif feature_panel.visible:
 		_close_page()
 

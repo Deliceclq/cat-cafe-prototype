@@ -192,7 +192,7 @@ func furnishings() -> Array[Dictionary]:
 		var kind := _kind(key)
 		if _textures.has(kind):
 			var cell := Vector2i(_saved[key][0], _saved[key][1])
-			items.append({"texture": _textures[kind], "rect": _sprite_rect(key, cell),
+			items.append({"key": key, "kind": kind, "texture": _textures[kind], "rect": _sprite_rect(key, cell),
 				"footprint": _base_rect(key, cell)})
 	return items
 

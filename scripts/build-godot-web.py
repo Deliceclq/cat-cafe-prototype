@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1] / "godot-game"
 ENGINE_DIR = Path(__file__).resolve().parent / "godot-web"
 TEMPLATE = ENGINE_DIR / "cat-cafe-4.8-web.zip"
 ROOMS = {"cafe": "cafe.png", "house": "cattery.png"}
-MOTION = {f"m{i}": f"cat_roster/movement-{i}.png" for i in range(6)}
+MOTION = {f"m{i}": f"cat_roster/movement-{i}.png" for i in range(7)}
 PREVIEWS = {"roster": "cat_roster/roster.png", **{
     key: f"room_furniture/{key}.png" for key in ("bed", "litter_box", "cat_tree")
 }}

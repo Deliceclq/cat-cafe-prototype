@@ -46,5 +46,5 @@ static func draw_pose(target: RID, origin: Vector2, frame: int, rare_color: Colo
 		var layer := 1 if eye_layer == 0 and facing < 0 else eye_layer
 		var slot := layer * EYE_ORIGINS.size() + frame
 		var eye_area := Rect2(origin + offset, Vector2(56, 40))
-		var source := Vector2(slot % 36 * 56, 880 + floori(slot / 36.0) * 40)
+		var source := Vector2(slot % 36 * 56, 1056 + floori(slot / 36.0) * 40)
 		ATLAS.draw_rect_region(target, eye_area, Rect2(source, eye_area.size))

@@ -15,6 +15,66 @@ const BED_RATING := 0.5
 const BED_RECOVERY := 0.35
 const BASE_RECOVERY := 0.6
 const RATING_CAP := 8.0
+const FIRST_WISH_MINUTES := 4
+const WISH_INTERVAL := 15
+const WISH_BONUS := 3
+const BOND_GAINS := {"feed": 2, "play": 4}
+
+# One optional request for the whole household. The timer and the last cat
+# live alongside the other saved activities and do not advance while away.
+static func _can_ask(cat: Dictionary, action: String) -> bool:
+	if cat.is_empty() or cat.get("sick", false) or cat.get("treatment", false):
+		return false
+	if int(cat.bond) + int(BOND_GAINS[action]) >= 100:
+		return false
+	return int(cat.satiety if action == "feed" else cat.mood) < 100
+
+static func _preference(cat: Dictionary) -> String:
+	match cat.get("trait", ""):
+		"贪吃", "好喂养": return "feed"
+		"活泼", "亲人", "爱撒娇": return "play"
+	return "play" if int(cat.id) % 2 == 0 else "feed"
+
+static func wish_minute(data: Dictionary, cats: Array) -> void:
+	data.wish_wait = int(data.get("wish_wait", FIRST_WISH_MINUTES)) - 1
+	if data.wish_wait > 0:
+		return
+	data.erase("wish_action")
+	var last := int(data.get("wish_cat", -1))
+	var start := cats.find_custom(func(cat): return int(cat.id) == last) + 1
+	for i in cats.size():
+		var cat: Dictionary = cats[(start + i) % cats.size()]
+		var preferred := _preference(cat)
+		for action in [preferred, "play" if preferred == "feed" else "feed"]:
+			if _can_ask(cat, action):
+				data.wish_cat = int(cat.id)
+				data.wish_action = action
+				data.wish_wait = WISH_INTERVAL
+				return
+	# Try again after the next minute of natural consumption.
+	data.wish_wait = 1
+
+static func wish(data: Dictionary, cat: Dictionary) -> Dictionary:
+	var action := str(data.get("wish_action", ""))
+	if not BOND_GAINS.has(action) or not _can_ask(cat, action) or int(data.get("wish_cat", -1)) != int(cat.id):
+		return {}
+	return {"id": int(cat.id), "name": cat.name, "action": action,
+		"text": "想吃猫粮" if action == "feed" else "想和你玩",
+		"bonus": mini(WISH_BONUS, 100 - int(cat.bond) - int(BOND_GAINS[action]))}
+
+# Called only after checking inventory and the relevant meter. All care
+# paths, including bulk actions, consume the same single request.
+static func reward_care(data: Dictionary, cat: Dictionary, action: String) -> void:
+	var request := wish(data, cat)
+	var gain := int(BOND_GAINS[action])
+	if request.get("action", "") == action:
+		gain += int(request.bonus)
+		data.erase("wish_action")
+		data.wish_wait = WISH_INTERVAL
+	elif int(data.get("wish_cat", -1)) == int(cat.id) and action == "feed" and int(cat.mood) + 3 >= 100:
+		# A meal can fill the mood gauge. Do not keep an impossible play request.
+		data.erase("wish_action")
+	cat.bond = mini(100, int(cat.bond) + gain)
 
 static func furniture_effects(furniture: Dictionary) -> Dictionary:
 	var table := int(furniture.get("coffee_table", 0)) * TABLE_PERCENT

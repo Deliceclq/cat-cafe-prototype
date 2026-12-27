@@ -236,7 +236,7 @@ func _expansion_rules() -> void:
 	var service = model(state)
 	state.coins = 649
 	check(not service.expand() and state.coins == 649 and state.cafe_level == 1, "insufficient funds leave the cafe unchanged")
-	var prices := [650, 2200, 7050, 21250, 59500, 152700, 358350, 768650, 1512150]
+	var prices := [650, 2200, 7200, 23250, 71400, 198900, 463950, 851800, 1263150]
 	state.coins = 2882500
 	for next_level in range(2, Service.MAX_LEVEL + 1):
 		var cost: int = service.expansion_cost()
@@ -253,6 +253,16 @@ func _expansion_rules() -> void:
 	check(Service.Progression.cafe_shifts(12) == 9 and service.seats_at(12) == 8
 		and Service.Progression.cafe_shifts(20) == 13 and service.seats_at(20) == 12,
 		"Future levels keep expanding staff and seating")
+	for base in [Service.Progression.HOUSE_BASE_COST, Service.Progression.CAFE_BASE_COST]:
+		var total := 0
+		var previous := 0
+		for level in range(1, 21):
+			var price := Service.Progression.expansion_price(base, level)
+			total += price
+			check(price > previous and price % 50 == 0, "Expansion prices increase in multiples of 50 at level %d" % level)
+			if level == 9:
+				check(price < total * .44, "The last upgrade takes less than 44% of current building costs")
+			previous = price
 	var future := Room.new(service.seats_at(20))
 	var route := future.path(Room.ENTRANCE, Room.seat_position(11))
 	check(future.capacity == 12 and not route.is_empty() and route.back() == Room.seat_position(11),

@@ -234,6 +234,50 @@ func _check_bond(roster: Control, cat: Dictionary) -> void:
 	_check(cat.get("specialty") == "擅长派遣" and not tip.visible, "Apply the specialty to this cat")
 
 
+func _check_wish(main, roster, nav: BaseButton) -> void:
+	var cat := GameState.get_cat(108)
+	cat.sick = false
+	cat.dispatching = false
+	cat.trait = "亲人"
+	cat.mood = 65
+	cat.bond = 0
+	GameState.toy_uses = 1
+	GameState.tasks.wish_wait = 1
+	GameState.tasks.wish_cat = 107
+	GameState.tick_cat_needs(60)
+	roster.hide()
+	main.refresh_ui()
+	_check(nav.get_node("Hint").visible, "Advertise the wish in My Cats")
+	await _press(nav, "Open a wish from the cattery")
+	var shelf := roster.find_child("CatScroll", true, false) as Control
+	var row := roster.find_child("CatRow108", true, false) as Button
+	var wish := roster.find_child("CareWish", true, false) as Label
+	_check(row.has_node("WishHeart") and shelf.get_global_rect().encloses(row.get_global_rect())
+		and wish != null and wish.text == "想和你玩", "Reveal the requesting cat and mark its avatar on a long shelf")
+	await _press(roster.find_child("ViewRecord", true, false), "Inspect the requesting cat")
+	wish = roster.find_child("CareWish", true, false) as Label
+	_check(wish != null and wish.is_visible_in_tree(), "Keep the request visible in the profile")
+	await _press(roster.find_child("PlayCat", true, false), "Fulfil the request from the profile")
+	_check(not nav.get_node("Hint").visible and not row.has_node("WishHeart") and cat.bond == 7
+		and "心愿达成" in roster.find_child("CareFeedback", true, false).text,
+		"Clear wish badges and show the additional bond feedback")
+	await _press(roster.find_child("BackToList", true, false), "Return from the fulfilled wish")
+	await _press(roster.find_child("CloseRoster", true, false), "Leave the cats page")
+	main.open_action("care")
+	GameState.tasks.wish_wait = 1
+	GameState.tasks.wish_cat = 107
+	GameState.tick_cat_needs(60)
+	main.house_actions.tick()
+	await _settle()
+	await _press(main.feature_actions.get_node("CareWish"), "Open the new wish from Today's Care")
+	_check(roster.get_node("Profile").visible and roster._current == 108, "Care opens the requesting cat")
+	GameState.toy_uses = 1
+	await _press(roster.find_child("PlayCat", true, false), "Answer a request reached from care")
+	_check(not main.feature_actions.has_node("CareWish") and cat.bond == 14, "Refresh the underlying care panel after a request")
+	await _press(roster.find_child("BackToList", true, false), "Back to list after care")
+	main._close_page()
+
+
 func _run() -> void:
 	# Use non-sequential IDs and names that don't appear in the sample artwork.
 	GameState.cats.assign([
@@ -442,6 +486,7 @@ func _run() -> void:
 		return
 	_check("饱腹 +5" in roster.find_child("CareFeedback", true, false).text and GameState.get_cat(108).satiety == 100, "Show capped gains")
 	await _check_supplies(roster, GameState.get_cat(108))
+	await _check_wish(main, roster, nav)
 
 	GameState.cats.assign([GameState.get_cat(108)])
 	roster.refresh()
@@ -575,7 +620,7 @@ func _expanded_breeds(main) -> void:
 
 func _house_progression(main) -> void:
 	GameState.house_level = 1
-	var costs := [500, 1700, 5400, 16350, 45750, 117450, 275650, 591300, 1163200]
+	var costs := [500, 1700, 5550, 17900, 54900, 153000, 356900, 655200, 971650]
 	GameState.coins = 2200
 	main.open_action("house")
 	await _settle()

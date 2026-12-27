@@ -10,6 +10,7 @@ const ORIGINS := [
 	Vector2(-1, -1), Vector2(-1, -1), Vector2(-1, -1), Vector2(80, 72), Vector2(85, 68),
 	Vector2(75, 71), Vector2(72, 68), Vector2(117, 66), Vector2(147, 69), Vector2(-1, -1),
 	Vector2(-1, -1), Vector2(-1, -1), Vector2(-1, -1), Vector2(49, 53), Vector2(34, 56),
-	Vector2(23, 64), Vector2(24, 72), Vector2(38, 71), Vector2(59, 74), Vector2(65, 75),
-	Vector2(69, 76), Vector2(85, 75), Vector2(95, 74), Vector2(105, 72),
+	Vector2(23, 64), Vector2(24, 72), Vector2(38, 71), Vector2(59, 74), Vector2(109, 77),
+	Vector2(108, 83), Vector2(111, 56), Vector2(112, 66), Vector2(112, 85), Vector2(109, 94),
+	Vector2(65, 75), Vector2(69, 76), Vector2(85, 75), Vector2(95, 74), Vector2(105, 72),
 ]
