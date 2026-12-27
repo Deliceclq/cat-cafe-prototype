@@ -3,6 +3,7 @@ extends RefCounted
 
 const MAX_LEVEL := 10
 const MAX_TIER := 10
+const MATCH_SCORE := 0.12
 const COSTS := [100, 200, 500, 1500, 4500, 13500, 40500, 121500, 364500]
 const ATTRACT := {"普通": 10, "良好": 16, "稀有": 25, "臻品": 38, "传说": 55}
 const FEES := {"普通": 4, "良好": 6, "稀有": 9, "臻品": 13, "传说": 18}
@@ -71,7 +72,7 @@ static func _trait_rank(cat: Dictionary, tag: String) -> int:
 		return clampi(int(ranks[tag]), 1, 5)
 	return 1
 
-static func _trait_bonus(cat: Dictionary, tag: String) -> int:
+static func trait_bonus(cat: Dictionary, tag: String) -> int:
 	# Values are percentage points at rank 5. Lower quality tags scale down.
 	var maximum: int = {"擅长猫咖": 15, "活泼": 5, "聪明": 4, "亲人": 3, "爱撒娇": 3,
 		"擅长派遣": 3, "擅长繁育": 2, "好喂养": 1, "爱干净": 1,
@@ -81,8 +82,22 @@ static func _trait_bonus(cat: Dictionary, tag: String) -> int:
 static func _trait_total(cat: Dictionary, tags: Array) -> int:
 	var total := 0
 	for tag in tags:
-		total += _trait_bonus(cat, String(tag))
+		total += trait_bonus(cat, String(tag))
 	return total
+
+static func interaction_bonus(cat: Dictionary, tag: String) -> int:
+	match tag:
+		"亲人": return 5 + trait_bonus(cat, tag)
+		"爱撒娇": return trait_bonus(cat, tag)
+		"擅长猫咖": return 15 + trait_bonus(cat, tag)
+	return 0
+
+static func preferred_guest(personality: String) -> String:
+	if personality.contains("亲"):
+		return "cat_lover"
+	if personality.contains("猫咖"):
+		return "photo"
+	return ""
 
 static func attraction(cat: Dictionary, extra_levels: int = 0) -> float:
 	if cat.is_empty():
@@ -103,12 +118,7 @@ static func interaction_fee(cat: Dictionary, extra_levels: int = 0) -> int:
 		return 0
 	var base := int(FEES.get(cat.get("quality", "普通"), 4))
 	var boost := 100 + _tier_bonus(cat) + 10 * floori(clampf(float(cat.get("bond", 0)), 0, 100) / 20)
-	var tags := _trait_list(cat)
-	if tags.has("亲人"):
-		boost += 5 + _trait_bonus(cat, "亲人")
-	if tags.has("爱撒娇"):
-		boost += _trait_bonus(cat, "爱撒娇")
-	if tags.has("擅长猫咖"):
-		boost += 15 + _trait_bonus(cat, "擅长猫咖")
+	for tag in _trait_list(cat):
+		boost += interaction_bonus(cat, tag)
 	# Even a full cafe benefits from training a cat that already works there.
 	return roundi(base * boost / 100.0) + clampi(level(cat) + extra_levels, 1, MAX_LEVEL) - 1

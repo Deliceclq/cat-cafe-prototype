@@ -10,7 +10,7 @@ const OPTIONS := [
 	["欢迎再来  ·  亲密 +4", "婉拒这次邀请"],
 	["拍张合影  ·  35 金币", "安静陪伴  ·  亲密 +5"],
 	["留下爪印  ·  声望 +2", "一起玩耍  ·  亲密 +5"],
-	["下班去街拍", "留店合影  ·  亲密 +6"],
+	["出门街拍", "留店合影  ·  亲密 +6"],
 	["收下毛线球  ·  玩具 +2", "收下小鱼干  ·  猫粮 +3"],
 	["珍藏明信片  ·  声望 +3"]
 ]
@@ -135,9 +135,7 @@ static func paid(store: Node, cat: Dictionary, guest: Dictionary, clock: float, 
 static func outing_blocked(store: Node, cat: Dictionary) -> String:
 	if store.dispatches.any(func(job): return int(job.line) == STREET):
 		return "街区散步已有队伍"
-	var preview := cat.duplicate()
-	preview.at_cafe = false
-	return store.dispatch_unavailable_reason(preview, STREET)
+	return store.dispatch_unavailable_reason(cat, STREET)
 
 static func resolve(store: Node, item: Dictionary, first: bool) -> bool:
 	var cat: Dictionary = store.get_cat(int(item.cat_id))
@@ -148,12 +146,7 @@ static func resolve(store: Node, item: Dictionary, first: bool) -> bool:
 	if step == 3 and first:
 		if not outing_blocked(store, cat).is_empty():
 			return false
-		var slot: int = store.cafe_slots.find(int(cat.id))
-		if slot >= 0:
-			store.remove_from_cafe(slot)
 		if not store.start_dispatch(int(cat.id), STREET):
-			if slot >= 0:
-				store.put_at_cafe(int(cat.id), slot)
 			return false
 	var bond := 0
 	match step:

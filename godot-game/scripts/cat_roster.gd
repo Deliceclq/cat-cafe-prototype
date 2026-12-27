@@ -36,6 +36,7 @@ const TRAIT_COLORS := [
 ]
 const CafeEconomy := preload("res://scripts/cafe_economy.gd")
 const Genetics := preload("res://scripts/breeding.gd")
+const Dispatch := preload("res://scripts/dispatch.gd")
 const Regulars := preload("res://scripts/cafe_regulars.gd")
 const UI := preload("res://scripts/flat_ui.gd")
 const WINDOW := preload("res://assets/ui/flat_hud/window.png")
@@ -127,6 +128,7 @@ var _detail: Control
 var _stats: Control
 var _extra: Control
 var _feedback: Label
+var _tip: Button
 var _message_timer: Timer
 var _snapshot: Array = []
 
@@ -150,6 +152,8 @@ func _ready() -> void:
 	_build_header()
 	_build_list()
 	_build_detail()
+	_tip = _button(self, "CloseTraitTip", Rect2(Vector2.ZERO, VIEW), _hide_tip)
+	_tip.hide()
 	_feedback = _text(self, "", Rect2(60, 111, 600, 56), 22, UI.PAPER)
 	_feedback.name = "CareFeedback"
 	_feedback.add_theme_stylebox_override("normal", UI.box("272524ed", 28))
@@ -220,7 +224,7 @@ func _build_header() -> void:
 	_plate(_profile, Rect2(240, 221, 240, 240), "ffefcd", 120)
 	var title := _text(_profile, "猫咪档案", Rect2(226, 96, 268, 76), 46)
 	title.add_theme_font_override("font", _display)
-	_sell_button = _button(_profile, "SellCat", Rect2(500, 168, 158, 58), _sell_current)
+	_sell_button = _button(_profile, "SellCat", Rect2(510, 163, 158, 58), _sell_current)
 	_plate(_sell_button, Rect2(0, 0, 158, 58), "f3c7b6", 29)
 	_sell_label = _text(_sell_button, "出售", Rect2(4, 0, 150, 58), 22, "7d3429")
 	for pane in [_list, _profile]:
@@ -318,6 +322,7 @@ func show_list() -> void:
 	_slide_shelf(0)
 
 func _show_page(viewing: bool) -> void:
+	_hide_tip()
 	_cancel_gesture()
 	_profile.visible = viewing
 	_list.visible = not viewing
@@ -350,6 +355,7 @@ func show_profile(id: int) -> void:
 	_show_page(true)
 
 func _select_cat(id: int) -> void:
+	_hide_tip()
 	var cat := GameState.get_cat(id)
 	if cat.is_empty():
 		return
@@ -366,6 +372,9 @@ func _cycle(direction: int) -> void:
 	_select_cat(int(cats[posmod(index + direction, cats.size())].id))
 
 func _back() -> void:
+	if _tip.visible:
+		_hide_tip()
+		return
 	if _profile.visible:
 		_show_page(false)
 	else:
@@ -377,6 +386,8 @@ func _input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		get_viewport().set_input_as_handled()
 		_back()
+		return
+	if _tip.visible:
 		return
 	# Godot also sends an emulated mouse event for a real touch.
 	if event.device == InputEvent.DEVICE_ID_EMULATION:
@@ -493,10 +504,10 @@ func _states(cat: Dictionary) -> Array:
 		states.append(["health", "生病待治", "b34033"])
 	if cat.breeding:
 		states.append(["note", "繁育中", "a34f6c"])
-	if cat.dispatching:
-		states.append(["dispatch", "派遣中", "396877"])
 	if cat.at_cafe:
 		states.append(["to_cafe", "营业中", "376654"])
+	if cat.dispatching:
+		states.append(["dispatch", "派遣中", "396877"])
 	if states.is_empty():
 		states.append(["moon", "休息中", "437469"])
 	return states
@@ -588,16 +599,21 @@ func _draw_row(row: Button, cat: Dictionary, current: bool, state: Array) -> voi
 func _draw_selected(cat: Dictionary, states: Array) -> void:
 	_clear(_portrait_art)
 	_clear(_stats)
-	_art(_portrait_art, portrait_for(cat), Rect2(7, 27, 418, 423))
+	var viewing := _profile.visible
+	var two_rows: bool = cat.get("traits", []).size() > 3
+	var art := Rect2(7, 27, 418, 423)
+	if not viewing and two_rows:
+		art = Rect2(26, 22, 380, 385)
+	_art(_portrait_art, portrait_for(cat), art)
 	_icon(_portrait_art, "shine", 50, 94, 39)
 	_icon(_portrait_art, "heart_note", 385, 61, 116).name = "HeartNote"
 	var title := str(cat.name)
-	var viewing := _profile.visible
 	var appearance := Genetics.appearance(cat)
 	if not appearance.is_empty():
-		var mark := Rect2(225, (423 if viewing else 530) - CONTENT_Y, 270, 43)
-		_plate(_stats, mark, "efe1f4", 21)
-		_text(_stats, appearance, mark, 22, "704377").name = "SpecialAppearance"
+		var mark := Rect2(225, 423 - CONTENT_Y, 270, 43) if viewing else Rect2(26, 608 - CONTENT_Y, 168, 54)
+		var detail := _text(_stats, appearance, mark, 20 if not viewing else 22, "704377")
+		detail.name = "SpecialAppearance"
+		detail.add_theme_stylebox_override("normal", UI.box("efe1f4", 24))
 	if viewing:
 		title += " · " + str(cat.breed)
 	var pts := 40 if viewing else 51
@@ -606,16 +622,18 @@ func _draw_selected(cat: Dictionary, states: Array) -> void:
 		pts -= 1
 	var nameplate := _text(_stats, title, Rect2(360 - limit * .5, (465 if viewing else 601) - CONTENT_Y, limit, 69), pts)
 	nameplate.add_theme_font_override("font", _display)
+	var badge := Rect2(156, (171 if viewing else 101) - CONTENT_Y, 90, 42)
+	var level := _text(_stats, "Lv.%d" % CafeEconomy.level(cat), badge, 22, "70502c")
+	level.name = "CatLevel" if viewing else "WindowLevel"
+	level.add_theme_stylebox_override("normal", UI.box("ffedbd", 21))
 	if not viewing:
-		var badge := Rect2(45, 608 - CONTENT_Y, 114, 54)
-		_plate(_stats, badge, "d9efe5", 27)
-		_text(_stats, "Lv.%d" % CafeEconomy.level(cat), badge, 26, "28594b").name = "WindowLevel"
+		_draw_traits(cat)
 	if not viewing and title.length() <= 4:
 		var half := _display.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, pts).x * .5
 		for sign_x in [-1, 1]:
 			var mark := _icon(_stats, "paw", 360 + sign_x * (half + 38), 638 - CONTENT_Y, 33)
 			mark.self_modulate = Color("cbcbcb80")
-	_draw_meta(cat, states[0])
+	_draw_meta(cat, states)
 	for i in STATS.size():
 		var stat: Array = STATS[i]
 		var value := clampi(int(cat.get(stat[0], 0)), 0, 100)
@@ -631,13 +649,16 @@ func _draw_selected(cat: Dictionary, states: Array) -> void:
 	if viewing:
 		_draw_extra(cat, states)
 
-func _draw_meta(cat: Dictionary, state: Array) -> void:
+func _draw_meta(cat: Dictionary, states: Array) -> void:
 	var meta := "%d 阶  ·  %s" % [cat.tier, cat.quality]
 	if not _profile.visible:
 		meta = str(cat.breed) + "  ·  " + meta
 	var text_width := ceili(UI.font().get_string_size(meta, HORIZONTAL_ALIGNMENT_LEFT, -1, 23).x) + 5
 	var stars := maxi(1, QUALITIES.find(cat.quality) + 1)
-	var badge_width := 258 if _profile.visible else 58 + str(state[1]).length() * 23
+	var badge_width := 0
+	if not _profile.visible:
+		for state in states:
+			badge_width += 54 + str(state[1]).length() * 23
 	var x := 360 - (text_width + 12 + stars * 26 + badge_width) / 2
 	var y := (554 if _profile.visible else 700) - CONTENT_Y
 	_text(_stats, meta, Rect2(x, y - 20, text_width, 40), 23, UI.MUTED)
@@ -646,9 +667,9 @@ func _draw_meta(cat: Dictionary, state: Array) -> void:
 		_icon(_stats, "star", x + 12, y, 26)
 		x += 26
 	if _profile.visible:
-		var badge := Rect2(x + 18, y - 23, badge_width - 18, 46)
-		_plate(_stats, badge, "d9efe5", 23)
-		var attraction := _text(_stats, "猫咖吸引力  %s" % CafeEconomy.attraction_text(cat), badge, 25, "28594b")
+		var badge := Rect2(255, 171 - CONTENT_Y, 240, 42)
+		var attraction := _text(_stats, "猫咖吸引力  %s" % CafeEconomy.attraction_text(cat), badge, 22, "28594b")
+		attraction.add_theme_stylebox_override("normal", UI.box("d9efe5", 21))
 		attraction.name = "CafeAttraction"
 		attraction.mouse_filter = Control.MOUSE_FILTER_STOP
 		attraction.tooltip_text = "初始吸引力范围：%s" % CafeEconomy.attraction_range_text(cat)
@@ -656,30 +677,90 @@ func _draw_meta(cat: Dictionary, state: Array) -> void:
 			if (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT) or (event is InputEventScreenTouch and event.pressed):
 				_tell("同品质同品阶初始范围：%s" % CafeEconomy.attraction_range_text(cat)))
 	else:
-		_icon(_stats, state[0], x + 31, y, 37)
-		_text(_stats, state[1], Rect2(x + 55, y - 20, badge_width - 54, 40), 23, state[2])
+		for state in states:
+			var width := str(state[1]).length() * 23 + 5
+			_icon(_stats, state[0], x + 26, y, 37)
+			_text(_stats, state[1], Rect2(x + 49, y - 20, width, 40), 23, state[2])
+			x += 49 + width
 
 func _draw_traits(cat: Dictionary) -> void:
 	var tags: Array = cat.get("traits", [cat.get("trait", "亲人")])
 	var ranks: Dictionary = cat.get("trait_ranks", {})
 	var group := Control.new()
-	group.name = "PersonalityTags"
-	_put(_extra, group, Rect2(96, 0, 528, 88))
+	var viewing := _profile.visible
+	group.name = "PersonalityTags" if viewing else "WindowTraits"
+	_put(_extra if viewing else _stats, group, Rect2(96, 0 if viewing else 507 - CONTENT_Y, 528, 88))
 	var columns := 2 if tags.size() == 4 else 3
 	var compact := tags.size() > 3
-	var height := 36 if compact else 48
+	var height := 36 if compact else (48 if viewing else 42)
+	var step := 180 if viewing else 160
 	for start in range(0, tags.size(), columns):
 		var count := mini(columns, tags.size() - start)
-		var x := (group.size.x - (count * 180 - 12)) * .5
+		var x := (group.size.x - (count * step - 12)) * .5
 		var y := (9 if start == 0 else 51) if compact else 19
+		if not viewing and not compact:
+			y = 42
 		for col in count:
 			var tag := str(tags[start + col])
 			var rank := clampi(int(ranks.get(tag, 1)), 1, 5)
 			var colors: Array = TRAIT_COLORS[rank - 1]
-			var rect := Rect2(x + col * 180, y, 168, height)
-			var chip := _text(group, "%s  %d★" % [tag, rank], rect, 22 if compact else 23, colors[1])
-			chip.name = "Trait%d" % (start + col)
-			chip.add_theme_stylebox_override("normal", UI.box(colors[0], height / 2))
+			var rect := Rect2(x + col * step, y, step - 12, height)
+			var target := _button(group, "Trait%d" % (start + col), rect.grow(3), _trait_tip.bind(tag))
+			var chip := _text(target, "%s  %d★" % [tag, rank], Rect2(Vector2(3, 3), rect.size), 22 if compact or not viewing else 23, colors[1])
+			chip.name = "Caption"
+			chip.add_theme_stylebox_override("normal", UI.box(colors[0], height / 2, UI.PAPER, 0 if viewing else 2))
+
+func _hide_tip() -> void:
+	_tip.hide()
+	_clear(_tip)
+
+static func trait_effects(cat: Dictionary, tag: String) -> PackedStringArray:
+	var lines := PackedStringArray()
+	var rank := Dispatch.tag_rank(cat, tag)
+	var boost := CafeEconomy.trait_bonus(cat, tag)
+	var fee := CafeEconomy.interaction_bonus(cat, tag)
+	if boost:
+		lines.append("猫咖基础吸引力  +%d%%" % boost)
+	if fee:
+		lines.append("基础互动收入  +%d%%" % fee)
+	var guest := CafeEconomy.preferred_guest(tag)
+	if cat.get("trait") == tag and not guest.is_empty():
+		lines.append("%s互动评分  +%.2f（上限 1）" % ["拍照客人" if guest == "photo" else "爱猫客人", CafeEconomy.MATCH_SCORE])
+	if tag == "擅长繁育":
+		lines.append("限定色概率提高 %d 个百分点" % (rank * Genetics.COAT_PER_STAR))
+	if tag == "擅长派遣":
+		lines.append("这只猫在所有派遣路线的金币  +%d%%" % (rank * Dispatch.GENERAL_PER_STAR))
+	for route in Dispatch.ROUTES:
+		if route.tag == tag:
+			lines.append("这只猫在%s的金币  +%d%%" % [route.name, rank * Dispatch.SPECIALTY_PER_STAR])
+	if tag == "贪吃":
+		lines.append("喜欢零食，暂时没有数值加成")
+	elif not boost and lines.is_empty():
+		lines.append("当前星级没有数值加成")
+		if tag in ["爱干净", "好喂养", "安静", "独立"]:
+			lines.append("同名标签达到 3★ 时，基础吸引力 +1%")
+	return lines
+
+func _trait_tip(tag: String) -> void:
+	var cat := GameState.get_cat(_current)
+	var rank := Dispatch.tag_rank(cat, tag)
+	if rank <= 0:
+		return
+	_hide_tip()
+	_feedback.hide()
+	var colors: Array = TRAIT_COLORS[rank - 1]
+	var lines := trait_effects(cat, tag)
+	var height := 182 + 50 * lines.size()
+	var y := 640 - height * .5
+	_plate(_tip, Rect2(Vector2.ZERO, VIEW), "382d286f", 0)
+	_plate(_tip, Rect2(78, y, 564, height), UI.PAPER, 39)
+	_plate(_tip, Rect2(218, y + 27, 284, 58), colors[0], 29)
+	_text(_tip, "%s   %d★" % [tag, rank], Rect2(218, y + 27, 284, 58), 29, colors[1]).name = "TraitTitle"
+	_icon(_tip, "close", 592, y + 50, 42)
+	for i in lines.size():
+		_text(_tip, lines[i], Rect2(90, y + 101 + 50 * i, 540, 50), 25, "305f53")
+	_text(_tip, "繁育时可以点选这个标签传给小猫", Rect2(90, y + height - 66, 540, 48), 22, UI.MUTED)
+	_tip.show()
 
 func _draw_extra(cat: Dictionary, states: Array) -> void:
 	_clear(_extra)
@@ -720,7 +801,7 @@ func _sell_current() -> void:
 		return
 	var price := GameState.sell_cat(_current)
 	if price <= 0:
-		_tell("当前猫咪正在繁育、治疗或派遣中，暂时不能出售")
+		_tell("%s，暂时不能出售" % GameState.departure_reason(cat))
 		return
 	_tell("已出售 %s，获得 %d 金币" % [cat.name, price])
 	_current = -1 if GameState.cats.is_empty() else int(GameState.cats[0].id)
@@ -731,11 +812,13 @@ func _draw_upgrade(cat: Dictionary) -> void:
 	var level := CafeEconomy.level(cat)
 	var cost := CafeEconomy.upgrade_cost(cat)
 	if _sell_label:
-		_sell_label.text = "出售  %d" % CafeEconomy.sell_price(cat)
+		_sell_button.disabled = bool(cat.dispatching)
+		_sell_button.get_child(0).add_theme_stylebox_override("panel", UI.box("e7dfcf" if cat.dispatching else "f3c7b6", 29))
+		_sell_label.text = "派遣中禁售" if cat.dispatching else "出售  %d" % CafeEconomy.sell_price(cat)
+		_sell_label.add_theme_color_override("font_color", Color(UI.MUTED if cat.dispatching else "7d3429"))
 	_plate(_extra, Rect2(65, 416, 590, 108), "f7f0e1", 32)
-	_text(_extra, "Lv.%d" % level, Rect2(80, 425, 100, 43), 29).name = "CatLevel"
-	_icon(_extra, "coin", 207, 446, 37)
-	_text(_extra, str(GameState.coins), Rect2(235, 425, 135, 43), 24, UI.MUTED).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_icon(_extra, "coin", 121, 446, 37)
+	_text(_extra, "持有  %d" % GameState.coins, Rect2(148, 425, 220, 43), 24, UI.MUTED).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	var fee := CafeEconomy.interaction_fee(cat)
 	if cost == 0:
 		_text(_extra, "互动  %d 金币/次" % fee, Rect2(76, 467, 294, 43), 23, UI.MUTED)

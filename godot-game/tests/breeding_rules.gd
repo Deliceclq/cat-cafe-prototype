@@ -23,10 +23,10 @@ static func run(check: Callable) -> void:
 		and not state.start_breeding(1, 2, {"parent": 2, "tag": "独立"}), "Reject self-pairs and forged focus tags")
 	var coins := state.coins
 	check.call(state.start_breeding(1, 2, focus) and not state.process_breeding() and state.free_cat_spaces() == 1
-		and not state.put_at_cafe(1, 0) and not state.start_dispatch(2, 0) and state.sell_cat(2) == 0,
-		"Reserve space and lock both parents while breeding")
+		and not state.put_at_cafe(1, 0) and state.start_dispatch(2, 0) and state.sell_cat(2) == 0,
+		"Reserve space, lock parents out of shifts and allow a parallel dispatch")
 	check.call(state.cancel_breeding() and not a.breeding and not b.breeding and state.coins == coins
-		and state.free_cat_spaces() == 2 and state.coat_misses.is_empty(), "Cancel for free without advancing guarantees")
+		and b.dispatching and state.free_cat_spaces() == 2 and state.coat_misses.is_empty(), "Cancel without interrupting dispatch or advancing guarantees")
 
 	b.breed = "布偶"
 	a.breed = "缅因"
@@ -51,12 +51,13 @@ static func run(check: Callable) -> void:
 	state.breeding.odds.eyes = 100
 	var expected := Breeding.newborn(state, 3, [a, b], state.breeding)
 	state.save_game()
-	check.call(state.load_game() and state.free_cat_spaces() == 1 and state.breeding.focus.tag == "独立",
+	check.call(state.load_game() and state.get_cat(2).dispatching and state.free_cat_spaces() == 1 and state.breeding.focus.tag == "独立",
 		"Restore a running pair, reserved capacity and selected inheritance")
 	state.breeding.finish = 0
 	check.call(state.process_breeding() and not state.process_breeding() and state.cats.size() == 3
 		and state.coins == coins and state.last_kitten_id == 3 and state.birth_unread, "Resolve a saved litter exactly once")
 	var kitten := state.get_cat(3)
+	check.call(state.get_cat(2).dispatching and state.sell_cat(2) == 0, "An active dispatch prevents a sale after the birth")
 	check.call(kitten.traits == expected.traits and kitten.quality == expected.quality and kitten.trait_ranks == expected.trait_ranks
 		and kitten.odd_eyes and kitten.coat_variant == Breeding.rare_name("英短"), "Reload never rerolls breeding results")
 	check.call(kitten.parents.size() == 2 and kitten.parents[0].name == "橘宝" and kitten.parents[0].tag == "独立"

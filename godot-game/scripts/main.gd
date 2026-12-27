@@ -133,6 +133,9 @@ func _process(delta: float) -> void:
 	var born := GameState.process_breeding()
 	var cured := GameState.process_treatments()
 	var reward := GameState.process_dispatches()
+	var letters := GameState.deliver_adoption_mail()
+	if letters:
+		show_notice("收到新家的照片，去「事件」看看吧")
 	if born and _page != "breed":
 		show_notice("小猫出生了，点「繁育」查看它的模样")
 	if cured > 0:
@@ -143,8 +146,10 @@ func _process(delta: float) -> void:
 	if feature_panel.visible:
 		if (_page == "breed" and born) or (_page == "dispatch" and reward > 0) or (cured > 0 and _page in ["clinic", "care"]):
 			house_actions.open(_page, self)
-		elif reward > 0 and _page == "event":
+		elif (reward > 0 or letters > 0) and _page == "event":
 			common_actions.open("event", self)
+		elif _page == "adoption" and (day != GameState.last_daily_reset or born or cured > 0 or reward > 0):
+			house_actions.refresh_adoption(day != GameState.last_daily_reset)
 		elif day != GameState.last_daily_reset and _page in ["market", "task"]:
 			open_action(_page)
 		house_actions.tick()
@@ -280,8 +285,8 @@ func open_action(key: String) -> void:
 			if scene_mode == "cafe":
 				var amount := GameState.collect_income()
 				show_notice("已收取 %d 金币" % amount if amount else "等客人结账后再来收取吧")
-		"care", "breed", "clinic", "market", "clean", "dispatch", "house":
-			if scene_mode == "house" or key == "breed":
+		"care", "breed", "clinic", "market", "clean", "dispatch", "house", "adoption":
+			if scene_mode == "house" or key in ["breed", "adoption"]:
 				house_actions.open(key, self)
 		"shift", "menu", "promo", "report", "cafe":
 			cafe_actions.open(key, self)
@@ -357,7 +362,7 @@ func panel_start(key: String, title: String, description: String) -> void:
 	var kind := 0
 	if key in SceneHUD.RIGHT.cafe:
 		kind = 1
-	elif key in ["breed", "care", "clinic"]:
+	elif key in ["breed", "care", "clinic", "adoption"]:
 		kind = 2
 	elif key in ["shop", "market", "bag", "decor"]:
 		kind = 3

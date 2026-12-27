@@ -2,6 +2,7 @@ extends Node
 
 const CafeEconomy = preload("res://scripts/cafe_economy.gd")
 const Breeding = preload("res://scripts/breeding.gd")
+const Adoption = preload("res://scripts/adoption.gd")
 
 const SAVE_PATH := "user://cat_cafe_save.json"
 const APP_VERSION := "godot-0.1.0"
@@ -65,6 +66,8 @@ var last_saved_at: int = 0
 var market_refreshes: int = 0
 var market_cats: Array[Dictionary] = []
 var events: Array[Dictionary] = []
+var adoptions := {}
+var adoption_mail: Array[Dictionary] = []
 var dispatches: Array[Dictionary] = []
 var furniture: Dictionary = {"litter_box": 1, "cat_tree": 0, "bed": 0, "coffee_table": 1, "window": 1, "plant": 0}
 # All copies of a furniture type share a single level.
@@ -289,18 +292,22 @@ func play(cat_id: int) -> bool:
 	_save_now()
 	return true
 
+# Only the primary activities block one another. Dispatch is a parallel job.
 func cat_unavailable_reason(cat: Dictionary) -> String:
 	if cat.is_empty():
 		return "猫咪不存在"
 	if bool(cat.get("breeding", false)):
 		return "繁育中"
-	if bool(cat.get("dispatching", false)):
-		return "派遣中"
 	if bool(cat.get("treatment", false)):
 		return "治疗中"
 	if bool(cat.get("sick", false)) or int(cat.get("health", 100)) <= 0:
 		return "生病"
 	return ""
+
+func departure_reason(cat: Dictionary) -> String:
+	if cat.get("dispatching", false):
+		return "派遣中"
+	return cat_unavailable_reason(cat)
 
 func reconcile_cafe_slots() -> void:
 	# Slots are authoritative. Derive the house flag from unique, eligible IDs.
@@ -338,7 +345,7 @@ func put_at_cafe(cat_id: int, slot: int) -> bool:
 	return true
 
 func can_treat_for_cafe(cat: Dictionary) -> bool:
-	if cat.is_empty() or bool(cat.get("at_cafe", false)) or bool(cat.get("breeding", false)) or bool(cat.get("dispatching", false)):
+	if cat.is_empty() or bool(cat.get("at_cafe", false)) or bool(cat.get("breeding", false)):
 		return false
 	if bool(cat.get("treatment", false)):
 		return treatment_slots.any(func(job: Dictionary) -> bool: return int(job.get("cat_id", -1)) == int(cat.id))
@@ -435,10 +442,17 @@ func upgrade_cat(cat_id: int, expected_level: int) -> bool:
 
 func sell_cat(cat_id: int) -> int:
 	var cat := get_cat(cat_id)
-	if cat.is_empty() or not cat_unavailable_reason(cat).is_empty():
+	if not departure_reason(cat).is_empty():
 		return 0
-	record_owned_breeds()
 	var price := CafeEconomy.sell_price(cat)
+	_release_cat(cat)
+	coins += price
+	_save_now()
+	return price
+
+func _release_cat(cat: Dictionary) -> void:
+	var cat_id := int(cat.id)
+	record_owned_breeds()
 	preload("res://scripts/cafe_regulars.gd").on_sale(self, cat)
 	if last_kitten_id == cat_id:
 		last_kitten_id = -1
@@ -451,9 +465,63 @@ func sell_cat(cat_id: int) -> int:
 		if int(cats[index].id) == cat_id:
 			cats.remove_at(index)
 			break
-	coins += price
-	_save_now()
-	return price
+
+func adoption_board() -> Array:
+	var today := Time.get_date_string_from_system()
+	if adoptions.get("day") != today or adoptions.get("orders", []).size() != 6:
+		adoptions = Adoption.generate(self, today)
+		_save_now()
+	return adoptions.orders
+
+func adoption_reason(order: Dictionary, cat: Dictionary) -> String:
+	if order.is_empty() or not order.get("cat", {}).is_empty():
+		return "委托已完成"
+	if not Adoption.matches(self, order, cat):
+		return "不符合要求"
+	var reason := departure_reason(cat)
+	if not reason.is_empty():
+		return reason
+	if cat.at_cafe:
+		return "猫咖营业中"
+	if cats.size() <= 1:
+		return "需保留最后一只猫"
+	return ""
+
+func complete_adoption(order_id: String, cat_id: int) -> int:
+	# Look up the active request again. Never trust the UI's cached bonus or
+	# eligibility, and persist the payment and removal in a single save.
+	var board := adoption_board()
+	var cat := get_cat(cat_id)
+	for order in board:
+		if order.id != order_id:
+			continue
+		if not adoption_reason(order, cat).is_empty():
+			return 0
+		var first := board.all(func(entry): return entry.cat.is_empty())
+		var amount := CafeEconomy.sell_price(cat) + int(order.bonus)
+		order.cat = Adoption.keepsake(cat)
+		order.paid = amount
+		Adoption.schedule(self, order, first)
+		_release_cat(cat)
+		coins += amount
+		_save_now()
+		return amount
+	return 0
+
+func deliver_adoption_mail() -> int:
+	var now := int(Time.get_unix_time_from_system())
+	var count := 0
+	for i in range(adoption_mail.size() - 1, -1, -1):
+		var mail := adoption_mail[i]
+		if int(mail.due) > now:
+			continue
+		queue_event("%s的新家" % mail.cat.name, mail.message, 0,
+			{"kind": "adoption", "family": mail.family, "cat": mail.cat, "glyph": mail.glyph})
+		adoption_mail.remove_at(i)
+		count += 1
+	if count:
+		_save_now()
+	return count
 
 func collect_income(_minutes: int = 1) -> int:
 	var amount := maxi(0, cafe_pending)
@@ -557,11 +625,10 @@ var last_dispatch_reward := ""
 func dispatch_unavailable_reason(cat: Dictionary, line: int) -> String:
 	if line < 0 or line >= Dispatch.ROUTES.size():
 		return "路线不存在"
-	var reason := cat_unavailable_reason(cat)
-	if not reason.is_empty():
-		return reason
-	if cat.at_cafe:
-		return "猫咖营业中"
+	if cat.is_empty():
+		return "猫咪不存在"
+	if cat.get("dispatching", false):
+		return "派遣中"
 	if int(cat.satiety) < Dispatch.ROUTES[line].cost:
 		return "饱腹不足"
 	return ""
@@ -778,6 +845,7 @@ func _save_now() -> void:
 		"cafe_slots": cafe_slots, "breeding": breeding, "last_saved_at": last_saved_at,
 		"cafe_pending": cafe_pending, "cafe_operation": cafe_operation,
 		"market_refreshes": market_refreshes, "market_cats": market_cats, "events": events,
+		"adoptions": adoptions, "adoption_mail": adoption_mail,
 		"dispatches": dispatches, "furniture": furniture, "furniture_counts": furniture_counts, "tasks": tasks}
 	payload["treatment_slots"] = treatment_slots
 	payload["clinic_beds"] = clinic_beds
@@ -873,9 +941,20 @@ func load_game() -> bool:
 	events.clear()
 	for event in data.get("events", []):
 		if event is Dictionary: events.append(event)
+	adoptions = data.adoptions if data.get("adoptions") is Dictionary else {}
+	adoption_mail.clear()
+	for mail in data.get("adoption_mail", []):
+		if mail is Dictionary and mail.has_all(["due", "family", "cat", "message", "glyph"]):
+			adoption_mail.append(mail)
 	dispatches.clear()
+	for cat in cats:
+		cat.dispatching = false
 	for dispatch in data.get("dispatches", []):
-		if dispatch is Dictionary: dispatches.append(dispatch)
+		if dispatch is Dictionary:
+			dispatches.append(dispatch)
+			var member := get_cat(int(dispatch.get("cat_id", -1)))
+			if not member.is_empty():
+				member.dispatching = true
 	var saved_furniture: Variant = data.get("furniture", {})
 	if saved_furniture is Dictionary:
 		furniture.merge(saved_furniture, true)

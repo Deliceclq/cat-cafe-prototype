@@ -113,7 +113,8 @@ func _check_trait_chips(roster: Control, profile: Control, cat: Dictionary) -> v
 		var colors := {}
 		var readable := true
 		for i in count:
-			var chip := group.get_child(i) as Label
+			var target := group.get_child(i) as Button
+			var chip := target.get_node("Caption") as Label
 			var tag: String = cat.traits[i]
 			var rank: int = cat.trait_ranks[tag]
 			var style := chip.get_theme_stylebox("normal") as StyleBoxFlat
@@ -121,13 +122,33 @@ func _check_trait_chips(roster: Control, profile: Control, cat: Dictionary) -> v
 				chip.get_theme_font_size("font_size")).x
 			readable = readable and style != null and chip.text == "%s  %d★" % [tag, rank] \
 				and width <= chip.size.x - 8 and group.get_global_rect().encloses(chip.get_global_rect()) \
-				and chip.mouse_filter == Control.MOUSE_FILTER_IGNORE
+				and chip.mouse_filter == Control.MOUSE_FILTER_IGNORE and target.mouse_filter == Control.MOUSE_FILTER_STOP
 			for other in rects:
-				readable = readable and not chip.get_rect().intersects(other)
-			rects.append(chip.get_rect())
+				readable = readable and not target.get_rect().intersects(other)
+			rects.append(target.get_rect())
 			if style:
 				colors[style.bg_color] = true
 		_check(readable and colors.size() == mini(count, 5), "Keep trait names, stars and distinct fills readable at %d chips" % count)
+	_check(profile.get_node("SellCat").disabled, "Disable selling during dispatch")
+	var tip := roster.get_node("CloseTraitTip") as Button
+	var group := profile.find_child("PersonalityTags", true, false)
+	for i in 6:
+		await _press(group.get_child(i), "Tap ranked trait %d" % i)
+		_check(tip.visible and tip.get_node("TraitTitle").text.contains(traits[i]), "Show the correct trait")
+		var text := tip.find_children("*", "Label", true, false).map(func(label): return label.text)
+		if i == 0:
+			_check("猫咖基础吸引力  +15%" in text and "基础互动收入  +30%" in text, "Show actual five-star cafe percentages")
+		elif i == 1:
+			_check("限定色概率提高 4 个百分点" in text, "Show the breeding bonus as percentage points")
+		elif i == 2:
+			_check("这只猫在所有派遣路线的金币  +15%" in text, "Show dispatch effects per cat")
+		elif i == 3:
+			_check("这只猫在广告拍摄的金币  +6%" in text, "Show the applicable route")
+		elif i == 4:
+			_check("当前星级没有数值加成" in text and "同名标签达到 3★ 时，基础吸引力 +1%" in text, "Explain the three-star threshold")
+		elif i == 5:
+			_check("猫咖基础吸引力  +1%" in text, "Show the active bonus after the threshold")
+		await _press(tip, "Dismiss the trait without touching underlying actions")
 	cat.traits = saved[0]
 	cat.trait_ranks = saved[1]
 	cat.dispatching = saved[2]
@@ -188,6 +209,10 @@ func _run() -> void:
 	_check(not profile.visible and _has_coat(portrait, "brit"), "Swiping left on the portrait wraps around without opening a profile")
 	await _swipe(window_center, Vector2(125, 10), true)
 	_check(not profile.visible and _has_coat(portrait, "orange"), "Dragging right with a mouse selects the previous cat")
+	var first_chip := roster.find_child("WindowTraits", true, false).get_child(0) as Button
+	await _swipe(first_chip.get_global_rect().get_center(), Vector2(-110, 0))
+	_check(not roster.get_node("CloseTraitTip").visible and _has_coat(portrait, "brit"), "Swiping from a window chip changes cats without opening a tip")
+	await _swipe(window_center, Vector2(110, 0))
 	await _swipe(window_center, Vector2(25, -95))
 	_check(not profile.visible and _has_coat(portrait, "orange"), "Vertical drags are neither taps nor horizontal swipes")
 	await _swipe(Vector2(205, 947), Vector2(34, 0))
@@ -206,7 +231,7 @@ func _run() -> void:
 	if not _check(is_instance_valid(profile) and profile.is_visible_in_tree(), "Display the cat profile"):
 		return
 	_check(_has_coat(profile, "orange"), "Keep the orange cat in its profile")
-	_check_trait_chips(roster, profile, selected)
+	await _check_trait_chips(roster, profile, selected)
 	_check_attraction(profile, selected)
 	var next_value := CafeEconomy.attraction_text(selected, 1)
 	var fee := CafeEconomy.interaction_fee(selected)
@@ -228,8 +253,9 @@ func _run() -> void:
 		return
 	_check(GameState.coins == 0 and selected.level == 2 and "金币不足" in roster.find_child("CareFeedback", true, false).text,
 		"Give feedback without upgrading or overspending")
-	await _swipe(Vector2(318, 658), Vector2(113, 12))
-	_check(profile.visible and _has_coat(profile, "rag"), "Swipe right across the profile to view the previous cat")
+	var profile_chip := profile.find_child("PersonalityTags", true, false).get_child(1) as Button
+	await _swipe(profile_chip.get_global_rect().get_center(), Vector2(113, 12))
+	_check(profile.visible and not roster.get_node("CloseTraitTip").visible and _has_coat(profile, "rag"), "Swiping from a profile chip selects the previous cat without opening a tip")
 	_check_attraction(profile, GameState.get_cat(43))
 	await _swipe(portrait.get_global_rect().get_center(), Vector2(-110, -10))
 	_check(profile.visible and _has_coat(profile, "orange"), "Swipe left across the profile portrait to return to the orange cat")
@@ -301,6 +327,11 @@ func _run() -> void:
 	if not await _press(last, "Select the last acquired cat"):
 		return
 	_check(not profile.visible and _has_coat(portrait, "tux"), "Selecting the last avatar stays in the roster")
+	var window_tags := roster.find_child("WindowTraits", true, false)
+	_check(window_tags != null and window_tags.get_child_count() == GameState.get_cat(108).traits.size()
+		and roster.find_child("WindowLevel", true, false).text == "Lv.10", "Window displays the selected cat's tags and level")
+	await _press(window_tags.get_child(0), "Inspect a tag on the window")
+	await _press(roster.get_node("CloseTraitTip"), "Dismiss window details")
 	if not await _press(portrait, "Open the selected cat from the portrait"):
 		return
 	_check(_has_coat(last, "tux") and _has_coat(profile, "tux"), "Show the black-and-white coat on both the row and profile")

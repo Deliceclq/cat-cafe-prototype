@@ -485,9 +485,8 @@ func interaction_score(type: String, cat: Dictionary) -> float:
 	var quality := float(store.quality_income(String(cat.get("quality", "普通"))))
 	var score := .22 + health * .14 + mood * .24 + bond * .12 + minf(.2, quality * .035)
 	score += float(effects["interaction"])
-	var personality := String(cat.get("trait", ""))
-	if (type == "cat_lover" and personality.contains("亲")) or (type == "photo" and personality.contains("猫咖")):
-		score += .12
+	if not type.is_empty() and type == Economy.preferred_guest(String(cat.get("trait", ""))):
+		score += Economy.MATCH_SCORE
 	if type == "vip":
 		score -= .08
 	return clampf(score, .2, 1.0)

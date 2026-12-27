@@ -2,14 +2,14 @@ extends Control
 ## Screen-space controls only. The room panorama and its gestures stay below this layer.
 signal chosen(key: String)
 
-const LEFT := ["event", "bag", "album"]
+const LEFT := ["event", "bag", "album", "adoption"]
 const RIGHT := {"cafe": ["shift", "menu", "promo", "report", "cafe"],
 	"house": ["clinic", "dispatch", "market", "clean", "house"]}
 const QUICK_Y := 993
 const QUICK_HEIGHT := 108
 const BOTTOM := ["cats", "breed", "task", "shop"]
 const LABELS := {
-	"event":"事件", "bag":"物品", "album":"图鉴", "decor":"家具布局",
+	"event":"事件", "bag":"物品", "album":"图鉴", "decor":"家具布局", "adoption":"领养委托",
 	"shift":"阵容", "menu":"菜单", "promo":"宣传", "report":"报告", "cafe":"管理",
 	"clinic":"治疗室", "dispatch":"派遣", "market":"宠物市场", "clean":"清洁", "house":"管理",
 	"cats":"我的猫咪", "breed":"繁育", "task":"任务", "shop":"商店",
@@ -108,7 +108,7 @@ func button(parent: Node, key: String, rect: Rect2, callback: Callable) -> Butto
 
 func _shortcut(key: String, pos: Vector2) -> void:
 	var node := _action_button(self, key, Rect2(pos, Vector2(116, 119)))
-	image(node, Flat.icon(key), Rect2(14, -1, 88, 88)).name = "Icon"
+	image(node, Flat.icon("heart_note" if key == "adoption" else key), Rect2(14, -1, 88, 88)).name = "Icon"
 	var caption := text(node, LABELS[key], Rect2(0, 78, 116, 37), 23, INK)
 	caption.add_theme_color_override("font_outline_color", Color(PAPER))
 	caption.add_theme_constant_override("outline_size", 7)
@@ -133,11 +133,12 @@ func panel_icon(parent: Node, key: String, area: Rect2) -> void:
 	image(parent, buttons[key].get_node("Icon").texture, area)
 
 func _build_top() -> void:
-	var manager := _action_button(self, "manager", Rect2(10, 14, 199, 108))
-	plate(manager, Rect2(32, 17, 164, 70), PAPER, 35)
+	var manager := _action_button(self, "manager", Rect2(10, 14, 242, 108))
+	plate(manager, Rect2(32, 17, 210, 70), PAPER, 35)
 	image(manager, Flat.icon("manager"), Rect2(-3, -1, 108, 108)).name = "Icon"
-	_level = text(manager, "", Rect2(96, 20, 85, 41), 26, INK)
-	plate(manager, Rect2(99, 61, 80, 10), "e4ddd0", 5)
+	_level = text(manager, "", Rect2(96, 20, 132, 41), 24, INK)
+	_level.name = "HouseLevel"
+	plate(manager, Rect2(99, 61, 125, 10), "e4ddd0", 5)
 	_xp = plate(manager, Rect2(99, 61, 1, 10), "e9ac31", 5)
 
 	plate(self, Rect2(513, 17, 187, 64), PAPER, 32).name = "CoinPlate"
@@ -244,9 +245,11 @@ func refresh(room: String, care: int, free_market: bool, reward: bool, notices: 
 	else:
 		_attraction.visible = false
 		_attraction_plate.visible = false
-	_fit_number(_level, "Lv.%d" % (1 + floori(GameState.reputation / 25.0)), 26)
-	_xp.size.x = 80 * (GameState.reputation % 25) / 25.0
+	_fit_number(_level, "猫舍 Lv.%d" % GameState.house_level, 24)
+	var cost := GameState.house_upgrade_cost()
+	_xp.size.x = 125 * clampf(float(GameState.coins) / cost, 0.0, 1.0) if cost > 0 else 125.0
 	_xp.visible = _xp.size.x > 0
+	buttons.manager.tooltip_text = "猫舍已满级" if not cost else "猫舍扩建资金  %d / %d" % [GameState.coins, cost]
 	buttons.care.visible = room == "house"
 	buttons.income.visible = room == "cafe"
 	if room == "cafe":

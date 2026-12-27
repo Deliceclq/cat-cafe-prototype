@@ -77,7 +77,7 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 		previous[actor.id] = actor
 	_visible_cats.clear()
 	for data in GameState.cats:
-		if bool(data.at_cafe) != (room == "cafe") or data.get("treatment", false) or data.dispatching:
+		if bool(data.at_cafe) != (room == "cafe") or data.get("treatment", false):
 			continue
 		var id := int(data.id)
 		var cat: Dictionary = previous.get(id, {})

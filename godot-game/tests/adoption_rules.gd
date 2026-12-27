@@ -1,0 +1,116 @@
+extends RefCounted
+## Run in the isolated cafe acceptance project, never against a player's save.
+
+const State = preload("res://scripts/game_state.gd")
+const Economy = preload("res://scripts/cafe_economy.gd")
+
+static func _requests(board: Array) -> Array:
+	var rows := []
+	for order in board:
+		rows.append([order.id, order.family, order.need, int(order.bonus), order.cat.is_empty()])
+	return rows
+
+static func run(check: Callable) -> void:
+	var state := State.new()
+	var parent := state.make_cat(1, "奶糖", "英短", "普通", 1, "好喂养")
+	parent.traits = ["好喂养", "爱干净", "活泼"]
+	parent.trait_ranks = {"好喂养": 1, "爱干净": 1, "活泼": 1}
+	state.cats.assign([parent, state.make_cat(2, "团子", "布偶", "良好", 2, "亲人"),
+		state.make_cat(3, "橘宝", "橘猫", "普通", 1, "亲人")])
+	state.put_at_cafe(2, 0)
+	var board := state.adoption_board()
+	var day := Time.get_date_string_from_system()
+	var ids := {}
+	for order in board:
+		if order.has_all(["id", "family", "need", "bonus", "cat"]) and not order.family.is_empty() \
+				and not order.need.is_empty() and order.bonus > 0 and order.cat.is_empty():
+			ids[order.id] = true
+	var valid: bool = board.size() == 6 and ids.size() == 6 and state.adoptions.day == day
+	check.call(valid, "Generate six distinct open family requests with requirements and a bonus")
+	if not valid:
+		state.free()
+		return
+	var original := _requests(board)
+	state.save_game()
+	state.adoptions = {}
+	check.call(state.load_game() and _requests(state.adoption_board()) == original, "The same day's requests survive reloading")
+	board = state.adoption_board()
+	var kitten_order := str(board[0].id)
+	var friendly_id := str(board[1].id)
+	var before := state.coins
+	check.call(not state.adoption_reason(board[0], state.get_cat(1)).is_empty()
+		and state.complete_adoption(kitten_order, 1) == 0, "A starter cat cannot satisfy a home-bred kitten request")
+	check.call(state.adoption_reason(board[1], state.get_cat(3)).is_empty()
+		and not state.adoption_reason(board[1], state.get_cat(1)).is_empty()
+		and state.complete_adoption(friendly_id, 1) == 0, "Match the requested personality and reject unsuitable cats")
+	check.call(state.complete_adoption("missing", 3) == 0 and state.complete_adoption(friendly_id, 99) == 0,
+		"Missing requests and missing cats cannot be handed over")
+	check.call(not state.adoption_reason(board[1], state.get_cat(2)).is_empty()
+		and state.complete_adoption(friendly_id, 2) == 0 and state.cafe_slots[0] == 2,
+		"Adoption cannot take a cat off its cafe shift")
+	var friendly := state.get_cat(3)
+	for flag in ["sick", "treatment", "dispatching", "breeding"]:
+		friendly[flag] = true
+		check.call(not state.adoption_reason(board[1], friendly).is_empty()
+			and state.complete_adoption(friendly_id, 3) == 0, "Recheck %s before handing over a selected cat" % flag)
+		friendly[flag] = false
+	check.call(state.coins == before and state.cats.size() == 3 and _requests(state.adoption_board()) == original,
+		"Rejected handovers preserve the roster, balance and requests")
+
+	# Exercise the first full-house loop using a real litter with both rare features.
+	state.start_breeding(1, 3)
+	state.breeding.finish = 0
+	state.breeding.odds.eyes = 100
+	for outcome in state.breeding.odds.outcomes:
+		outcome.rate = 100
+	state.process_breeding()
+	var id := state.last_kitten_id
+	var baby := state.get_cat(id)
+	check.call(state.free_cat_spaces() == 0 and state.adoption_reason(board[0], baby).is_empty(),
+		"The first newborn has a matching request even in a full house")
+	state.upgrade_cat(id, 1)
+	var amount := Economy.sell_price(baby) + int(board[0].bonus)
+	before = state.coins
+	check.call(state.complete_adoption(kitten_order, id) == amount and state.coins == before + amount
+		and baby.upgrade_spent > 0, "Pay the sale value including the upgrade refund plus the family bonus once")
+	check.call(state.free_cat_spaces() == 1 and state.get_cat(id).is_empty() and not state.birth_unread
+		and state.last_kitten_id == -1 and state.cafe_slots[0] == 2, "Release the slot and birth hint while preserving shifts")
+	check.call(state.load_game() and state.coins == before + amount and state.get_cat(id).is_empty()
+		and state.adoption_board()[0].cat.get("name") == baby.name, "Resume with the completed request and its cat snapshot")
+	check.call(state.collected_breeds.has(baby.breed) and state.collected_coats.has(baby.breed)
+		and state.collected_eyes.has(baby.breed) and state.next_cat_id() > id,
+		"Keep coat and eye discoveries and retire the adopted cat's ID")
+	check.call(state.adoption_mail.size() == 1 and state.deliver_adoption_mail() == 0,
+		"First household schedules a delayed photo, not an immediate letter")
+	state.adoption_mail[0].due = 0
+	check.call(state.deliver_adoption_mail() == 1 and state.load_game() and state.deliver_adoption_mail() == 0
+		and state.events[0].kind == "adoption" and state.events[0].cat.odd_eyes
+		and state.events[0].cat.coat_variant == baby.coat_variant, "A delayed photo retains the kitten's look and arrives exactly once")
+	check.call(state.resolve_event(int(state.events[0].id)) and state.coins == before + amount
+		and not state.resolve_event(int(state.events[0].id)), "Reading a thank-you card cannot pay twice")
+	var reserved := state.start_breeding(1, 3)
+	check.call(reserved, "The released slot can be reserved for another litter")
+	if not reserved:
+		state.free()
+		return
+	state.breeding.finish = 0
+	state.process_breeding()
+	id = state.last_kitten_id
+	before = state.coins
+	check.call(not state.adoption_reason(state.adoption_board()[0], state.get_cat(id)).is_empty()
+		and state.complete_adoption(kitten_order, id) == 0 and state.coins == before and not state.get_cat(id).is_empty(),
+		"A second eligible kitten cannot claim a completed request after reloading")
+
+	state.adoptions.day = "2000-01-01"
+	board = state.adoption_board()
+	check.call(board.size() == 6 and state.adoptions.day == day and board.all(func(order): return order.cat.is_empty()),
+		"A new calendar day resets all six requests")
+	var stale_id := friendly_id.replace(day, "2000-01-01")
+	check.call(stale_id != friendly_id and state.complete_adoption(stale_id, 3) == 0 and state.coins == before,
+		"Yesterday's selection cannot complete today's request")
+	state.cats.assign([state.get_cat(3)])
+	state.reconcile_cafe_slots()
+	check.call(not state.adoption_reason(board[1], state.get_cat(3)).is_empty()
+		and state.complete_adoption(board[1].id, 3) == 0 and state.cats.size() == 1 and state.coins == before,
+		"Keep the last cat even when the family would otherwise match")
+	state.free()

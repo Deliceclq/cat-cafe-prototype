@@ -4,6 +4,7 @@ extends RefCounted
 
 const SECONDS := 60
 const GUARANTEE := 6
+const COAT_PER_STAR := 1
 const COATS := {
 	"英短": ["星雾蓝", "83b7ff"], "橘猫": ["蜜桃汽水", "ff8b88"], "三花": ["春日樱", "fdabcf"],
 	"布偶": ["紫藤雪", "baa4ff"], "金渐层": ["琥珀蜜", "f19c43"], "银渐层": ["薄荷霜", "65dfc2"],
@@ -41,7 +42,7 @@ static func forecast(store, first: Dictionary, second: Dictionary) -> Dictionary
 		var kind: String = store.canonical_breed(parent.breed)
 		if store.breed_tier(kind) <= store.house_level and not kinds.has(kind):
 			kinds.append(kind)
-		skill += clampi(int(parent.get("trait_ranks", {}).get("擅长繁育", 0)), 0, 5)
+		skill += COAT_PER_STAR * clampi(int(parent.get("trait_ranks", {}).get("擅长繁育", 0)), 0, 5)
 		eye_rate += 7 if parent.get("odd_eyes", false) else 0
 		qualities.append(mini(cap_rank, store.quality_rank(parent.quality)))
 	qualities.sort()

@@ -61,6 +61,7 @@ func _run() -> void:
 		_seed_recovery()
 	else:
 		preload("res://tests/breeding_rules.gd").run(check)
+		preload("res://tests/adoption_rules.gd").run(check)
 		preload("res://tests/regular_rules.gd").run(check)
 		_roster_rules()
 		_economy_rules()
@@ -118,8 +119,21 @@ func _roster_rules() -> void:
 	state.cats[0].breeding = true
 	check(not state.treat_and_assign(1, 0) and state.cats[0].sick, "a shift cannot interrupt breeding")
 	state.cats[0].breeding = false
-	state.cats[0].dispatching = true
-	check(not state.treat_and_assign(1, 0) and state.cats[0].sick, "a shift cannot interrupt dispatch")
+	state.cats[0].satiety = 70
+	check(state.start_dispatch(1, 0) and state.cats[0].sick and not state.start_dispatch(1, 1),
+		"an ill cat can start one trip without clearing illness")
+	check(state.treat_and_assign(1, 0) and state.cats[0].dispatching and state.cats[0].at_cafe,
+		"treat and staff a dispatched cat without interrupting its trip")
+	check(state.start_dispatch(2, 1) and state.load_game() and state.cafe_cat_at(1).get("dispatching", false)
+		and state.sell_cat(2) == 0, "a dispatch never releases a shift or permits a sale on reload")
+	var income: int = state.cafe_pending
+	service = model(state, state.last_saved_at)
+	service.tick(120)
+	check(service.active_cats().size() == 2 and state.cafe_pending > income, "dispatched hosts still earn cafe income")
+	for job in state.dispatches:
+		job.finish = 0
+	check(state.process_dispatches() > 0 and state.cafe_cat_at(1).id == 2 and state.sell_cat(2) > 0,
+		"a completed trip unlocks selling without clearing the shift")
 
 func _economy_rules() -> void:
 	var state := fresh(false)

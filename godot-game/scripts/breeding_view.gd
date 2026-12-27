@@ -69,6 +69,8 @@ func _pick() -> void:
 		prompt = "再选一只猫，就能预览遗传结果"
 	_ui.panel_start("breed", "猫咪繁育", prompt)
 	_pair_art(false, true)
+	if full:
+		_ui.add_feature_button("领养委托  ·  为猫咪寻找新家", _ui.open_action.bind("adoption"), false, "heart_note", "d9efe3")
 	if _has_kitten():
 		_ui.add_feature_button("查看上次出生记录", _birth, false, "note", "ffedbc")
 	for cat in GameState.cats:
@@ -188,6 +190,8 @@ func _compare(waiting: bool) -> void:
 		var action := "猫舍已满   ·   需要 1 个空位" if full else "确认繁育    ·    免费    ·    1 分钟"
 		var confirm: Button = _ui.add_feature_button(action, _confirm, full, "breed", Flat.YELLOW)
 		confirm.name = "ConfirmBreeding"
+		if full:
+			_ui.add_feature_button("查看领养委托", _ui.open_action.bind("adoption"), false, "heart_note", "d9efe3")
 		_ui.add_feature_button("查看遗传规则", _rules, false, "note")
 
 func _forecast(odds: Dictionary) -> void:
@@ -270,4 +274,5 @@ func _birth() -> void:
 	var extra := "、".join(kitten.traits.slice(2))
 	_text(family, "自己的个性  ·  " + extra, Rect2(12, 124, 554, 54), 22, PEACH)
 	_ui.add_feature_button("查看小猫档案", _ui.open_cat_profile.bind(int(kitten.id)), false, "note", Flat.YELLOW)
+	_ui.add_feature_button("查看领养委托", _ui.open_action.bind("adoption"), false, "heart_note", "d9efe3")
 	_ui.add_feature_button("返回繁育室", _pick, false, "back")

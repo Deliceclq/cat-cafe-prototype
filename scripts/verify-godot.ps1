@@ -81,7 +81,7 @@ if ($HudOnly) {
   return
 }
 if ($RosterOnly) {
-  Invoke-GodotCheck -Phase 'roster' -GodotArguments @('--headless', '--path', $verificationRoot, '--fixed-fps', '30', '--quit-after', '300', 'res://tests/cat_roster_acceptance.tscn')
+  Invoke-GodotCheck -Phase 'roster' -GodotArguments @('--headless', '--path', $verificationRoot, '--fixed-fps', '30', '--quit-after', '600', 'res://tests/cat_roster_acceptance.tscn')
   return
 }
 Invoke-GodotCheck -Phase 'rules' -GodotArguments @('--headless', '--path', $verificationRoot, '--fixed-fps', '60', '--quit-after', '3600', 'res://tests/cafe_acceptance.tscn')

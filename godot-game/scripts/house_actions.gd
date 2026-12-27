@@ -14,6 +14,7 @@ const RESCUE_NAMES := [
 var _ui
 var _timers: Array[Dictionary] = []
 var _nursery := Nursery.new()
+var _adoption := preload("res://scripts/adoption_view.gd").new()
 
 func open(key: String, main) -> void:
 	_ui = main
@@ -26,6 +27,10 @@ func open(key: String, main) -> void:
 		"house": _house()
 		"care": _care()
 		"breed": _nursery.open(main, _capacity_hint())
+		"adoption": _adoption.open(main)
+
+func refresh_adoption(new_day: bool) -> void:
+	_adoption.refresh(new_day)
 
 func _done(key: String, message: String) -> void:
 	open(key, _ui)
@@ -95,7 +100,7 @@ func _active_route(line: int) -> Array:
 
 func _dispatch() -> void:
 	_timers.clear()
-	_ui.panel_start("dispatch", "派遣任务", "每条路线可选 1 至 3 只，出发时消耗饱腹。\n以下为每只猫的基础奖励，返回后自动入账。")
+	_ui.panel_start("dispatch", "派遣任务", "每队 1 至 3 只，出发扣饱腹，完成自动入账。\n派遣不影响营业、繁育和治疗，期间不能出售。")
 	for line in Dispatch.ROUTES.size():
 		var route: Dictionary = Dispatch.ROUTES[line]
 		var jobs := _active_route(line)
@@ -159,6 +164,11 @@ func _choose(line: int, selected: Array) -> void:
 			updated.erase(id)
 		else:
 			updated.append(id)
+		var primary := GameState.cat_unavailable_reason(cat)
+		if cat.at_cafe:
+			primary = "营业中"
+		if not primary.is_empty():
+			action = primary + "  ·  " + action
 		var label := "%s  Lv.%d   ·   %s\n饱腹 %d  ·  心情 %d" % [cat.name, Economy.level(cat), action, cat.satiety, cat.mood]
 		if reason.is_empty():
 			label += "  ·  %d 金币" % Dispatch.quote(cat, line).reward

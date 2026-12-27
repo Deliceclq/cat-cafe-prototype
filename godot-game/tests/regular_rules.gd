@@ -60,11 +60,10 @@ static func run(check: Callable) -> void:
 			cat.satiety = satiety
 		check.call(state.resolve_event(item.id) and not state.resolve_event(item.id), "resolve chapter %d only once" % step)
 		if step == 3:
-			check.call(cat.dispatching and not cat.at_cafe and state.dispatches.size() == 1,
-				"the street photo choice starts one real outing")
+			check.call(cat.dispatching and cat.at_cafe and state.dispatches.size() == 1,
+				"the street photo choice starts one real outing without removing the host")
 			state.dispatches.front().finish = 0
 			state.process_dispatches()
-			state.put_at_cafe(2, 0)
 	check.call(cat.regular.tips == 50 and int(service.totals.tips) >= old_tips + 50 and
 		int(service.totals.income) == state.cafe_pending and state.toy_uses == 7 and Regulars.profile(cat).contains("花街明信片"),
 		"regular tips reconcile to the bill and the outing leaves the right souvenir")

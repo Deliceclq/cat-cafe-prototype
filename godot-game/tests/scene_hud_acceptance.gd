@@ -1,6 +1,6 @@
 extends Node
 
-const SHARED := ["manager", "event", "bag", "album", "decor", "breed", "task", "shop"]
+const SHARED := ["manager", "event", "bag", "album", "decor", "breed", "task", "shop", "adoption"]
 const CAFE := ["shift", "menu", "promo", "report", "cafe"]
 const HOUSE := ["clinic", "dispatch", "market", "clean", "house"]
 const CafeEconomy := preload("res://scripts/cafe_economy.gd")
@@ -386,7 +386,7 @@ func _reminders() -> void:
 	_check(("%d 金币" % estimate) in main.feature_actions.get_child(0).text and "猫粮 ×1" in main.feature_actions.get_child(0).text,
 		"Show exact total and food before dispatch")
 	await _action("确认派遣")
-	_check(GameState.dispatches.size() == 1 and _room_ids() == [3] and int(GameState.get_cat(1).satiety) == satiety - 5,
+	_check(GameState.dispatches.size() == 1 and _room_ids() == [1, 3] and int(GameState.get_cat(1).satiety) == satiety - 5,
 		"Send only the selected cat and charge satiety once")
 	await _close()
 	for job in GameState.dispatches:
@@ -813,6 +813,47 @@ func _run() -> void:
 	_living_rooms()
 	await _furniture()
 	await _nursery()
+	await _adoptions()
+
+
+func _adoptions() -> void:
+	GameState.adoptions.clear()
+	var id := GameState.last_kitten_id
+	var before := GameState.coins
+	var actions: Control = main.feature_actions
+	await _open("adoption")
+	_check(actions.get_child_count() == 6 and main._scroll.get_global_rect().encloses(actions.get_child(5).get_global_rect()),
+		"Six requests fit the cattery view")
+	await _tap(actions.get_node("Order0"))
+	var key := "Candidate%d" % id
+	_check(actions.has_node(key) and not actions.has_node("Candidate1"), "Filter to home-bred cats")
+	await _tap(actions.find_child("AllCats", true, false))
+	_check(actions.get_node("Candidate1").disabled, "Show why a cat is not eligible")
+	await _tap(actions.find_child("MatchingCats", true, false))
+	await _tap(actions.get_node(key))
+	await _tap(actions.get_node("CancelAdoption"))
+	_check(GameState.coins == before and GameState.last_kitten_id == id, "Cancelling keeps the kitten and balance intact")
+	await _tap(actions.get_node(key))
+	for i in 13:
+		await get_tree().process_frame
+	await _tap(actions.get_node("ConfirmAdoption"))
+	_check(GameState.coins > before and GameState.free_cat_spaces() == 1 and GameState.get_cat(id).is_empty(), "Confirm a handover and free a slot")
+	await _tap(actions.get_node("BackToOrders"))
+	_check(actions.get_node("Order0").disabled, "Completed requests cannot be repeated")
+	await _close()
+	GameState.events.clear()
+	if not _check(GameState.adoption_mail.size() == 1, "The family will send a picture"):
+		return
+	GameState.adoption_mail[0].due = 0
+	main._process(1.0)
+	await _open("event")
+	await _action("收下照片")
+	_check(GameState.events.front().status == "已完成", "Read the family photo in the event list")
+	await _close()
+	GameState.house_level = 10
+	main.refresh_ui()
+	_check(buttons.manager.get_node("HouseLevel").text == "猫舍 Lv.10" and main.top_hud._xp.size.x == 125,
+		"Show the max house level instead of reputation in the main HUD")
 
 
 func _nursery() -> void:

@@ -188,6 +188,9 @@ func _events() -> void:
 	if not pending:
 		_ui.empty_note("今天的信已读完" if friends else "让猫咪上岗接待客人，有机会收到常客来信。", "moon")
 	for item in pending:
+		if item.get("kind") == "adoption":
+			_photo(item)
+			continue
 		if item.get("kind") == "regular":
 			_letter(item)
 			continue
@@ -209,6 +212,30 @@ func _events() -> void:
 			caption += "期待下次见面    ·    小费 +%d" % record.tips
 		var button: Button = _ui.add_feature_button(caption, _ui.open_cat_profile.bind(int(cat.id)), false, "", "e5f1e8", Roster.coat_for(cat))
 		Roster.tint_button_icon(button, cat)
+
+func _photo(item: Dictionary) -> void:
+	var photo := Control.new()
+	photo.custom_minimum_size = Vector2(578, 310)
+	photo.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	photo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui.feature_actions.add_child(photo)
+	var hud = _ui.top_hud
+	hud.plate(photo, Rect2(0, 0, 578, 310), "f9ebd5", 28)
+	hud.plate(photo, Rect2(18, 26, 220, 258), Flat.PAPER, 16)
+	hud.image(photo, Roster.WINDOW, Rect2(28, 35, 200, 173))
+	hud.image(photo, Roster.portrait_for(item.cat), Rect2(49, 51, 156, 156))
+	hud.image(photo, Flat.icon(item.glyph), Rect2(166, 144, 55, 55))
+	hud.text(photo, item.title, Rect2(21, 212, 214, 54), 22, "834835").text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	hud.text(photo, item.family + " 来信", Rect2(248, 32, 313, 47), 26, "28594b")
+	var letter: Label = hud.text(photo, item.description + " 谢谢你！", Rect2(264, 78, 285, 206), 22)
+	letter.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	letter.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_ui.add_feature_button("收下照片", _read_photo.bind(int(item.id)), false, "camera", Flat.MINT).name = "ReadPhoto%d" % item.id
+
+func _read_photo(id: int) -> void:
+	GameState.resolve_event(id)
+	_events()
+	_ui.refresh_ui()
 
 func _letter(item: Dictionary) -> void:
 	var step := int(item.step)
@@ -239,11 +266,10 @@ func _letter(item: Dictionary) -> void:
 	var offer := ""
 	if step == 3:
 		var blocked := Regulars.outing_blocked(GameState, cat)
-		caption = "下班去街拍" if cat.at_cafe else "出门街拍"
 		if blocked.is_empty():
 			var route: Dictionary = Dispatch.ROUTES[Regulars.STREET]
 			offer = Dispatch.reward_text([Dispatch.quote(cat, Regulars.STREET)])
-			caption += "  ·  %d 分钟  ·  饱腹 −%d\n%s，回来后需重新上岗" % [
+			caption += "  ·  %d 分钟  ·  饱腹 −%d\n%s，不影响营业" % [
 				route.minutes, route.cost, offer]
 		else:
 			caption += "  ·  " + blocked + "，点此重试"
@@ -270,7 +296,7 @@ func _resolve(item: Dictionary, accept: bool, offer := "") -> void:
 			if item.status == "已拒绝":
 				message = "已婉拒来信"
 			elif int(item.step) == 3 and accept:
-				message = "已出发，回来后记得重新安排上岗"
+				message = "已安排街拍，不影响原有排班"
 				_ui.cafe_service.refresh_configuration()
 			elif int(item.step) == Regulars.FINISHED - 1:
 				message = "已将明信片收进猫咪档案"
