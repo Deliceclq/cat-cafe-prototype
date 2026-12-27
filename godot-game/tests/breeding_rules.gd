@@ -88,7 +88,7 @@ static func run(check: Callable) -> void:
 	state.birth_unread = true
 	state.save_game()
 	check.call(state.load_game() and state.reveal_birth() and state.cats.size() == 4, "A legacy birth announcement does not duplicate its kitten")
-	check.call(not state.start_breeding(1, 2) and state.breeding.is_empty(), "A full house cannot start a new litter")
+	_check_basket(state, check)
 
 	var high := state.make_cat(5, "小云", "金吉拉", "传说", 10, "擅长派遣")
 	odds = Breeding.forecast(state, a, high)
@@ -110,14 +110,64 @@ static func run(check: Callable) -> void:
 		"Both unlocked parent breeds can appear with six distinct tags and no quality overflow")
 	state.cats.assign([high, other])
 	check.call(state.start_breeding(5, 6) and not state.accelerate_breeding(), "An empty inventory cannot speed up a litter")
-	state.breed_boosts = 2
+	state.breed_boosts = 4
 	var finish := float(state.breeding.finish)
-	check.call(state.accelerate_breeding() and state.load_game() and is_equal_approx(float(state.breeding.finish), finish - 900.0)
-		and state.breed_boosts == 1, "Save one 15-minute speedup and the reduced balance")
+	var saved := roundi(int(state.breeding.odds.seconds) * .1)
+	check.call(saved == 2160 and state.accelerate_breeding() and state.load_game() and absf(float(state.breeding.finish) - finish + saved) < .01
+		and state.breed_boosts == 3 and state.breeding.boosts_used == 1, "Use ten percent of the confirmed duration and persist the charge")
+	check.call(state.accelerate_breeding() and state.accelerate_breeding() and state.load_game()
+		and not state.accelerate_breeding() and state.breed_boosts == 1 and absf(float(state.breeding.finish) - finish + 3 * saved) < .01,
+		"Three equal reductions are the limit, including across reloads")
+	check.call(state.cancel_breeding() and state.start_breeding(5, 6), "New parents can use their own three charges")
 	state.breeding.finish = Time.get_unix_time_from_system() + 100
 	check.call(state.accelerate_breeding() and state.breed_boosts == 0 and not state.accelerate_breeding()
 		and state.breeding.is_empty() and state.reveal_birth(), "A speedup covers the final minutes without a second charge")
+	var price := state.boost_price("breed")
+	state.coins = price - 1
+	check.call(price > state.BOOST_PRICES.breed and not state.buy_boost("breed") and not state.buy_boost("missing")
+		and state.coins == price - 1 and state.boost_price("clinic") == state.BOOST_PRICES.clinic,
+		"Only the breeding price scales with house level. Never charge an invalid or unaffordable purchase")
+	state.coins = price
+	check.call(state.buy_boost("breed") and state.coins == 0 and state.breed_boosts == 1,
+		"The shop charge and the quoted house-level price agree")
+	state.breeding = {"first": 5, "second": 6, "finish": Time.get_unix_time_from_system() + 600}
+	state.save_game()
+	check.call(state.load_game() and Breeding.boost_seconds(state.breeding) == 60 and state.accelerate_breeding()
+		and state.load_game() and Breeding.boost_seconds(state.breeding) == 60,
+		"Legacy jobs without a forecast take one snapshot and keep it after consuming a boost")
 	state.free()
+
+static func _check_basket(state, check: Callable) -> void:
+	var total := int(state.cats.size())
+	check.call(total == state.house_capacity() and state.start_breeding(1, 2) and not state.start_breeding(1, 2),
+		"A full house may have exactly one litter")
+	state.breeding.finish = 0
+	state.breeding.odds.outcomes[0].rate = 0
+	var kind := str(state.breeding.odds.outcomes[0].breed)
+	var misses := int(state.coat_misses.get(kind, 0))
+	check.call(state.process_breeding() and state.load_game() and state.birth_unread and not state.basket_ready(),
+		"An unopened full-house birth persists without revealing the cat")
+	var id := int(state.last_kitten_id)
+	check.call(state.sell_cat(id) == 0 and not state.keep_kitten(id) and not state.start_breeding(1, 2)
+		and state.reveal_birth() and not state.keep_kitten(id) and state.basket_ready() and state.cats.size() == total,
+		"Only the revealed kitten can be placed, and only once space exists")
+	check.call(state.load_game() and state.basket_ready() and not state.reveal_birth() and int(state.coat_misses[kind]) == misses + 1
+		and state.next_cat_id() > id and not state.start_breeding(1, 2) and state.get_cat(id).is_empty()
+		and not state.put_at_cafe(id, 0) and not state.start_dispatch(id, 1) and not state.upgrade_cat(id, 1),
+		"The basket survives reload, credits one discovery and grants no staff, dispatch or training slot")
+	var before := int(state.coins)
+	var value := State.CafeEconomy.sell_price(state.pending_kitten)
+	check.call(state.sell_cat(id) == value and state.load_game() and state.sell_cat(id) == 0 and state.coins == before + value
+		and state.pending_kitten.is_empty() and state.last_kitten_id == -1 and state.cats.size() == total and state.start_breeding(1, 2),
+		"A direct basket sale pays the standard price once and permits another pair without disturbing the roster")
+	state.breeding.finish = 0
+	state.process_breeding()
+	state.reveal_birth()
+	var next := int(state.last_kitten_id)
+	check.call(next > id and state.sell_cat(int(state.cats.back().id)) > 0 and state.free_cat_spaces() == 0 and not state.keep_kitten(id)
+		and state.keep_kitten(next) and state.load_game() and not state.keep_kitten(next) and state.cats.size() == total
+		and state.pending_kitten.is_empty() and not state.get_cat(next).is_empty() and state.next_cat_id() > next,
+		"A released spot stays reserved until the correct kitten moves in, including after reload")
 
 static func _check_bonuses(state, check: Callable) -> void:
 	var a: Dictionary = state.make_cat(8, "杏仁", "英短", "普通", 1, "安静")
@@ -166,6 +216,8 @@ static func _check_care(check: Callable) -> void:
 	state.start_breeding(1, 2)
 	var now := Time.get_unix_time_from_system()
 	var job := state.breeding
+	check.call(Breeding.boost_seconds(job) == 6 and state.boost_price("clinic") == state.BOOST_PRICES.clinic,
+		"A one-minute birth has a six-second item boost without changing treatment prices")
 	var seed_before := int(job.roll)
 	var toys := state.toy_uses
 	var status := Breeding.care_status(job, float(job.finish) - 60.0)

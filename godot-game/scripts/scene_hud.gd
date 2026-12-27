@@ -283,6 +283,8 @@ func refresh(room: String, care: int, free_market: bool, reward: bool, notices: 
 	_hint("adoption", "新" if GameState.adoptions.get("unread", false) else "")
 	_hint("dispatch", "完成" if notices.dispatch else "")
 	var breed := "♥" if notices.breed else ""
+	if GameState.basket_ready():
+		breed = "待安置"
 	if not GameState.breeding.is_empty():
 		var left := maxi(0, ceili(float(GameState.breeding.finish) - Time.get_unix_time_from_system()))
 		breed = "%d时%02d" % [left / 3600, left % 3600 / 60] if left >= 3600 else "%d:%02d" % [left / 60, left % 60]

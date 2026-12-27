@@ -120,6 +120,36 @@ static func run(check: Callable) -> void:
 		and state.complete_adoption(board[1].id, 3) == 0 and state.cats.size() == 1 and state.coins == before,
 		"Keep the last cat even when the family would otherwise match")
 	state.free()
+	_check_basket_adoption(check)
+
+static func _check_basket_adoption(check: Callable) -> void:
+	var state := State.new()
+	for id in range(1, 5):
+		state.cats.append(state.make_cat(id, "点点", "英短", "普通", 1, "亲人"))
+	var order: Dictionary = state.adoption_board()[0]
+	var pair := Adoption.recommend(state, order)
+	check.call(state.free_cat_spaces() == 0 and not pair.is_empty() and state.start_breeding(pair.ids[0], pair.ids[1]),
+		"A family recommendation can start a pair at full capacity")
+	state.breeding.finish = 0
+	state.breeding.odds.eyes = 100
+	state.breeding.odds.outcomes[0].rate = 100
+	state.process_breeding()
+	var kitten := state.last_kitten_id
+	var before := state.coins
+	check.call(state.complete_adoption(order.id, kitten) == 0 and not state.adoption_reason(order, state.pending_kitten).is_empty()
+		and state.reveal_birth() and state.basket_ready() and Adoption.recommend(state, order).is_empty(),
+		"Do not offer an unopened kitten, or recommend another litter while this kitten is waiting")
+	var price := Economy.sell_price(state.pending_kitten) + int(order.bonus)
+	check.call(state.complete_adoption("expired", kitten) == 0 and state.complete_adoption(state.adoption_board()[3].id, kitten) == 0
+		and state.coins == before and state.adoption_reason(order, state.pending_kitten).is_empty(),
+		"A stale or non-matching request leaves the kitten safely in its basket")
+	check.call(state.complete_adoption(order.id, kitten) == price and state.load_game() and state.coins == before + price
+		and state.cats.size() == 4 and state.last_kitten_id == -1 and state.pending_kitten.is_empty()
+		and state.tasks.daily_adopt == 1 and state.adoption_mail.size() == 1 and state.adoption_mail[0].cat.odd_eyes
+		and state.collected_coats.has("英短") and state.collected_eyes.has("英短")
+		and state.complete_adoption(order.id, kitten) == 0 and state.sell_cat(kitten) == 0 and state.start_breeding(1, 2),
+		"A direct basket handover pays once, retains album, task and photo progress, and frees the basket")
+	state.free()
 
 static func _check_pairs(state, check: Callable) -> void:
 	var parent: Dictionary = state.get_cat(3)

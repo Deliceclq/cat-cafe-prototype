@@ -2,6 +2,7 @@ extends RefCounted
 ## The picker and the saved job use the same one-cat quote at departure.
 
 const Economy = preload("res://scripts/cafe_economy.gd")
+const Bond := preload("res://scripts/bond.gd")
 const Tasks = preload("res://scripts/tasks.gd")
 const LIMIT := 3
 const GENERAL_PER_STAR := 5
@@ -55,6 +56,7 @@ static func quote(cat: Dictionary, line: int, minutes := DEFAULT_MINUTES) -> Dic
 	var bonus := 10 if mood >= 80 else (-10 if mood < 60 else 0)
 	bonus += 4 * (Economy.level(cat) - 1)
 	bonus += GENERAL_PER_STAR * tag_rank(cat, "擅长派遣") + SPECIALTY_PER_STAR * tag_rank(cat, route.tag)
+	bonus += Bond.skill(cat, Bond.DISPATCH) + Bond.specialty(cat, Bond.DISPATCH)
 	if int(cat.get("bond", 0)) >= 20:
 		bonus += BOND_BONUS
 	var job := base_reward(line, minutes)

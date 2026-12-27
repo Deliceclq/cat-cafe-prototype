@@ -62,10 +62,13 @@ func _run() -> void:
 		_seed_recovery()
 	else:
 		preload("res://tests/breeding_rules.gd").run(check)
+		preload("res://tests/bond_rules.gd").run(check)
 		preload("res://tests/adoption_rules.gd").run(check)
 		preload("res://tests/regular_rules.gd").run(check)
 		preload("res://tests/visitor_rules.gd").run(check)
 		preload("res://tests/tasks_rules.gd").run(check)
+		preload("res://tests/market_rules.gd").run(check)
+		preload("res://tests/care_rules.gd").run(check)
 		_roster_rules()
 		_economy_rules()
 		_expansion_rules()
@@ -233,8 +236,8 @@ func _expansion_rules() -> void:
 	var service = model(state)
 	state.coins = 649
 	check(not service.expand() and state.coins == 649 and state.cafe_level == 1, "insufficient funds leave the cafe unchanged")
-	var prices := [650, 2200, 6900, 20000, 51750, 118100, 237900, 426100, 687350]
-	state.coins = 1550950
+	var prices := [650, 2200, 7050, 21250, 59500, 152700, 358350, 768650, 1512150]
+	state.coins = 2882500
 	for next_level in range(2, Service.MAX_LEVEL + 1):
 		var cost: int = service.expansion_cost()
 		var expected: int = prices[next_level - 2]
@@ -606,6 +609,21 @@ func _run_rules() -> void:
 	check(queue_service.daily["served"] == 0 and queue_service.daily.cats.is_empty() and queue_service.totals == before_day, "daily totals reset at day boundary while lifetime totals remain")
 
 func _return_rules() -> void:
+	check(Service.away_traffic(1800) == 1.0 and Service.away_traffic(3600) < 1.0
+		and Service.away_traffic(3600) > Service.away_traffic(43200) and Service.away_traffic(43200) >= 0.25,
+		"Short trips keep full traffic and longer absences taper gradually to a floor")
+	var away := fresh()
+	var long_break := Service.new(away)
+	var receipt := long_break.start(107200)
+	check(receipt.reduced_traffic and receipt.income > 0 and receipt.income == away.cafe_pending
+		and receipt.income == receipt.fees + receipt.sales + receipt.tips,
+		"Only arrivals taper, every completed order still pays in full")
+	var pending: int = away.cafe_pending
+	away.save_game()
+	away.load_game()
+	var again := Service.new(away)
+	again.start(107200)
+	check(away.cafe_pending == pending, "A saved long settlement cannot be paid twice")
 	var rested := fresh()
 	rested.offline_care(599)
 	check(rested.cats[0].satiety == 70 and rested.cats[0].mood == 72, "short absences retain fractional care intervals")
@@ -717,7 +735,26 @@ func _restart_and_ui() -> void:
 	check(main._page == "return" and actions.has_node("WelcomeCollect"), "login shows the return receipt with a collect button")
 	check(not main._back_management.visible and actions.has_node("WelcomeLetters") and state.Visits.pending(state).size() == 1,
 		"Return receipt includes offline invitations and is independent of management")
+	check(actions.has_node("WelcomeMarket") and actions.has_node("WelcomeHouse") and state.market_free()
+		and state.market_cats.is_empty(), "Return shortcuts never generate or consume market stock before entry")
+	var star := actions.find_child("WelcomeStar", true, false)
+	if star:
+		await _tap(star)
+		check(main.cat_roster.visible and main.cat_roster.get_node("Profile").visible,
+			"Touching the star opens its profile over the receipt")
+		main.cat_roster.hide()
+	main._room_urls = {"house": "unused"}
+	main._room_request = HTTPRequest.new()
+	main.add_child(main._room_request)
+	main.open_house_action("market")
+	check(main._pending_room == "house" and main._pending_action == "market" and main._page == "return",
+		"Deferred house art preserves the requested destination")
 	await _tap(close)
+	check(main._pending_room.is_empty() and main._pending_action.is_empty() and main.scene_mode == "cafe",
+		"Closing the receipt cancels its delayed room transition")
+	main._room_request.queue_free()
+	main._room_request = null
+	main._room_urls = {}
 	check(buttons.cafe.get_node("Hint").is_visible_in_tree(), "an unread offline report lights up the cafe shortcut after login")
 	await _tap(buttons.cafe)
 	check(actions.has_node("ManagementLinks/report/UnreadReport"), "Management keeps the unread report marked until opened")
@@ -833,7 +870,14 @@ func _restart_and_ui() -> void:
 	await _tap(receipt)
 	await _tap(receipt)
 	check(receipt.disabled and state.coins == coins + pending + due and state.cafe_pending == 0, "the receipt can credit the wallet only once")
+	main._scroll.scroll_vertical = 10000
+	for frame in 3:
+		await get_tree().process_frame
+	await _tap(actions.get_node("WelcomeMarket"))
+	check(main.scene_mode == "house" and main._page == "market" and state.market_cats.size() == 6 and state.market_free(),
+		"Touching the daily market takes the player to the house with a free refresh remaining")
 	await _tap(close)
+	main.switch_scene("cafe")
 	main._process(.25)
 	check(not main.feature_panel.visible and state.cafe_pending == 0, "closing a receipt does not repeat the settlement")
 	state.start_dispatch_team([1, 2], 1, 30)

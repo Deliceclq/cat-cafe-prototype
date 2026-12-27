@@ -2,8 +2,10 @@ extends RefCounted
 ## A forecast is deterministic. Only a confirmed litter gets a seed and a
 ## snapshot of the odds, so a reload cannot change its kind or appearance.
 
+const Bond := preload("res://scripts/bond.gd")
 const MINUTES_BY_TIER := [1, 3, 8, 15, 30, 60, 120, 180, 240, 360]
-const BOOST_MINUTES := 15
+const BOOST_PERCENT := 10
+const BOOST_LIMIT := 3
 const GUARANTEE := 6
 const COAT_PER_STAR := 1
 const CARE_COAT_POINTS := 2
@@ -47,6 +49,14 @@ static func duration_text(seconds: int) -> String:
 
 static func _both(first: Dictionary, second: Dictionary, key: String) -> int:
 	return mini(int(first.get(key, 0)), int(second.get(key, 0)))
+
+# Use the same time locked in at confirmation for each charge, regardless
+# of earlier nest care, items or offline progress.
+static func boost_seconds(job: Dictionary) -> int:
+	if job.is_empty() or int(job.get("boosts_used", 0)) >= BOOST_LIMIT:
+		return 0
+	var duration := int(job.get("odds", {}).get("seconds", job.get("boost_duration", 0)))
+	return maxi(1, roundi(duration * BOOST_PERCENT / 100.0)) if duration > 0 else 0
 
 # Use the saved duration and live deadline, so boosts advance care milestones
 # too. Missed opportunities stay available until the birth, without a timer
@@ -115,6 +125,7 @@ static func forecast(store, first: Dictionary, second: Dictionary) -> Dictionary
 		if store.breed_tier(kind) <= store.house_level and not kinds.has(kind):
 			kinds.append(kind)
 		skill += COAT_PER_STAR * clampi(int(parent.get("trait_ranks", {}).get("擅长繁育", 0)), 0, 5)
+		skill += Bond.skill(parent, Bond.BREED) + Bond.specialty(parent, Bond.BREED)
 		eye_rate += 7 if parent.get("odd_eyes", false) else 0
 		qualities.append(mini(cap_rank, store.quality_rank(parent.quality)))
 	qualities.sort()
@@ -132,9 +143,11 @@ static func forecast(store, first: Dictionary, second: Dictionary) -> Dictionary
 		outcomes.append({"breed": kind, "rate": 100 if attempts >= GUARANTEE - 1 else rare_rate})
 	return {"outcomes": outcomes, "eyes": eye_rate, "qualities": qualities, "improve": improve,
 		"quality_bonus": quality_bonus, "coat_bonus": coat_bonus, "seconds": seconds,
-		"faster": faster, "favor_shared": true}
+		"faster": faster, "favor_shared": true,
+		"favor_top": [int(first.get("bond", 0)) >= 60, int(second.get("bond", 0)) >= 60],
+		"parent_ranks": [first.get("trait_ranks", {}).duplicate(), second.get("trait_ranks", {}).duplicate()]}
 
-static func _inherit(kitten: Dictionary, parents: Array, focus: Dictionary, rng: RandomNumberGenerator, favor_shared: bool) -> void:
+static func _inherit(kitten: Dictionary, parents: Array, focus: Dictionary, rng: RandomNumberGenerator, odds: Dictionary) -> void:
 	var inherited := []
 	var ranks := {}
 	var origins := []
@@ -143,19 +156,28 @@ static func _inherit(kitten: Dictionary, parents: Array, focus: Dictionary, rng:
 		order.reverse()
 	for side in order:
 		var parent: Dictionary = parents[side]
+		# Training after confirmation only applies to the next litter.
+		var stars: Dictionary = odds.parent_ranks[side] if odds.has("parent_ranks") else parent.trait_ranks
 		var options: Array = parent.traits.duplicate()
 		for used in inherited:
 			options.erase(used)
 		var tag := str(focus.get("tag", ""))
 		if int(focus.get("parent", -1)) != side or not options.has(tag):
-			if favor_shared:
+			if odds.get("favor_shared", false):
 				# One extra entry doubles the weight of a shared, unclaimed tag.
 				for shared in parents[1 - side].traits:
 					if options.has(shared):
 						options.append(shared)
+			if odds.has("favor_top") and odds.favor_top[side]:
+				var highest := 1
+				for option in options:
+					highest = maxi(highest, int(stars.get(option, 1)))
+				var best := options.filter(func(option): return int(stars.get(option, 1)) == highest)
+				if best.size() < options.size():
+					options.append_array(best)
 			tag = options[rng.randi_range(0, options.size() - 1)]
 		inherited.append(tag)
-		ranks[tag] = int(parent.trait_ranks.get(tag, 1))
+		ranks[tag] = int(stars.get(tag, 1))
 		origins.append({"name": str(parent.name), "breed": str(parent.breed), "tag": tag})
 	kitten.trait = inherited[0]
 	kitten.traits = inherited
@@ -182,7 +204,7 @@ static func newborn(store, id: int, parents: Array, job: Dictionary) -> Dictiona
 	if odds.improve and rng.randi_range(1, 100) <= 10 + bonus:
 		quality += 1
 	var kitten: Dictionary = store.make_cat(id, "小奶猫", breed, store.quality_name(quality), store.breed_tier(breed), "亲人")
-	_inherit(kitten, parents, job.get("focus", {}), rng, odds.get("favor_shared", false))
+	_inherit(kitten, parents, job.get("focus", {}), rng, odds)
 	# Follow the existing quality + 1 ceiling for stars on inherited tags.
 	for tag in kitten.traits:
 		kitten.trait_ranks[tag] = mini(quality + 1, kitten.trait_ranks[tag])

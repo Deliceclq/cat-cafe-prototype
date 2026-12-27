@@ -1,6 +1,7 @@
 extends Node
 
 const CafeEconomy = preload("res://scripts/cafe_economy.gd")
+const Care = preload("res://scripts/care.gd")
 const Breeding = preload("res://scripts/breeding.gd")
 const Adoption = preload("res://scripts/adoption.gd")
 const Visits = preload("res://scripts/visitor_events.gd")
@@ -55,7 +56,8 @@ var premium_food := 0
 var premium_toys := 0
 var breed_boosts := 0
 var treatment_boosts := 2
-var offline_care_seconds := 0
+var needs_tick := 0.0
+var _cleaning_ticks := 0
 var cats: Array[Dictionary] = []
 var collected_breeds: Dictionary = {}
 var collected_coats: Dictionary = {}
@@ -137,13 +139,16 @@ func unlocked_breeds() -> Array:
 func record_owned_breeds() -> void:
 	for cat in cats:
 		_next_cat_id = maxi(_next_cat_id, int(cat.id) + 1)
-		var breed := canonical_breed(String(cat.get("breed", "")))
-		if breed in BREEDS:
-			collected_breeds[breed] = true
-			if cat.get("coat_variant", "") == Breeding.rare_name(breed):
-				collected_coats[breed] = true
-			if cat.get("odd_eyes", false):
-				collected_eyes[breed] = true
+		_record_discovery(cat)
+
+func _record_discovery(cat: Dictionary) -> void:
+	var breed := canonical_breed(String(cat.get("breed", "")))
+	if breed in BREEDS:
+		collected_breeds[breed] = true
+		if cat.get("coat_variant", "") == Breeding.rare_name(breed):
+			collected_coats[breed] = true
+		if cat.get("odd_eyes", false):
+			collected_eyes[breed] = true
 
 func next_cat_id() -> int:
 	# IDs in regulars' letters and birth cards must never refer to a replacement.
@@ -157,7 +162,7 @@ func house_capacity(at_level: int = house_level) -> int:
 	return maxi(_legacy_house_spaces, Progression.house_spaces(at_level))
 
 func free_cat_spaces() -> int:
-	# The slot stays reserved between birth and opening the basket.
+	# A family keeps first claim on the next vacancy, even after a full-house birth.
 	return maxi(0, house_capacity() - cats.size() - int(not breeding.is_empty()) - int(not pending_kitten.is_empty()))
 
 func house_upgrade_cost() -> int:
@@ -285,6 +290,7 @@ func feed(cat_id: int, amount: int = 20, premium := false) -> bool:
 	if premium:
 		premium_food -= 1
 		amount = 40
+		cat.premium_seconds = Care.PREMIUM_SECONDS
 	else:
 		food_stock -= 1
 	cat.satiety = mini(100, int(cat.satiety) + amount)
@@ -304,7 +310,7 @@ func play(cat_id: int, premium := false) -> bool:
 func _play_once(cat: Dictionary, premium: bool) -> bool:
 	if premium and premium_toys <= 0 or not premium and toy_uses <= 0:
 		return false
-	if cat.is_empty():
+	if cat.is_empty() or int(cat.mood) >= 100:
 		return false
 	if premium:
 		premium_toys -= 1
@@ -426,7 +432,7 @@ func remove_from_cafe(slot: int) -> void:
 		_save_now()
 
 func start_breeding(first_id: int, second_id: int, focus: Dictionary = {}) -> bool:
-	if not breeding.is_empty() or not pending_kitten.is_empty() or free_cat_spaces() == 0 or first_id == second_id:
+	if not breeding.is_empty() or birth_unread or not pending_kitten.is_empty() or first_id == second_id:
 		return false
 	var first := get_cat(first_id)
 	var second := get_cat(second_id)
@@ -448,10 +454,12 @@ func start_breeding(first_id: int, second_id: int, focus: Dictionary = {}) -> bo
 
 func accelerate_breeding() -> bool:
 	var now := Time.get_unix_time_from_system()
-	if breed_boosts <= 0 or breeding.is_empty() or now >= float(breeding.finish):
+	var seconds := Breeding.boost_seconds(breeding)
+	if breed_boosts <= 0 or seconds <= 0 or now >= float(breeding.finish):
 		return false
 	breed_boosts -= 1
-	breeding.finish = maxf(now, float(breeding.finish) - Breeding.BOOST_MINUTES * 60)
+	breeding.boosts_used = int(breeding.get("boosts_used", 0)) + 1
+	breeding.finish = maxf(now, float(breeding.finish) - seconds)
 	if not process_breeding():
 		_save_now()
 	return true
@@ -495,11 +503,34 @@ func reveal_birth() -> bool:
 	if not pending_kitten.is_empty():
 		var kind := str(pending_kitten.breed)
 		coat_misses[kind] = int(coat_misses.get(kind, 0)) + 1 if pending_kitten.coat_variant == "" else 0
-		cats.append(pending_kitten)
-		pending_kitten = {}
+		_record_discovery(pending_kitten)
+		if cats.size() < house_capacity():
+			_move_in_kitten()
 	birth_unread = false
 	_save_now()
 	return true
+
+# A revealed kitten stays outside the roster while waiting for a home.
+# Only the handover and sale flows may resolve its ID before it moves in.
+func basket_ready() -> bool:
+	return not birth_unread and not pending_kitten.is_empty()
+
+func _move_in_kitten() -> void:
+	pending_kitten.last_update = Time.get_unix_time_from_system()
+	cats.append(pending_kitten)
+	pending_kitten = {}
+
+func keep_kitten(cat_id: int) -> bool:
+	if not basket_ready() or int(pending_kitten.id) != cat_id or cats.size() >= house_capacity():
+		return false
+	_move_in_kitten()
+	_save_now()
+	return true
+
+func departure_cat(cat_id: int) -> Dictionary:
+	if basket_ready() and int(pending_kitten.id) == cat_id:
+		return pending_kitten
+	return get_cat(cat_id)
 
 func upgrade_cat(cat_id: int, expected_level: int) -> bool:
 	var cat := get_cat(cat_id)
@@ -515,7 +546,7 @@ func upgrade_cat(cat_id: int, expected_level: int) -> bool:
 	return true
 
 func sell_cat(cat_id: int) -> int:
-	var cat := get_cat(cat_id)
+	var cat := departure_cat(cat_id)
 	if not departure_reason(cat).is_empty():
 		return 0
 	var price := CafeEconomy.sell_price(cat)
@@ -526,11 +557,14 @@ func sell_cat(cat_id: int) -> int:
 
 func _release_cat(cat: Dictionary) -> void:
 	var cat_id := int(cat.id)
-	record_owned_breeds()
-	preload("res://scripts/cafe_regulars.gd").on_sale(self, cat)
 	if last_kitten_id == cat_id:
 		last_kitten_id = -1
 		birth_unread = false
+	if not pending_kitten.is_empty() and int(pending_kitten.id) == cat_id:
+		pending_kitten = {}
+		return
+	record_owned_breeds()
+	preload("res://scripts/cafe_regulars.gd").on_sale(self, cat)
 	for slot in cafe_slots.size():
 		if cafe_slots[slot] == cat_id:
 			cafe_slots[slot] = -1
@@ -550,12 +584,15 @@ func adoption_reason(order: Dictionary, cat: Dictionary) -> String:
 		return "委托已完成"
 	if not Adoption.matches(self, order, cat):
 		return "不符合要求"
+	var in_basket := not pending_kitten.is_empty() and int(cat.id) == int(pending_kitten.id)
+	if in_basket and birth_unread:
+		return "请先打开猫篮"
 	var reason := departure_reason(cat)
 	if not reason.is_empty():
 		return reason
 	if cat.at_cafe:
 		return "猫咖营业中"
-	if cats.size() <= 1:
+	if cats.size() <= 1 and not in_basket:
 		return "需保留最后一只猫"
 	return ""
 
@@ -563,7 +600,7 @@ func complete_adoption(order_id: String, cat_id: int) -> int:
 	# Look up the active request again. Never trust the UI's cached bonus or
 	# eligibility, and persist the payment and removal in a single save.
 	var board := adoption_board()
-	var cat := get_cat(cat_id)
+	var cat := departure_cat(cat_id)
 	for order in board:
 		if order.id != order_id:
 			continue
@@ -611,19 +648,73 @@ func assign_first_available_to_cafe() -> bool:
 			return true
 	return false
 
-func refresh_market(free_refresh: bool = false) -> bool:
-	if not free_refresh and market_refreshes >= 10:
+func market_free() -> bool:
+	return tasks.get("market_day", "") != Time.get_date_string_from_system()
+
+func market_unseen() -> bool:
+	return tasks.get("market_stock_day", tasks.get("market_day", "")) != Time.get_date_string_from_system()
+
+func ensure_market() -> void:
+	var today := Time.get_date_string_from_system()
+	if tasks.get("market_stock_day", "") == today:
+		return
+	# Older saves only dated the first refresh. Preserve that day's stock,
+	# including an empty shelf, and never silently spend the free refresh.
+	var old_day: String = tasks.get("market_stock_day", tasks.get("market_day", ""))
+	if (old_day.is_empty() and market_cats.is_empty()) or (not old_day.is_empty() and old_day != today):
+		_restock_market(true)
+	if market_free():
+		market_refreshes = 0
+	tasks.market_stock_day = today
+	_save_now()
+
+func market_lock() -> Dictionary:
+	for offer in market_cats:
+		if offer.get("locked", false):
+			return offer
+	return {}
+
+func toggle_market_lock(offer: Dictionary) -> bool:
+	if market_unseen() or not market_cats.has(offer):
 		return false
-	if not free_refresh:
-		var cost := 100 + market_refreshes * 100
-		if coins < cost: return false
-		coins -= cost
-		market_refreshes += 1
-	market_cats = _market_batch()
+	var current := market_lock()
+	var unlock := current == offer
+	current.erase("locked")
+	if not unlock:
+		market_cats[market_cats.find(offer)].locked = true
 	_save_now()
 	return true
 
-func _market_batch() -> Array[Dictionary]:
+func _restock_market(daily: bool) -> void:
+	var held := market_lock()
+	market_cats = _market_batch(daily)
+	if not held.is_empty():
+		# Keep the featured listing and the top-quality slot available.
+		var original := MARKET_NAMES.find(held.name)
+		var slot := clampi(original, 1, MARKET_NAMES.size() - 2)
+		if original >= 0 and original != slot:
+			market_cats[original].name = MARKET_NAMES[slot]
+		if daily and held.get("highlight", "") == "今日推荐":
+			held.highlight = ""
+		market_cats[slot] = held
+
+func refresh_market(free_refresh: bool = false) -> bool:
+	ensure_market()
+	if free_refresh != market_free() or market_refreshes >= 10:
+		return false
+	if free_refresh:
+		tasks.market_day = Time.get_date_string_from_system()
+	else:
+		var cost := 100 * (market_refreshes + 1)
+		if coins < cost:
+			return false
+		coins -= cost
+		market_refreshes += 1
+	_restock_market(false)
+	_save_now()
+	return true
+
+func _market_batch(daily := false) -> Array[Dictionary]:
 	# Deal six from a daily shuffle. Even with only three available breeds
 	# each refresh rotates the names and generates six new individual rolls.
 	var breeds := unlocked_breeds()
@@ -635,13 +726,14 @@ func _market_batch() -> Array[Dictionary]:
 		var swap: String = breeds[i]
 		breeds[i] = breeds[j]
 		breeds[j] = swap
-	var offset := market_refreshes * MARKET_NAMES.size()
-	rng.seed = (day + ":" + str(market_refreshes)).hash()
+	var batch_id := 0 if daily else market_refreshes + 1
+	var offset := batch_id * MARKET_NAMES.size()
+	rng.seed = (day + ":" + str(batch_id)).hash()
 	var highest := market_quality_limit()
 	var qualities := [1, 1, 1, 2, maxi(2, highest - 1), highest]
 	var batch: Array[Dictionary] = []
 	for index in MARKET_NAMES.size():
-		var position := (index + market_refreshes) % MARKET_NAMES.size()
+		var position := (index + batch_id) % MARKET_NAMES.size()
 		var breed: String = breeds[(offset + position) % breeds.size()]
 		var tier := breed_tier(breed)
 		var quality: int = qualities[index]
@@ -649,8 +741,19 @@ func _market_batch() -> Array[Dictionary]:
 		var id := rng.randi_range(100, 1000000)
 		var tag: String = PERSONALITY_TAGS[rng.randi_range(0, PERSONALITY_TAGS.size() - 1)]
 		var sample := make_cat(id, MARKET_NAMES[index], breed, quality_name(quality), tier, tag)
+		var highlight := ""
+		if daily and index == 0:
+			highlight = "今日推荐"
+		elif not daily and market_refreshes in [5, 10] and index == MARKET_NAMES.size() - 1:
+			highlight = "精选保底"
+		if not highlight.is_empty():
+			var spread := float(CafeEconomy.ATTRACT_VARIANCE[tier])
+			sample.attraction_roll = maxf(sample.attraction_roll, snappedf(1.0 + spread * 0.8, 0.001))
+			for n in (1 if daily else 2):
+				sample.trait_ranks[sample.traits[n]] = mini(5, quality + 1)
 		batch.append({
 			"id": id, "name": sample.name, "breed": breed,
+			"highlight": highlight,
 			"quality": quality, "tier": tier,
 			"price": price, "trait": sample.trait, "traits": sample.traits,
 			"trait_ranks": sample.trait_ranks, "attraction_roll": sample.attraction_roll
@@ -674,6 +777,8 @@ func market_preview(offer: Dictionary, id := 0) -> Dictionary:
 	return cat
 
 func buy_market_cat(index: int) -> bool:
+	if tasks.has("market_stock_day") and market_unseen():
+		return false
 	if index < 0 or index >= market_cats.size() or free_cat_spaces() == 0:
 		return false
 	var offer: Dictionary = market_cats[index]
@@ -792,34 +897,46 @@ func clean_room() -> bool:
 	if coins < cost: return false
 	coins -= cost
 	room_cleanliness = 100
+	_cleaning_ticks = 0
 	room_clean_cost = cost
 	_save_now()
 	return true
 
 func offline_care(seconds: int) -> void:
-	# Keep fractional intervals across short absences. Never restore a cat that
-	# was already below the overnight floor, or cause illness while away.
-	var total := offline_care_seconds + seconds
-	var hunger := total / 600 - offline_care_seconds / 600
-	var mood_loss := total / 900 - offline_care_seconds / 900
-	offline_care_seconds = total % 1800
+	# The service caps the entire absence at 12 hours. Never soil the room or
+	# reduce health during settlement, even if a cat was already hungry.
+	if seconds <= 0:
+		return
 	for cat in cats:
-		cat.satiety = maxi(mini(30, int(cat.satiety)), int(cat.satiety) - hunger)
-		cat.mood = maxi(mini(40, int(cat.mood)), int(cat.mood) - mood_loss)
+		Care.advance(cat, seconds, true, bool(cafe_operation.get("is_open", true)), furniture)
 
-func tick_cat_needs(seconds: int = 60) -> void:
-	var decay: int = maxi(1, seconds / 300)
-	room_cleanliness = maxi(0, room_cleanliness - maxi(1, seconds / 900))
+func tick_cat_needs(seconds: float = 60.0) -> bool:
+	if seconds <= 0:
+		return false
+	needs_tick += seconds
+	if needs_tick + 0.000001 < 60.0:
+		return false
+	# Evaluate health at the original one-minute boundaries, including when
+	# a single call covers a longer interval. Do not save every substep.
+	while needs_tick + 0.000001 >= 60.0:
+		needs_tick = maxf(0, needs_tick - 60.0)
+		_care_minute()
+	_save_now()
+	return true
+
+func _care_minute() -> void:
+	# 1 cleanliness per 15 minutes at the base rate. All copies share a level.
+	_cleaning_ticks += 100 - int(furniture.get("litter_box", 0)) * Care.CLEANING_REDUCTION
+	room_cleanliness = maxi(0, room_cleanliness - _cleaning_ticks / 1500)
+	_cleaning_ticks %= 1500
 	for cat in cats:
-		cat.satiety = maxi(0, int(cat.satiety) - decay)
-		cat.mood = maxi(0, int(cat.mood) - maxi(1, seconds / 600))
+		Care.advance(cat, 60, false, bool(cafe_operation.get("is_open", true)), furniture)
 		if int(cat.satiety) < 15 or room_cleanliness < 20:
 			cat.health = maxi(0, int(cat.health) - 1)
 			if int(cat.health) < 50: cat.sick = true
 		if bool(cat.sick):
 			cat.sick_since = int(cat.get("sick_since", Time.get_unix_time_from_system()))
 	reconcile_cafe_slots()
-	_save_now()
 
 func start_treatment(cat_id: int) -> bool:
 	if treatment_slots.size() >= treatment_capacity(): return false
@@ -949,10 +1066,17 @@ func buy_food(amount: int = 5, premium: bool = false) -> bool:
 	_save_now()
 	return true
 
+func boost_price(kind: String) -> int:
+	var base := int(BOOST_PRICES.get(kind, 0))
+	if kind == "breed":
+		return roundi(base * pow(1.4, house_level - 1) / 10.0) * 10
+	return base
+
 func buy_boost(kind: String) -> bool:
-	if not BOOST_PRICES.has(kind) or coins < int(BOOST_PRICES[kind]):
+	var price := boost_price(kind)
+	if price <= 0 or coins < price:
 		return false
-	coins -= int(BOOST_PRICES[kind])
+	coins -= price
 	if kind == "breed":
 		breed_boosts += 1
 	else:
@@ -989,7 +1113,8 @@ func _save_now() -> void:
 	payload["premium_toys"] = premium_toys
 	payload["breed_boosts"] = breed_boosts
 	payload["treatment_boosts"] = treatment_boosts
-	payload["offline_care_seconds"] = offline_care_seconds
+	payload["needs_tick"] = needs_tick
+	payload["cleaning_ticks"] = _cleaning_ticks
 	payload["clinic_beds"] = clinic_beds
 	payload["room_layouts"] = room_layouts
 	payload["settings"] = settings
@@ -1031,7 +1156,9 @@ func load_game() -> bool:
 	premium_toys = maxi(0, int(data.get("premium_toys", 0)))
 	breed_boosts = maxi(0, int(data.get("breed_boosts", 0)))
 	treatment_boosts = maxi(0, int(data.get("treatment_boosts", 2)))
-	offline_care_seconds = clampi(int(data.get("offline_care_seconds", 0)), 0, 1799)
+	needs_tick = clampf(float(data.get("needs_tick", 0)), 0.0, 59.999999)
+	_cleaning_ticks = clampi(int(data.get("cleaning_ticks", 0)), 0, 1499)
+	var old_care := clampi(int(data.get("offline_care_seconds", 0)), 0, 1799)
 	last_saved_at = int(data.get("last_saved_at", last_saved_at))
 	cafe_pending = maxi(0, int(data.get("cafe_pending", cafe_pending)))
 	var saved_operation = data.get("cafe_operation", cafe_operation)
@@ -1045,6 +1172,10 @@ func load_game() -> bool:
 	for saved_cat in saved_cats:
 		if saved_cat is Dictionary:
 			saved_cat.level = CafeEconomy.level(saved_cat)
+			if old_care > 0:
+				# Legacy saves kept a single shared offline clock.
+				saved_cat.hunger_ticks = (old_care % 600) * 2
+				saved_cat.mood_ticks = (old_care % 900) * 200
 			normalize_cat_tier(saved_cat)
 			cats.append(saved_cat)
 	collected_breeds.clear()
@@ -1073,7 +1204,7 @@ func load_game() -> bool:
 		pending_kitten = basket
 		last_kitten_id = int(basket.id)
 		_next_cat_id = maxi(_next_cat_id, last_kitten_id + 1)
-		birth_unread = true
+		birth_unread = bool(data.get("birth_unread", true))
 	record_owned_breeds()
 	var saved_slots = data.get("cafe_slots", [])
 	cafe_slots.clear()
@@ -1081,6 +1212,10 @@ func load_game() -> bool:
 		for saved_slot in saved_slots:
 			cafe_slots.append(int(saved_slot) if saved_slot != null else -1)
 	breeding = data.get("breeding", breeding)
+	if not breeding.is_empty() and not breeding.get("odds", {}).has("seconds") and not breeding.has("boost_duration"):
+		# Pre-forecast jobs never recorded a duration. Snapshot the remaining
+		# time once without changing their deadline or offspring rolls.
+		breeding.boost_duration = maxi(0, ceili(float(breeding.finish) - Time.get_unix_time_from_system()))
 	market_refreshes = int(data.get("market_refreshes", market_refreshes))
 	market_cats.clear()
 	var replacements: Array[Dictionary] = []
@@ -1094,6 +1229,8 @@ func load_game() -> bool:
 				replacements = _market_batch()
 			market_cats.append(replacements[market_cats.size() % replacements.size()])
 			continue
+		for field in ["id", "price", "quality"]:
+			offer[field] = int(offer.get(field, 0))
 		var preview := market_preview(offer)
 		for field in ["tier", "trait", "traits", "trait_ranks", "attraction_roll"]:
 			offer[field] = preview[field]

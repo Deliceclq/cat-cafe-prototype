@@ -208,6 +208,32 @@ func _check_supplies(roster: Control, cat: Dictionary) -> void:
 		and GameState.tasks.daily_play == plays + 1 and cat.mood == 72, "Spend one premium toy use for 24 mood")
 
 
+func _check_bond(roster: Control, cat: Dictionary) -> void:
+	var tip := roster.get_node("CloseTraitTip") as Button
+	cat.bond = 100
+	cat.mood = 100
+	cat.traits = ["亲人", "擅长派遣", "安静", "活泼", "独立", "好喂养"]
+	cat.trait = "亲人"
+	cat.trait_ranks = {"亲人": 1, "擅长派遣": 2, "安静": 1, "活泼": 1, "独立": 1, "好喂养": 1}
+	GameState.premium_toys = 1
+	roster.refresh()
+	await _press(roster.find_child("PlayCat", true, false), "Play with a happy cat")
+	_check(not tip.visible and GameState.premium_toys == 1, "Skip the toy picker at full mood")
+	await _press(roster.find_child("CareInfo3", true, false), "Review bond rewards")
+	await _press(tip.get_node("TrainTag"), "Open tag training")
+	_check(tip.get_node("ConfirmBond").disabled and tip.has_node("BondChoice5"), "All six options fit before selection")
+	await _press(tip.get_node("BondChoice0"), "Preview the first star upgrade")
+	_check(cat.trait_ranks["亲人"] == 1, "Preview does not spend training")
+	await _press(tip.get_node("ConfirmBond"), "Confirm the selected star")
+	_check(cat.trait_ranks["亲人"] == 2 and not tip.visible, "Apply one star")
+	await _press(roster.find_child("CareInfo3", true, false), "Reopen bond rewards")
+	_check(tip.get_node("TrainTag").disabled, "Claimed training cannot be reused")
+	await _press(tip.get_node("Specialize"), "Open personality specialties")
+	await _press(tip.get_node("BondChoice1"), "Choose dispatch")
+	await _press(tip.get_node("ConfirmBond"), "Confirm the permanent choice")
+	_check(cat.get("specialty") == "擅长派遣" and not tip.visible, "Apply the specialty to this cat")
+
+
 func _run() -> void:
 	# Use non-sequential IDs and names that don't appear in the sample artwork.
 	GameState.cats.assign([
@@ -424,6 +450,7 @@ func _run() -> void:
 	_check(not roster.find_child("NextCat", true, false).visible and not roster.find_child("PrevCat", true, false).visible, "Single-cat navigation hides both arrows")
 	if not await _press(portrait, "A tap still opens the only cat's record"):
 		return
+	await _check_bond(roster, GameState.get_cat(108))
 	GameState.cats.clear()
 	roster.refresh()
 	await _swipe(window_center, Vector2(115, 0))
@@ -440,11 +467,18 @@ func _expanded_breeds(main) -> void:
 	GameState.collected_breeds.clear()
 	main.open_action("market")
 	await _settle()
+	_check(GameState.market_free() and GameState.market_cats[0].highlight == "今日推荐", "Opening the daily batch leaves the free refresh available")
+	if not await _press(main.feature_actions.get_node("Offer0"), "Inspect the daily recommended cat"):
+		return
+	_check(main.feature_actions.get_children().any(func(item): return item is Label and "至少 1 项" in item.text),
+		"Daily recommendation shows its real star guarantee")
+	if not await _press(main.feature_actions.get_node("BackToMarket"), "Return without buying or refreshing"):
+		return
 	var seen := {}
 	var last_batch := []
-	for batch in 3:
+	for batch in 4:
 		if batch > 0:
-			if not await _press(main.feature_actions.get_child(0), "Refresh the market with coins"):
+			if not await _press(main.feature_actions.get_child(0), "Refresh the market at the displayed price"):
 				return
 		var offered := []
 		for offer in GameState.market_cats:
@@ -460,7 +494,9 @@ func _expanded_breeds(main) -> void:
 	_check(GameState.coins == 700, "One free refresh followed by 100 and 200 coins")
 	var rescue := main.feature_actions.get_child(2) as Button
 	var rescue_preview := rescue.text
-	if not await _press(rescue, "Adopt the day's stray after refreshing the market"):
+	if not await _press(rescue, "Inspect the stray before adopting it"):
+		return
+	if not await _press(main.feature_actions.get_node("AdoptStray"), "Adopt the day's stray after refreshing the market"):
 		return
 	var stray := GameState.cats.front() as Dictionary
 	_check(rescue_preview.ends_with("吸引力 %s" % CafeEconomy.attraction_text(stray)), "Keep the displayed stray attraction after adoption")
@@ -478,11 +514,17 @@ func _expanded_breeds(main) -> void:
 	GameState.coins = 2000
 	var has_tier_three := false
 	for batch in 3:
-		GameState.refresh_market(batch == 0)
+		_check(GameState.refresh_market(), "Pay for a fresh listing after the tier unlock")
 		has_tier_three = has_tier_three or GameState.market_cats.any(func(offer): return offer.tier == 3)
 		_check(GameState.market_cats.all(func(offer): return offer.tier == GameState.breed_tier(offer.breed)),
 			"Market offer tier always matches its breed")
 	_check(has_tier_three, "A full deck at level three includes tier-three breeds")
+	main.open_action("market")
+	await _settle()
+	if not await _press(main.feature_actions.get_node("Offer5"), "Fifth paid refresh puts the guarantee in view"):
+		return
+	_check(main.feature_title.text == "精选保底" and main.feature_actions.get_children().any(
+		func(item): return item is Label and "至少 2 项" in item.text), "Guarantee shows two high-rank tags")
 	await _legacy_market(main)
 	GameState.collected_breeds.clear()
 	GameState.house_level = 5
@@ -533,7 +575,7 @@ func _expanded_breeds(main) -> void:
 
 func _house_progression(main) -> void:
 	GameState.house_level = 1
-	var costs := [500, 1700, 5300, 15400, 39800, 90850, 183000, 327800, 528700]
+	var costs := [500, 1700, 5400, 16350, 45750, 117450, 275650, 591300, 1163200]
 	GameState.coins = 2200
 	main.open_action("house")
 	await _settle()
@@ -570,6 +612,7 @@ func _house_progression(main) -> void:
 		var deck := {}
 		var valid := true
 		GameState.market_refreshes = 0
+		GameState.tasks.erase("market_day")
 		GameState.coins = 5500
 		for batch in 11:
 			valid = valid and GameState.refresh_market(batch == 0) and GameState.market_cats.size() == 6
@@ -589,8 +632,8 @@ func _house_progression(main) -> void:
 			_check(GameState.upgrade_house(tier) and not GameState.upgrade_house(tier) and GameState.coins == 0
 				and GameState.house_level == tier + 1, "Charge one exact payment per expansion")
 			spent += cost
-	_check(spent == 1193050 and GameState.house_upgrade_cost() == 0 and not GameState.upgrade_house(10),
-		"Current release offers ten house levels for 1,193,050 coins")
+	_check(spent == 2217300 and GameState.house_upgrade_cost() == 0 and not GameState.upgrade_house(10),
+		"Current release offers ten house levels for 2,217,300 coins")
 	_check(unique.size() == 30 and GameState.BREEDS.size() == 30 and GameState.breed_tier("蓝猫") == 1
 		and GameState.breed_tier("银渐层") == 2 and GameState.breed_tier("奶牛") == GameState.breed_tier("奶牛猫"),
 		"Thirty distinct breeds with stable legacy aliases")
@@ -600,6 +643,7 @@ func _capacity_rules(main) -> void:
 	GameState.house_level = 1
 	GameState.coins = 5000
 	GameState.market_refreshes = 0
+	GameState.tasks.erase("market_day")
 	GameState.tasks.erase("stray_day")
 	GameState.cats.assign([GameState.make_cat(1, "蓝蓝", "英短", "普通", 1, "安静"),
 		GameState.make_cat(2, "团子", "布偶", "良好", 2, "擅长猫咖"),
@@ -614,7 +658,15 @@ func _capacity_rules(main) -> void:
 		and GameState.coins == 5000 and not GameState.tasks.has("stray_day"), "Reserved kitten space blocks purchase and adoption after reload")
 	GameState.breeding.finish = 0
 	_check(GameState.process_breeding() and GameState.reveal_birth() and GameState.cats.back().breed == "英短" and GameState.cats.size() == 4
-		and not GameState.start_breeding(1, 2), "A gifted cat cannot pass a locked breed or exceed capacity")
+		and GameState.start_breeding(1, 2) and GameState.cancel_breeding(),
+		"A gifted cat cannot pass a locked breed and a new litter can wait in a full house")
+	main.open_action("market")
+	_check(not main.feature_actions.get_node("Offer0").disabled, "A full house can still inspect market listings")
+	main.feature_actions.get_node("Offer0").pressed.emit()
+	_check(main.feature_actions.get_node("BuyMarketCat").disabled and not main.feature_actions.get_node("LockMarketCat").disabled,
+		"Full houses may lock a cat without buying it")
+	main.feature_actions.get_node("LockMarketCat").pressed.emit()
+	_check(not GameState.market_lock().is_empty() and GameState.coins == 5000, "Locking a listing is free")
 	GameState.cats.append(GameState.make_cat(5, "老猫", "暹罗", "稀有", 1, "亲人"))
 	GameState.market_cats.assign([{"id": 44, "name": "小黑", "breed": "奶牛猫", "tier": 1, "quality": 1, "price": 180}])
 	var old_cat := GameState.get_cat(5)
@@ -655,7 +707,9 @@ func _legacy_market(main) -> void:
 	var preview := GameState.market_preview(GameState.market_cats[0])
 	_check(preview.tier == 2 and preview.traits.has("好喂养") and preview.trait_ranks.size() == preview.traits.size()
 		and offers[0].text.ends_with("吸引力 %s" % CafeEconomy.attraction_text(preview)), "Repair old offers without losing existing tags")
-	if not await _press(offers[0], "Buy a restored market offer"):
+	if not await _press(offers[0], "Inspect a restored market offer"):
+		return
+	if not await _press(main.feature_actions.get_node("BuyMarketCat"), "Buy a restored market offer"):
 		return
 	GameState.load_game()
 	var cat: Dictionary = GameState.cats.back()

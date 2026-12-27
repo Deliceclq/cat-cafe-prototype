@@ -1,6 +1,7 @@
 extends RefCounted
 ## Shared by the profile, staffing preview and the live/offline cafe.
 
+const Bond := preload("res://scripts/bond.gd")
 const MAX_LEVEL := 10
 const MAX_TIER := 10
 const MATCH_SCORE := 0.12
@@ -72,12 +73,20 @@ static func _trait_rank(cat: Dictionary, tag: String) -> int:
 		return clampi(int(ranks[tag]), 1, 5)
 	return 1
 
-static func trait_bonus(cat: Dictionary, tag: String) -> int:
+static func _base_trait_bonus(cat: Dictionary, tag: String) -> int:
 	# Values are percentage points at rank 5. Lower quality tags scale down.
 	var maximum: int = {"擅长猫咖": 15, "活泼": 5, "聪明": 4, "亲人": 3, "爱撒娇": 3,
 		"擅长派遣": 3, "擅长繁育": 2, "好喂养": 1, "爱干净": 1,
 		"安静": 1, "独立": 1, "贪吃": 0}.get(tag, 0)
 	return roundi(float(maximum) * _trait_rank(cat, tag) / 5.0)
+
+static func trait_bonus(cat: Dictionary, tag: String) -> int:
+	var value := _base_trait_bonus(cat, tag)
+	if tag == Bond.CAFE:
+		value += Bond.skill(cat, tag)
+	if Bond.trained(cat, tag):
+		value += Bond.TRAINED_ATTRACTION
+	return value
 
 static func _trait_total(cat: Dictionary, tags: Array) -> int:
 	var total := 0
@@ -87,9 +96,9 @@ static func _trait_total(cat: Dictionary, tags: Array) -> int:
 
 static func interaction_bonus(cat: Dictionary, tag: String) -> int:
 	match tag:
-		"亲人": return 5 + trait_bonus(cat, tag)
-		"爱撒娇": return trait_bonus(cat, tag)
-		"擅长猫咖": return 15 + trait_bonus(cat, tag)
+		"亲人": return 5 + _base_trait_bonus(cat, tag)
+		"爱撒娇": return _base_trait_bonus(cat, tag)
+		"擅长猫咖": return 15 + _base_trait_bonus(cat, tag)
 	return 0
 
 static func preferred_guest(personality: String) -> String:
@@ -124,6 +133,7 @@ static func attraction(cat: Dictionary, extra_levels: int = 0) -> float:
 	var boost := 100 + _tier_bonus(cat) + 4 * upgrades
 	if int(cat.get("bond", 0)) >= 80:
 		boost += 5
+	boost += Bond.specialty(cat, Bond.CAFE)
 	boost += _trait_total(cat, _trait_list(cat))
 	var health := 0.8 if int(cat.get("health", 100)) < 50 else 1.0
 	# The flat part keeps training valuable for cats with a low starting score.

@@ -188,7 +188,7 @@ static func _pair(store, order: Dictionary, a: Dictionary, b: Dictionary) -> Dic
 	return {"ids": [int(a.id), int(b.id)], "focus": focus, "chance": chance, "seconds": int(odds.seconds)}
 
 static func recommend(store, order: Dictionary) -> Dictionary:
-	if not store.breeding.is_empty() or store.birth_unread or not order.get("cat", {}).is_empty():
+	if not store.breeding.is_empty() or store.birth_unread or not store.pending_kitten.is_empty() or not order.get("cat", {}).is_empty():
 		return {}
 	var available: Array = store.cats.filter(func(cat):
 		return not cat.at_cafe and store.cat_unavailable_reason(cat).is_empty())

@@ -2,6 +2,7 @@ extends RefCounted
 ## Shared shortcuts. Purchases and layout changes are deliberately separate.
 
 const Flat = preload("res://scripts/flat_ui.gd")
+const Care = preload("res://scripts/care.gd")
 const Roster = preload("res://scripts/cat_roster.gd")
 const Genetics = preload("res://scripts/breeding.gd")
 const Regulars = preload("res://scripts/cafe_regulars.gd")
@@ -453,13 +454,28 @@ func _furniture_line(key: String, level: int, placement := "", clickable := fals
 	line.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 
 func _effect_text(key: String, level: int) -> String:
+	# The shared room rating has a cap. Show only the contribution this
+	# piece can actually add alongside the player's other furniture.
+	var other := 0.0
 	match key:
-		"coffee_table": return "客流 +%d%%，消费 +%d%%" % [4 * level, 4 * level]
-		"window": return "拍照客权重 +%s，客流 +%d%%" % [String.num(0.65 * level, 2), 3 * level]
-		"plant": return "客流 +%s%%，环境评分 +%s" % [String.num(2.5 * level, 1), String.num(1.2 * level, 1)]
-		"cat_tree": return "互动评分 +%s，拍照客权重 +%s" % [String.num(0.04 * level, 2), String.num(0.25 * level, 2)]
-		"bed": return "疲劳恢复 +%s / 秒，环境评分 +%s" % [String.num(0.35 * level, 2), String.num(0.5 * level, 1)]
-	return "猫舍装饰，无经营加成"
+		"litter_box":
+			return "清洁度消耗 -%d%%" % (Care.CLEANING_REDUCTION * level)
+		"cat_tree":
+			return "心情消耗 -%d%%\n互动评分 +%s，拍照客权重 +%s" % [
+				Care.MOOD_REDUCTION * level, String.num(Care.TREE_INTERACTION * level, 2), String.num(Care.TREE_PHOTO * level, 2)]
+		"bed":
+			other = int(GameState.furniture.plant) * Care.PLANT_RATING
+			return "每秒恢复疲劳 %s\n顾客评分 +%s" % [String.num(Care.BASE_RECOVERY + Care.BED_RECOVERY * level, 2),
+				String.num(minf(Care.RATING_CAP - other, Care.BED_RATING * level), 1)]
+		"coffee_table":
+			return "餐饮单价 +%d%%，客流 +%d%%" % [Care.TABLE_PERCENT * level, Care.TABLE_PERCENT * level]
+		"window":
+			return "拍照客权重 +%s，客流 +%d%%" % [String.num(Care.WINDOW_PHOTO * level, 2), Care.WINDOW_TRAFFIC * level]
+		"plant":
+			other = int(GameState.furniture.bed) * Care.BED_RATING
+			return "顾客评分 +%s，客流 +%s%%" % [String.num(minf(Care.RATING_CAP - other, Care.PLANT_RATING * level), 1),
+				String.num(Care.PLANT_TRAFFIC * level, 1)]
+	return ""
 
 func _furniture_detail(key: String) -> void:
 	var level := int(GameState.furniture.get(key, 0))
@@ -472,7 +488,8 @@ func _furniture_detail(key: String) -> void:
 	_ui.panel_line("当前效果    %s" % _effect_text(key, level))
 	var cost := GameState.furniture_upgrade_cost(key)
 	if cost > 0:
-		_ui.panel_line("升级后    %s" % _effect_text(key, level + 1))
+		var preview: Label = _ui.panel_line("升级后    %s" % _effect_text(key, level + 1))
+		preview.add_theme_color_override("font_color", Color("347961"))
 		var label := "升级至 %d 级    ·    %d 金币" % [level + 1, cost]
 		if GameState.coins < cost:
 			label += "（金币不足）"
@@ -480,6 +497,7 @@ func _furniture_detail(key: String) -> void:
 		upgrade.name = "UpgradeFurniture"
 	else:
 		_ui.panel_line("已达到最高等级")
+	_ui.panel_line("拥有即生效，同款效果不叠加")
 	_ui.add_feature_button("返回我的物品", _bag, false, "back")
 
 func _upgrade_furniture(key: String) -> void:
@@ -495,12 +513,12 @@ func _shop() -> void:
 	_ui.panel_start("shop", "商店", "持有 %d 金币    ·    猫粮 %d 份    ·    玩具 %d 次" % [
 		GameState.coins, GameState.food_stock, GameState.toy_uses])
 	_ui.add_feature_button("普通猫粮 ×5  ·  饱腹 +20  ·  150 金币", _buy.bind(GameState.buy_food.bind(5), "普通猫粮"), GameState.coins < 150, "food", "fff0c6")
-	_ui.add_feature_button("高级猫粮 ×5  ·  饱腹 +40  ·  400 金币", _buy.bind(GameState.buy_food.bind(5, true), "高级猫粮"), GameState.coins < 400, "bowl", "ffe0c3")
+	_ui.add_feature_button("高级猫粮 ×5  ·  饱腹 +40  ·  400 金币\n1 小时内自然饱腹消耗减半", _buy.bind(GameState.buy_food.bind(5, true), "高级猫粮"), GameState.coins < 400, "bowl", "ffe0c3")
 	_ui.add_feature_button("普通玩具 ×3  ·  心情 +12  ·  180 金币", _buy.bind(GameState.buy_toys.bind(3), "玩具"), GameState.coins < 180, "wand", "d9eee6")
 	for kind in GameState.BOOST_PRICES:
-		var price := int(GameState.BOOST_PRICES[kind])
+		var price := GameState.boost_price(kind)
 		var label := "繁育加速" if kind == "breed" else "治疗加速"
-		var item_name := "%s ×1   ·   %s   ·   %d 金币" % [label, "减少 15 分钟" if kind == "breed" else "立即康复", price]
+		var item_name := "%s ×1   ·   %s   ·   %d 金币" % [label, "原时长 −10%\n每窝限 3 份" if kind == "breed" else "立即康复", price]
 		_ui.add_feature_button(item_name, _buy.bind(GameState.buy_boost.bind(kind), label), GameState.coins < price,
 			kind, "fbe8d5").name = "BuyBoost_" + kind
 	_ui.panel_line("%s家具    ·    购买后可在装饰中摆放" % ROOM_NAMES[_ui.scene_mode])

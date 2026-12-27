@@ -87,6 +87,8 @@ static func reason(store, key: String, cat: Dictionary) -> String:
 		return blocked
 	if key == "fan" and not cat.at_cafe:
 		return "需要在猫咖上岗"
+	if key == "play" and int(cat.mood) >= 100:
+		return "心情已满"
 	if key == "play" and store.toy_uses < 1:
 		return "普通玩具不足"
 	return ""

@@ -7,10 +7,11 @@ const CAFE_BASE_COST := 650
 const BASE_SHIFTS := 3
 
 static func expansion_price(base: int, level: int) -> int:
-	# The exponent starts near one step per upgrade and gradually approaches
-	# seven. The linear term keeps costs growing even in future content.
+	# Smoothly increase the saving period as more seats and cats earn income.
+	# Use the same function at every level, including future expansions.
 	var step := float(level - 1)
 	var factor := (1.0 + step / 8.0) * pow(3.0, 7.0 * tanh(step / 7.0))
+	factor *= 1.0 + 1.2 * pow(step / 8.0, 3.0)
 	return roundi(base * factor / 50.0) * 50
 
 static func house_spaces(level: int) -> int:

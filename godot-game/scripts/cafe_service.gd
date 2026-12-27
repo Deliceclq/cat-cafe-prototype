@@ -5,6 +5,7 @@ signal customer_completed(customer: Dictionary)
 signal regular_letter(cat_name: String)
 
 const Room = preload("res://scripts/cafe_room.gd")
+const Care = preload("res://scripts/care.gd")
 const Customer = preload("res://scripts/cafe_customer.gd")
 const Economy = preload("res://scripts/cafe_economy.gd")
 const Preferences = preload("res://scripts/cafe_preferences.gd")
@@ -12,6 +13,8 @@ const Regulars = preload("res://scripts/cafe_regulars.gd")
 const Tasks = preload("res://scripts/tasks.gd")
 const AWAY_LETTER_LIMIT := 3
 const MAX_OFFLINE_SECONDS := 43200
+const FULL_TRAFFIC_SECONDS := 1800
+const MIN_AWAY_TRAFFIC := 0.25
 const STEP := .25
 const FIRST_ARRIVAL := 1.5
 const Progression := preload("res://scripts/progression.gd")
@@ -114,7 +117,7 @@ func _settle(now: float, gradual: bool) -> Dictionary:
 	clock = previous
 	_roll_day()
 	_settlement = {"before": totals.duplicate(), "satisfaction": float(store.cafe_operation.satisfaction),
-		"now": now, "elapsed": raw_seconds, "credited": credited, "remaining": credited}
+		"now": now, "start": previous, "elapsed": raw_seconds, "credited": credited, "remaining": credited}
 	_away_hosts = {}
 	_away_letters = 0
 	_away_tips = 0
@@ -132,10 +135,9 @@ func advance_settlement(budget_usec := 0) -> Dictionary:
 		return {}
 	var until := Time.get_ticks_usec() + budget_usec
 	while _settlement.remaining > 0.0:
-		# The 10 and 15 minute needs intervals share a five minute boundary.
-		var chunk := minf(_settlement.remaining, 300.0 - int(store.offline_care_seconds) % 300)
-		if budget_usec > 0:
-			chunk = minf(chunk, 60.0)
+		# Per-cat meal and furniture clocks need identical update points
+		# regardless of whether this settlement spans multiple frames.
+		var chunk := minf(_settlement.remaining, 60.0)
 		if not cat_actors.is_empty() and (store.cafe_operation.is_open or not customers.is_empty()):
 			tick(chunk)
 		store.offline_care(int(chunk))
@@ -158,6 +160,7 @@ func advance_settlement(budget_usec := 0) -> Dictionary:
 	var report: Dictionary = {}
 	if raw_seconds >= 60.0:
 		report = {"seconds": int(credited), "away_seconds": int(raw_seconds),
+			"reduced_traffic": credited > FULL_TRAFFIC_SECONDS and not cat_actors.is_empty() and store.cafe_operation.is_open,
 			"capped": raw_seconds > MAX_OFFLINE_SECONDS, "satisfaction_before": satisfaction_before,
 			"satisfaction_after": float(store.cafe_operation["satisfaction"]), "created_at": now}
 		for key in STAT_KEYS:
@@ -206,16 +209,7 @@ func suggested_cat() -> Dictionary:
 	return best
 
 func furniture_effects() -> Dictionary:
-	var furniture: Dictionary = store.furniture
-	var table := maxf(0, float(furniture.get("coffee_table", 0)))
-	var tree := maxf(0, float(furniture.get("cat_tree", 0)))
-	var bed := maxf(0, float(furniture.get("bed", 0)))
-	var window := maxf(0, float(furniture.get("window", 0)))
-	var plant := maxf(0, float(furniture.get("plant", 0)))
-	return {"demand": 1.0 + table * .04 + window * .03 + plant * .025,
-		"price": 1.0 + table * .04, "interaction": tree * .04,
-		"rest": .6 + bed * .35, "environment": minf(8, plant * 1.2 + bed * .5),
-		"photo_weight": 1.0 + window * .65 + tree * .25}
+	return Care.furniture_effects(store.furniture)
 
 func seats_at(level: int) -> int:
 	return maxi(Progression.cafe_seats(level), int(store.cafe_operation.get("legacy_seats", 0)))
@@ -322,13 +316,19 @@ func _step(dt: float) -> void:
 	if can_receive:
 		if stories_enabled or settling_offline:
 			store.cafe_operation.open_seconds += dt
-		arrival_timer -= dt
+		# Slow only the arrival clock. Orders, interactions, tips and pending
+		# coins still come from actual visits. Returning restores normal flow.
+		arrival_timer -= dt * away_traffic(clock - _settlement.start) if settling_offline else dt
 		if arrival_timer <= 0.0:
 			_spawn()
 			arrival_timer += arrival_interval()
 	_tick_cats(dt)
 	for customer in customers.duplicate():
 		_tick_customer(customer, dt, not cat_actors.is_empty())
+
+static func away_traffic(elapsed: float) -> float:
+	var extra := maxf(0.0, elapsed - FULL_TRAFFIC_SECONDS)
+	return MIN_AWAY_TRAFFIC + (1.0 - MIN_AWAY_TRAFFIC) * exp(-extra / 4500.0)
 
 func total_attraction() -> float:
 	var total := 0.0

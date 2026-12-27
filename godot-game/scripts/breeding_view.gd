@@ -37,6 +37,8 @@ func open(main, capacity_hint: String, pair: Array = [], focus: Dictionary = {})
 		_compare(true)
 	elif GameState.birth_unread:
 		_basket()
+	elif GameState.basket_ready():
+		_birth()
 	else:
 		if pair.size() == 2 and pair[0] != pair[1]:
 			var a := GameState.get_cat(int(pair[0]))
@@ -54,10 +56,18 @@ func _has_kitten() -> bool:
 func tick() -> void:
 	if is_instance_valid(_clock) and _clock.is_visible_in_tree() and _ui._page == "breed" and not GameState.breeding.is_empty():
 		var left := maxi(0, ceili(float(GameState.breeding.finish) - Time.get_unix_time_from_system()))
-		_clock.text = "已预留 1 个猫位   ·   距出生 %02d:%02d:%02d" % [left / 3600, left / 60 % 60, left % 60]
+		var space := "猫舍已满，出生后暂住猫篮" if GameState.cats.size() >= GameState.house_capacity() else "已预留 1 个猫位"
+		_clock.text = "%s   ·   距出生 %02d:%02d:%02d" % [space, left / 3600, left / 60 % 60, left % 60]
 		if is_instance_valid(_boost):
-			var effect := "立即出生" if left <= Genetics.BOOST_MINUTES * 60 else "缩短 %d 分钟" % Genetics.BOOST_MINUTES
-			_boost.text = "繁育加速  ×%d    ·    %s" % [GameState.breed_boosts, effect if GameState.breed_boosts else "去商店购买"]
+			var seconds := Genetics.boost_seconds(GameState.breeding)
+			var used := int(GameState.breeding.get("boosts_used", 0))
+			if not seconds or not left:
+				_boost.text = "本次加速已用完" if left else "小猫即将出生"
+				_boost.disabled = true
+			else:
+				var effect := "立即出生" if left <= seconds else "缩短 " + Genetics.duration_text(seconds)
+				var stock := "持有 %d 份" % GameState.breed_boosts if GameState.breed_boosts else "去商店购买"
+				_boost.text = "繁育加速  %d / %d   ·   %s\n%s   ·   每份缩短原时长的 %d%%" % [used, Genetics.BOOST_LIMIT, effect, stock, Genetics.BOOST_PERCENT]
 		if is_instance_valid(_nest):
 			_update_care()
 
@@ -86,7 +96,7 @@ func _pick() -> void:
 		_compare(false)
 		return
 	if full:
-		prompt = "猫舍已满，可先预览   ·   " + _capacity
+		prompt = "猫舍已满，仍可繁育   ·   猫篮可暂住 1 只"
 	elif _selected != [-1, -1]:
 		prompt = "再选一只猫，就能预览遗传结果"
 	_ui.panel_start("breed", "猫咪繁育", prompt)
@@ -214,10 +224,13 @@ func _compare(waiting: bool) -> void:
 		_ui.add_feature_button("取消本次繁育", _cancel, false, "close", "ffe0d3")
 	else:
 		var full := GameState.free_cat_spaces() == 0
-		var action := "猫舍已满   ·   需要 1 个空位" if full else "确认繁育    ·    免费    ·    " + Genetics.duration_text(int(odds.seconds))
-		var confirm: Button = _ui.add_feature_button(action, _confirm.bind(odds), full, "breed", Flat.YELLOW)
+		var action := "确认繁育    ·    免费    ·    " + Genetics.duration_text(int(odds.seconds))
+		if full:
+			action += "\n满员时小猫暂住猫篮"
+		var confirm: Button = _ui.add_feature_button(action, _confirm.bind(odds), false, "breed", Flat.YELLOW)
 		confirm.name = "ConfirmBreeding"
 		if full:
+			_ui.panel_line("猫篮只住 1 只小猫。腾出位置留养、送养或出售后，才能再次繁育。")
 			_ui.add_feature_button("查看领养委托", _ui.open_action.bind("adoption"), false, "heart_note", "d9efe3")
 		_ui.add_feature_button("查看遗传规则", _rules, false, "note")
 
@@ -323,10 +336,12 @@ func _rules() -> void:
 	_ui.panel_start("breed", "遗传规则", "每只小猫保留父母的特点，也有自己的个性。")
 	_ui.add_feature_button("返回配对", _compare.bind(false), false, "back", Flat.MINT)
 	_ui.panel_line("繁育时间由较高的品阶决定。双方饱腹都达到 90 用时减少 10%，亲密都达到 40 再减少 5%。确认后这些加成保持不变，父母在小猫出生前不能上岗。")
+	_ui.panel_line("每窝最多使用 %d 份繁育加速，每份缩短确认时长的 %d%%。免费整理猫窝不占次数。" % [Genetics.BOOST_LIMIT, Genetics.BOOST_PERCENT])
 	_ui.panel_line("等待期间有 1 至 3 次可选照护，出生前都能补做。整理猫窝可免费缩短本次用时的 5%，每次最多 5 分钟。也可用普通玩具 1 次，限定色概率增加 2 个百分点。所有品种都保底时，改为异瞳概率增加 1 个百分点。跳过照护不影响原有概率和出生时间。")
 	_ui.panel_line("品种只从已解锁的父母品种中抽取。品质受当前猫舍的市场上限限制。双方同品质时有 10% 机会提高一级，达到上限时不再提高。品质不同时各占一半。")
 	_ui.panel_line("双方亲密都达到 60 或 100，提高一级或继承较高品质的概率分别增加 3 或 8 个百分点。双方亲密都达到 100、心情都达到 90，限定色概率各增加 3 个百分点。")
-	_ui.panel_line("父母各传下一个不同的标签，可指定其中一个。随机继承时，父母共有的标签权重翻倍。继承星级最多比小猫品质高一星，其余标签随机生成。")
+	_ui.panel_line("父母各传一个不同的标签，可指定其中一个。随机继承时，共有标签权重翻倍。亲密达到 60 的一方，可选标签中最高星的权重再翻倍。继承星级最多比幼猫品质高一星，其余标签随机生成。")
+	_ui.panel_line("拥有「擅长繁育」且亲密达到 40 的猫，限定色概率额外增加 1 个百分点。选择繁育专精再加 3 个百分点。确认配对后，新的升星和专精只影响下一窝。")
 	_ui.panel_line("先确定品种，再抽该品种的限定色。基础 8%，同品种加 8%，双方「擅长繁育」每星加 1%，每位持有对应限定色的父母再加 12%。")
 	_ui.panel_line("同一品种连续 5 只未出限定色，第 6 只必出。其他品种单独累计，取消不计次数。")
 	_ui.panel_line("异瞳独立抽取，基础 3%，父母每有一只异瞳加 7%。限定色和异瞳都能在图鉴中留念，也特别受摄影客喜爱。")
@@ -347,9 +362,12 @@ func _confirm(displayed: Dictionary) -> void:
 		_ui.refresh_ui()
 	else:
 		open(_ui, _capacity)
-		_ui.show_notice("请检查猫舍容量和猫咪状态")
+		_ui.show_notice("请检查猫篮和猫咪状态")
 
 func _speed_up() -> void:
+	var seconds := Genetics.boost_seconds(GameState.breeding)
+	if seconds <= 0:
+		return
 	if not GameState.breed_boosts:
 		_ui.open_action("shop")
 		return
@@ -358,14 +376,14 @@ func _speed_up() -> void:
 			open(_ui, _capacity)
 		else:
 			tick()
-			_ui.show_notice("已缩短 %d 分钟" % Genetics.BOOST_MINUTES)
+			_ui.show_notice("已缩短 " + Genetics.duration_text(seconds))
 		_ui.refresh_ui()
 
 func _cancel() -> void:
 	if GameState.cancel_breeding():
 		open(_ui, _capacity)
 		_ui.refresh_ui()
-		_ui.show_notice("已取消繁育，猫位已释放")
+		_ui.show_notice("已取消繁育，父母可重新上岗")
 
 func _basket() -> void:
 	var kitten := GameState.pending_kitten if not GameState.pending_kitten.is_empty() else GameState.get_cat(GameState.last_kitten_id)
@@ -394,7 +412,7 @@ func _birth() -> void:
 	_selected = [-1, -1]
 	_focus = {}
 	var first_look := GameState.reveal_birth()
-	var kitten := GameState.get_cat(GameState.last_kitten_id)
+	var kitten := GameState.departure_cat(GameState.last_kitten_id)
 	if kitten.is_empty():
 		_pick()
 		return
@@ -402,7 +420,9 @@ func _birth() -> void:
 		_ui.refresh_ui()
 	var look := Genetics.appearance(kitten)
 	var nameplate := "%s  ·  %d 阶  ·  %s  ·  吸引力 %s" % [kitten.breed, kitten.tier, kitten.quality, Economy.attraction_text(kitten)]
-	_ui.panel_start("breed", "小猫出生啦", nameplate)
+	if GameState.basket_ready():
+		nameplate += "\n暂住猫篮时不能上岗或派遣，安置后可再次繁育。"
+	_ui.panel_start("breed", "猫篮里的小猫" if GameState.basket_ready() and not first_look else "小猫出生啦", nameplate)
 	var row := _row(345)
 	_hud.plate(row, Rect2(133, 4, 312, 312), "f4e6f6" if look else "f9e9c8", 156)
 	_portrait(row, kitten, Rect2(127, 0, 324, 324))
@@ -425,9 +445,56 @@ func _birth() -> void:
 		_text(family, "%s  %d★" % [origin.tag, kitten.trait_ranks[origin.tag]], Rect2(334, 12 + 53 * i, 224, 48), 23, GREEN)
 	var extra := "、".join(kitten.traits.slice(2))
 	_text(family, "自己的个性  ·  " + extra, Rect2(12, 124, 554, 54), 22, PEACH)
+	if GameState.basket_ready():
+		_basket_choices(kitten)
+		return
 	_ui.add_feature_button("查看小猫档案", _ui.open_cat_profile.bind(int(kitten.id)), false, "note", Flat.YELLOW)
 	_ui.add_feature_button("查看领养委托", _ui.open_action.bind("adoption"), false, "heart_note", "d9efe3")
 	_ui.add_feature_button("返回繁育室", _pick, false, "back")
+
+func _basket_choices(kitten: Dictionary) -> void:
+	var full := GameState.cats.size() >= GameState.house_capacity()
+	var id := int(kitten.id)
+	var keep := "留养   ·   请先腾出 1 个猫位" if full else "留养   ·   接回猫舍"
+	var matches := GameState.adoption_board().filter(func(order): return GameState.adoption_reason(order, kitten).is_empty())
+	var adopt := "送养   ·   有 %d 份匹配委托" % matches.size() if matches else "查看委托   ·   暂无匹配家庭"
+	_ui.add_feature_button(keep, _keep.bind(id), full, "paw", Flat.YELLOW).name = "KeepKitten"
+	_ui.add_feature_button(adopt, _ui.open_action.bind("adoption"), false, "heart_note", "d9efe3").name = "AdoptKitten"
+	_ui.add_feature_button("出售   ·   %d 金币" % Economy.sell_price(kitten), _ask_sale.bind(id), false, "coin").name = "SellKitten"
+	if full:
+		_ui.panel_line("猫舍 %d / %d 只   ·   %s" % [GameState.cats.size(), GameState.house_capacity(), _capacity])
+
+func _keep(id: int) -> void:
+	if GameState.keep_kitten(id):
+		_ui.refresh_ui()
+		_ui.show_notice("小猫已入住猫舍")
+	_birth()
+
+func _ask_sale(id: int) -> void:
+	if not GameState.basket_ready() or id != GameState.last_kitten_id:
+		open(_ui, _capacity)
+		return
+	var kitten := GameState.pending_kitten
+	var price := Economy.sell_price(kitten)
+	var caption := "%s   ·   %s" % [kitten.breed, kitten.quality]
+	var look := Genetics.appearance(kitten)
+	if look:
+		caption += "   ·   " + look
+	_ui.panel_start("breed", "出售小猫", caption)
+	_portrait(_row(242), kitten, Rect2(168, 0, 242, 242))
+	_ui.panel_line("出售后小猫将永久离开，无法撤销。")
+	_ui.add_feature_button("返回猫篮", _birth, false, "back").name = "CancelSellKitten"
+	var confirm: Button = _ui.add_feature_button("确认出售   ·   %d 金币" % price, _sell.bind(id, price), true, "coin", "ffe0d3")
+	confirm.name = "ConfirmSellKitten"
+	confirm.get_tree().create_timer(.35).timeout.connect(confirm.set_disabled.bind(false))
+
+func _sell(id: int, price: int) -> void:
+	if GameState.basket_ready() and id == GameState.last_kitten_id and price == Economy.sell_price(GameState.pending_kitten):
+		var paid := GameState.sell_cat(id)
+		if paid > 0:
+			_ui.refresh_ui()
+			_ui.show_notice("已出售小猫，收到 %d 金币" % paid)
+	open(_ui, _capacity)
 
 func _celebrate(row: Control) -> void:
 	for i in 10:

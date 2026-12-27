@@ -39,7 +39,6 @@ var _notices := {"breed": false, "dispatch": false}
 var notice_label: Label
 var _notice_timer := Timer.new()
 var _seconds := 0.0
-var _needs_tick := 0.0
 var _welcome := preload("res://scripts/return_view.gd").new()
 var _return_report := {}
 var _settling: ColorRect
@@ -53,6 +52,7 @@ var _room_urls := {}
 var _panoramas := {}
 var _room_request: HTTPRequest
 var _pending_room := ""
+var _pending_action := ""
 var _enter: Button
 var art_zoom := 1.0
 var _pointers := {}
@@ -155,7 +155,7 @@ func _prepare_return(report: Dictionary) -> void:
 	report.trips = GameState.last_dispatch_results.duplicate(true) if reward > 0 else []
 	report.photos = mail
 	report.cured = cured
-	report.birth = GameState.birth_unread
+	report.birth = GameState.birth_unread or GameState.basket_ready()
 	if reward > 0:
 		_notices.dispatch = _page != "dispatch"
 	# Preserve a player's current activity on resume. If its timer ran out,
@@ -221,11 +221,8 @@ func _process(delta: float) -> void:
 		delta = maxf(delta, now - cafe_service.clock - cafe_service.accumulator)
 	_show_return()
 	cafe_service.tick(delta)
-	_needs_tick += delta
-	if _needs_tick >= 60.0:
-		GameState.tick_cat_needs(60)
+	if GameState.tick_cat_needs(delta):
 		cafe_service.refresh_configuration()
-		_needs_tick -= 60.0
 	_seconds += delta
 	if _seconds < 1.0:
 		return
@@ -295,19 +292,28 @@ func _on_panorama(result: int, code: int, _headers: PackedStringArray, bytes: Pa
 		_panoramas[mode] = ImageTexture.create_from_image(image)
 	if _pending_room != mode:
 		return
+	var action := _pending_action
+	_pending_action = ""
 	_pending_room = ""
 	_enter.text = "进入猫咖"
 	_enter.disabled = false
 	if _panoramas.has(mode):
-		_go_to_room(mode)
+		_go_to_room(mode, action)
 	elif logged_in:
 		show_notice("猫舍未加载，请再次点击")
 	else:
 		_enter.text = "重新进入"
 
-func _go_to_room(mode: String) -> void:
+func open_house_action(key: String) -> void:
+	if scene_mode == "house":
+		open_action(key)
+	else:
+		_go_to_room("house", key)
+
+func _go_to_room(mode: String, action := "") -> void:
 	if not _room_urls.is_empty() and not _panoramas.has(mode):
 		_pending_room = mode
+		_pending_action = action
 		if logged_in:
 			show_notice("正在准备猫舍…")
 		else:
@@ -317,11 +323,15 @@ func _go_to_room(mode: String) -> void:
 		return
 	logged_in = true
 	switch_scene(mode)
-	_show_return()
+	if action.is_empty():
+		_show_return()
+	else:
+		open_action(action)
 
 func switch_scene(mode: String) -> void:
 	if mode not in SceneHUD.RIGHT:
 		return
+	_cancel_room_switch()
 	if is_instance_valid(cat_roster):
 		cat_roster.hide()
 	if _editing:
@@ -351,15 +361,18 @@ func refresh_ui() -> void:
 	if not _editing:
 		room_cats.refresh(scene_mode, editor.furnishings())
 	var total_attraction := cafe_service.total_attraction() if scene_mode == "cafe" else 0.0
-	_notices.breed = GameState.birth_unread
+	_notices.breed = GameState.birth_unread or GameState.basket_ready()
 	top_hud.set_preference(cafe_service.preference(), cafe_service.clock, scene_mode)
 	top_hud.refresh(scene_mode, house_actions.care_count(), house_actions.market_free(), common_actions.task_ready(), _notices, total_attraction)
 	if is_instance_valid(cat_roster) and cat_roster.visible:
 		cat_roster.refresh()
 
+func _cancel_room_switch() -> void:
+	_pending_room = ""
+	_pending_action = ""
+
 func logout() -> void:
 	GameState.save_game()
-	_pending_room = ""
 	logged_in = false
 	for field in login_panel.find_children("*", "LineEdit", true, false):
 		field.clear()
@@ -369,7 +382,7 @@ func open_action(key: String) -> void:
 	if not logged_in or _editing or (is_instance_valid(cat_roster) and cat_roster.visible):
 		return
 	# Opening another action cancels a pending switch, never the download.
-	_pending_room = ""
+	_cancel_room_switch()
 	_reset_input()
 	notice_label.hide()
 	# Furniture layout is shared, even though the shortcuts differ by room.
@@ -404,6 +417,7 @@ func open_action(key: String) -> void:
 	refresh_ui()
 
 func _open_cat_menu() -> void:
+	_cancel_room_switch()
 	if not is_instance_valid(cat_roster):
 		cat_roster = CatRosterScript.new()
 		hud.add_child(cat_roster)
@@ -471,6 +485,7 @@ func _build_panel() -> void:
 	feature_panel.hide()
 
 func panel_start(key: String, title: String, description: String) -> void:
+	_cancel_room_switch()
 	for child in feature_actions.get_children():
 		feature_actions.remove_child(child)
 		child.queue_free()
@@ -585,6 +600,7 @@ func add_feature_button(value: String, callback: Callable, disabled := false,
 	return item
 
 func _close_page() -> void:
+	_cancel_room_switch()
 	_page = ""
 	feature_panel.hide()
 	notice_label.hide()

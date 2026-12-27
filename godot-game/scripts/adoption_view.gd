@@ -74,7 +74,8 @@ func _board() -> void:
 	for i in orders.size():
 		var order: Dictionary = orders[i]
 		var complete: bool = not order.cat.is_empty()
-		var count := 0
+		var in_basket := GameState.basket_ready() and GameState.adoption_reason(order, GameState.pending_kitten).is_empty()
+		var count := int(in_basket)
 		if not complete:
 			for cat in GameState.cats:
 				if GameState.adoption_reason(order, cat).is_empty():
@@ -95,6 +96,8 @@ func _board() -> void:
 		var reward := int(order.paid) if complete else int(order.bonus)
 		_text(row, "+%d" % reward, Rect2(456, 12, 110, 43), 25, GREEN if complete else PEACH, true)
 		var badge := "零点刷新" if complete else "%d 只可选" % count if count else "查看要求"
+		if in_basket:
+			badge = "猫篮可选"
 		if complete and order.has("next_at"):
 			badge = _countdown(maxi(0, int(order.next_at) - now))
 		_hud.plate(row, Rect2(415, 58, 145, 45), Flat.MINT if complete else Flat.YELLOW if count else Flat.PAPER, 23)
@@ -102,6 +105,8 @@ func _board() -> void:
 		if complete and order.has("next_at"):
 			label.name = "Refill"
 			_timers.append({"label": label, "order": order})
+	if GameState.basket_ready():
+		_breed()
 
 func _active_order(id: String) -> Dictionary:
 	for order in GameState.adoption_board():
@@ -115,12 +120,14 @@ func _back() -> void:
 	_ui.add_feature_button("返回领养委托", _board, false, "back").name = "BackToOrders"
 
 func _breed() -> void:
-	_ui.add_feature_button("去繁育", _ui.open_action.bind("breed"), false, "breed", "d9efe3").name = "GoBreed"
+	_ui.add_feature_button("返回猫篮" if GameState.basket_ready() else "去繁育", _ui.open_action.bind("breed"), false, "breed", "d9efe3").name = "GoBreed"
 
 func _pair_tip(order: Dictionary) -> void:
 	var pair := Adoption.recommend(GameState, order)
 	if pair.is_empty():
-		if GameState.birth_unread:
+		if GameState.basket_ready():
+			_ui.panel_line("请先安置猫篮里的小猫，再开始下一次繁育。")
+		elif GameState.birth_unread:
 			_ui.panel_line("猫篮里有一只小猫，先去看看它吧。")
 		elif not GameState.breeding.is_empty():
 			_ui.panel_line("已有一对猫咪在繁育，出生后可再选父母。")
@@ -143,7 +150,7 @@ func _pair_tip(order: Dictionary) -> void:
 	_hud.plate(card, Rect2(12, 96, 554, 46), Flat.PAPER, 23)
 	var action := "用这对猫咪预览繁育" if pair.focus.is_empty() else "必传「%s」  ·  预览繁育" % pair.focus.tag
 	if GameState.free_cat_spaces() == 0:
-		action = "猫舍已满  ·  " + action
+		action = "可暂住猫篮  ·  " + action
 	_text(card, action, Rect2(12, 96, 554, 46), 22, GREEN)
 
 func _preview(id: String, pair: Dictionary) -> void:
@@ -173,6 +180,9 @@ func _candidates(id: String, show_all: bool) -> void:
 			_hud.plate(tab, Rect2(4, 4, 281, 62), Flat.MINT, 31)
 		_text(tab, "符合要求" if i == 0 else "全部猫咪", Rect2(0, 0, 289, 70), 24)
 	var shown := 0
+	if GameState.basket_ready() and (show_all or Adoption.matches(GameState, order, GameState.pending_kitten)):
+		_candidate(order, GameState.pending_kitten, show_all)
+		shown += 1
 	for cat in GameState.cats:
 		if not show_all and not Adoption.matches(GameState, order, cat):
 			continue
@@ -191,7 +201,10 @@ func _candidate(order: Dictionary, cat: Dictionary, show_all: bool) -> void:
 	row.disabled = not allowed
 	_hud.plate(row, Rect2(13, 13, 104, 104), Flat.PAPER, 52)
 	_hud.image(row, Roster.portrait_for(cat), Rect2(11, 8, 108, 108)).name = "Portrait"
-	_text(row, "%s   Lv.%d" % [cat.name, Economy.level(cat)], Rect2(129, 8, 283, 39), 25, Flat.INK, true)
+	var heading := "%s   Lv.%d" % [cat.name, Economy.level(cat)]
+	if GameState.basket_ready() and id == GameState.last_kitten_id:
+		heading = "猫篮   ·   " + cat.name
+	_text(row, heading, Rect2(129, 8, 283, 39), 25, Flat.INK, true)
 	_text(row, "%s  ·  %s" % [cat.breed, cat.quality], Rect2(129, 47, 283, 36), 21, Flat.MUTED, true)
 	var look := Genetics.appearance(cat)
 	if order.has("tag"):
@@ -223,7 +236,7 @@ func _confirm(id: String, cat_id: int, show_all: bool) -> void:
 	var order := _active_order(id)
 	if order.is_empty():
 		return
-	var cat := GameState.get_cat(cat_id)
+	var cat := GameState.departure_cat(cat_id)
 	var reason := GameState.adoption_reason(order, cat)
 	if not reason.is_empty():
 		_candidates(id, show_all)
@@ -248,12 +261,13 @@ func _handover(id: String, cat_id: int, quoted: int, show_all: bool) -> void:
 	var order := _active_order(id)
 	if order.is_empty():
 		return
-	var cat := GameState.get_cat(cat_id)
+	var cat := GameState.departure_cat(cat_id)
 	var reason := GameState.adoption_reason(order, cat)
 	if not reason.is_empty() or Economy.sell_price(cat) + int(order.bonus) != quoted:
 		_candidates(id, show_all)
 		_ui.show_notice(reason if reason else "金额已变化，请重新选择")
 		return
+	var from_basket := GameState.basket_ready() and GameState.last_kitten_id == cat_id
 	var paid := GameState.complete_adoption(id, cat_id)
 	if not paid:
 		_board()
@@ -262,7 +276,10 @@ func _handover(id: String, cat_id: int, quoted: int, show_all: bool) -> void:
 	_ui.refresh_ui()
 	_ui.panel_start("adoption", "找到新家啦", "%s 接走了 %s" % [order.family, order.cat.name])
 	_summary(order.cat, order)
-	_ui.panel_line("已收到 %d 金币，猫舍空出了 1 个位置。" % paid).add_theme_color_override("font_color", Color(GREEN))
+	var result := "猫篮已空，可再次繁育。" if from_basket else "猫舍空出了 1 个位置。"
+	if GameState.basket_ready() and GameState.cats.size() < GameState.house_capacity():
+		result = "可以接猫篮里的小猫回家了。"
+	_ui.panel_line("已收到 %d 金币，%s" % [paid, result]).add_theme_color_override("font_color", Color(GREEN))
 	_ui.panel_line("新家偶尔会寄来照片，记得去事件里看看。")
 	_back()
 	_breed()

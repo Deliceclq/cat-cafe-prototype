@@ -1006,6 +1006,7 @@ func _run() -> void:
 	await _furniture()
 	await _nursery()
 	await _adoptions()
+	await _basket_at_capacity()
 	GameState.cafe_level = 10
 	main.cafe_service.refresh_configuration()
 	main.switch_scene("cafe")
@@ -1070,6 +1071,36 @@ func _adoptions() -> void:
 		"Show the max house level instead of reputation in the main HUD")
 
 
+func _basket_at_capacity() -> void:
+	GameState.house_level = 1
+	GameState.cats.append(GameState.make_cat(GameState.next_cat_id(), "团团", "三花", "普通", 1, "亲人"))
+	var actions: Control = main.feature_actions
+	if not _check(GameState.free_cat_spaces() == 0 and GameState.start_breeding(1, 2), "Start the basket test at capacity"):
+		return
+	GameState.breeding.finish = 0
+	main._process(1.0)
+	await _open("breed")
+	await _tap(actions.get_node("RevealKitten"))
+	_check(GameState.basket_ready() and actions.get_node("KeepKitten").disabled
+		and buttons.breed.get_node("Hint").text == "待安置" and not GameState.start_breeding(1, 2),
+		"Unplaced kitten remains visible and blocks a duplicate litter")
+	await _tap(actions.get_node("AdoptKitten"))
+	_check(main._page == "adoption" and actions.has_node("GoBreed"), "View adoption orders and return to the occupied basket")
+	await _close()
+	await _open("breed")
+	await _tap(actions.get_node("SellKitten"))
+	await _tap(actions.get_node("CancelSellKitten"))
+	_check(GameState.basket_ready() and actions.has_node("KeepKitten"), "Cancelling a sale keeps the kitten")
+	await _tap(actions.get_node("SellKitten"))
+	var before := GameState.coins
+	var price := GameState.CafeEconomy.sell_price(GameState.pending_kitten)
+	await get_tree().create_timer(.4).timeout
+	await _tap(actions.get_node("ConfirmSellKitten"))
+	_check(not GameState.basket_ready() and GameState.coins == before + price and GameState.cats.size() == 4
+		and not buttons.breed.get_node("Hint").visible, "Sell only the basket kitten and clear the reminder")
+	await _close()
+	GameState.house_level = 10
+
 func _nursery() -> void:
 	main.switch_scene("house")
 	GameState.cats.assign([GameState.make_cat(1, "奶糖", "英短", "普通", 1, "好喂养"),
@@ -1128,7 +1159,10 @@ func _nursery() -> void:
 	await _action("返回繁育室")
 	await _action("奶糖")
 	await _action("小白")
-	_check(options.get_node("ConfirmBreeding").disabled and GameState.breeding.is_empty(), "Keep forecasts available at capacity but prevent a new litter")
+	_check(not options.get_node("ConfirmBreeding").disabled and GameState.breeding.is_empty(), "Full houses can breed into a temporary basket")
+	await _tap(options.get_node("ConfirmBreeding"))
+	_check(not GameState.breeding.is_empty() and GameState.free_cat_spaces() == 0 and GameState.cancel_breeding(),
+		"Touch starts breeding at capacity without adding a permanent space")
 	await _close()
 	await _open("album")
 	await _tap(options.get_node("RareAlbum"))

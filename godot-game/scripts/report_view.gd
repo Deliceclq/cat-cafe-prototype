@@ -120,6 +120,9 @@ func _refresh_receipt() -> void:
 	if int(report.get("regular_tips", 0)) > 0:
 		_label(_receipt, "小费含常客指名 %d 金币" % report.regular_tips, Rect2(24, y, 532, 40), 21, Flat.MUTED)
 		y += 40
+	if report.get("reduced_traffic", false):
+		_label(_receipt, "离线前 30 分钟客流正常，随后逐渐放缓", Rect2(24, y, 532, 40), 21, Flat.MUTED)
+		y += 40
 	if report.get("capped", false):
 		_label(_receipt, "离线收益已按 12 小时上限结算", Rect2(24, y, 532, 40), 21, Flat.MUTED)
 		y += 40

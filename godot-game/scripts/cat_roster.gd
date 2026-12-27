@@ -38,6 +38,7 @@ const TRAIT_COLORS := [
 	["e9d9f5", "694188"], ["ffe3a1", "824610"],
 ]
 const CafeEconomy := preload("res://scripts/cafe_economy.gd")
+const Bond := preload("res://scripts/bond.gd")
 const Genetics := preload("res://scripts/breeding.gd")
 const Dispatch := preload("res://scripts/dispatch.gd")
 const Regulars := preload("res://scripts/cafe_regulars.gd")
@@ -590,7 +591,8 @@ func refresh() -> void:
 			_snapshot[i] = fields
 		if current:
 			var details := fields + [cat.tier, cat.quality, cat.trait, cat.satiety, cat.health,
-				cat.mood, cat.bond, cat.get("traits", []), cat.get("trait_ranks", {}), cat.get("attraction_roll", 1.0),
+				cat.mood, cat.bond, cat.get("traits", []), cat.get("trait_ranks", {}).duplicate(), cat.get("attraction_roll", 1.0),
+				cat.get("trained_tag", ""), cat.get("specialty", ""),
 				cat.get("upgrade_spent", 0), _profile.visible, GameState.food_stock, GameState.toy_uses,
 				GameState.premium_food, GameState.premium_toys, CafeEconomy.level(cat)]
 			if _profile.visible:
@@ -663,7 +665,17 @@ func _draw_selected(cat: Dictionary, states: Array) -> void:
 		_put(_stats, gauge, Rect2(x - 54, 735 - CONTENT_Y, 108, 108))
 		_icon(gauge, stat[2], 54, 40, 49)
 		_text(gauge, str(value), Rect2(11, 53, 86, 40), 27)
-		_text(_stats, stat[1], Rect2(x - 54, 844 - CONTENT_Y, 108, 41), 23)
+		var caption := _text(_stats, stat[1], Rect2(x - 64, 844 - CONTENT_Y, 128, 41), 23)
+		if stat[0] == "bond" and value >= 80:
+			var ready: bool = cat.get("trained_tag", "") == "" or (value >= 100 and cat.get("specialty", "") == "")
+			if ready:
+				caption.text = "亲密 · 培养"
+				caption.add_theme_font_size_override("font_size", 21)
+				caption.add_theme_stylebox_override("normal", UI.box(UI.YELLOW, 20))
+			elif cat.get("specialty", "") in Bond.SPECIALTIES:
+				caption.text = "亲密 · " + str(cat.specialty).right(2)
+				caption.add_theme_font_size_override("font_size", 21)
+				caption.add_theme_stylebox_override("normal", UI.box("dbefe5", 20))
 		_button(_stats, "CareInfo%d" % i, Rect2(x - 66, 730 - CONTENT_Y, 132, 155), _care_info.bind(i))
 	if viewing:
 		_draw_extra(cat, states)
@@ -746,13 +758,15 @@ static func trait_effects(cat: Dictionary, tag: String) -> PackedStringArray:
 	if cat.get("trait") == tag and not guest.is_empty():
 		lines.append("%s互动评分  +%.2f（上限 1）" % ["拍照客人" if guest == "photo" else "爱猫客人", CafeEconomy.MATCH_SCORE])
 	if tag == "擅长繁育":
-		lines.append("限定色概率提高 %d 个百分点" % (rank * Genetics.COAT_PER_STAR))
+		lines.append("限定色概率提高 %d 个百分点" % (rank * Genetics.COAT_PER_STAR + Bond.skill(cat, tag)))
 	if tag == "擅长派遣":
-		lines.append("这只猫在所有派遣路线的金币  +%d%%" % (rank * Dispatch.GENERAL_PER_STAR))
+		lines.append("这只猫在所有派遣路线的金币  +%d%%" % (rank * Dispatch.GENERAL_PER_STAR + Bond.skill(cat, tag)))
 	for route in Dispatch.ROUTES:
 		if route.tag == tag:
 			lines.append("这只猫在%s的金币  +%d%%" % [route.name, rank * Dispatch.SPECIALTY_PER_STAR])
-	if tag == "贪吃":
+	if Bond.trained(cat, tag):
+		lines.append("已培养，以上吸引力含亲密奖励 +%d%%" % Bond.TRAINED_ATTRACTION)
+	elif tag == "贪吃":
 		lines.append("喜欢零食，暂时没有数值加成")
 	elif not boost and lines.is_empty():
 		lines.append("当前星级没有数值加成")
@@ -823,9 +837,9 @@ func _care_info(index: int) -> void:
 	_hide_tip()
 	_feedback.hide()
 	_plate(_tip, Rect2(Vector2.ZERO, VIEW), "382d287c", 0)
-	_plate(_tip, Rect2(58, 216, 604, 848), UI.PAPER, 44)
-	_text(_tip, "%s的照护加成" % str(cat.name).left(7), Rect2(84, 246, 552, 57), 32)
-	_icon(_tip, "close", 610, 267, 48)
+	_plate(_tip, Rect2(58, 122, 604, 1036), UI.PAPER, 44)
+	_text(_tip, "%s的照护加成" % str(cat.name).left(7), Rect2(84, 143, 552, 57), 32)
+	_icon(_tip, "close", 610, 171, 48)
 	var bond := int(cat.bond)
 	var notes := [
 		["饱腹 %d   ·   互动效率 %d%%" % [cat.satiety, CafeEconomy.efficiency(cat)], "饱腹 90 以上互动效率 110%，双亲都达到时\n繁育时间缩短 10%。饱腹低于 60 会影响收入。"],
@@ -834,21 +848,117 @@ func _care_info(index: int) -> void:
 		["亲密 %d   ·   基础互动收入 +%d%%" % [bond, CafeEconomy.bond_fee(cat)], ""]
 	]
 	for i in 4:
-		var y := 324 + i * 139
-		_plate(_tip, Rect2(85, y, 550, 128 if i < 3 else 289), "dbefe5" if i == index else "f5eddf", 26)
+		var y := 215 + i * 139
+		_plate(_tip, Rect2(85, y, 550, 128 if i < 3 else 405), "dbefe5" if i == index else "f5eddf", 26)
 		_icon(_tip, STATS[i][2], 126, y + 34, 47)
 		_text(_tip, notes[i][0], Rect2(160, y + 8, 455, 48), 24, "255d50").horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		if i < 3:
 			_text(_tip, notes[i][1], Rect2(97, y + 52, 526, 68), 21, UI.MUTED)
-	var gifts := ["派遣金币 +5%", "双亲达标，繁育时间缩短 5%", "双亲达标，品质提升概率 +3 个百分点",
-		"基础吸引力 +5%", "双亲达标，品质 +8、限定色 +3 个百分点"]
+	var skills := PackedStringArray()
+	if cat.traits.has(Bond.CAFE):
+		skills.append("吸引力 +%d%%" % Bond.SKILLS[Bond.CAFE])
+	if cat.traits.has(Bond.DISPATCH):
+		skills.append("派遣 +%d%%" % Bond.SKILLS[Bond.DISPATCH])
+	if cat.traits.has(Bond.BREED):
+		skills.append("限定色 +%d 点" % Bond.SKILLS[Bond.BREED])
+	var trained := str(cat.get("trained_tag", ""))
+	var special := str(cat.get("specialty", ""))
+	var training := "选一个标签升星，基础吸引力再加 %d%%" % Bond.TRAINED_ATTRACTION
+	if not trained.is_empty():
+		training = "已培养「%s」，基础吸引力再加 %d%%" % [trained, Bond.TRAINED_ATTRACTION]
+	var gifts := [
+		["派遣金币 +5%", ""],
+		["双亲达标，繁育时间缩短 5%", "、".join(skills) if skills.size() else "对应擅长标签可再提升猫咖、派遣或繁育收益"],
+		["随机继承时，最高星标签权重翻倍", "双亲达标，品质提升概率 +3 个百分点"],
+		["基础吸引力 +5%", training],
+		[_specialty_text(special) if special in Bond.SPECIALTIES else "自选一项永久专精", "双亲达标，品质 +8、限定色 +3 个百分点"]]
+	var y := 694
 	for i in gifts.size():
 		var level := (i + 1) * 20
-		var y := 802 + i * 43
 		_plate(_tip, Rect2(102, y, 70, 37), "ffd86b" if bond >= level else "ffffffbb", 18)
 		_text(_tip, str(level), Rect2(102, y, 70, 37), 21)
-		_text(_tip, gifts[i], Rect2(187, y, 440, 37), 20, "236950" if bond >= level else UI.MUTED).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		_text(_tip, gifts[i][0], Rect2(187, y, 440, 37), 22, "236950" if bond >= level else UI.MUTED).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		if i > 0:
+			_text(_tip, gifts[i][1], Rect2(187, y + 35, 440, 31), 19, UI.MUTED).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		y += 73 if i else 44
+	var train_label := "80 亲密 · 标签培养" if bond < 80 else "选择培养标签"
+	var special_label := "100 亲密 · 专精" if bond < 100 else "选择个性专精"
+	if not trained.is_empty():
+		train_label = trained + " · 已培养"
+	if not special.is_empty():
+		special_label = special.right(2) + "专精 · 已选"
+	_bond_button("TrainTag", 85, train_label, bond >= 80 and trained.is_empty(), _bond_choices.bind(false))
+	_bond_button("Specialize", 366, special_label, bond >= 100 and special.is_empty(), _bond_choices.bind(true))
 	_tip.show()
+
+func _bond_button(key: String, x: int, title: String, available: bool, action: Callable) -> void:
+	var button := _button(_tip, key, Rect2(x, 1054, 269, 74), action)
+	button.disabled = not available
+	_plate(button, Rect2(0, 0, 269, 74), UI.YELLOW if available else UI.SOFT, 35)
+	_text(button, title, Rect2(4, 0, 261, 74), 23, UI.INK if available else UI.MUTED)
+
+func _bond_choices(special: bool, selected := "") -> void:
+	var cat := GameState.get_cat(_current)
+	if cat.is_empty():
+		_hide_tip()
+		return
+	var options := Bond.SPECIALTIES.keys() if special else Bond.trainable(GameState, cat)
+	var height := 324 + 102 * options.size()
+	var y := 640 - height / 2
+	_hide_tip()
+	_plate(_tip, Rect2(Vector2.ZERO, VIEW), "382d287c", 0)
+	_plate(_tip, Rect2(58, y, 604, height), UI.PAPER, 44)
+	_text(_tip, "个性专精" if special else "标签培养", Rect2(100, y + 20, 520, 56), 32)
+	_icon(_tip, "close", 610, y + 49, 48)
+	var caption := "选一项永久加成，无需拥有对应标签" if special else "任选一项，额外增加 %d%% 基础吸引力" % Bond.TRAINED_ATTRACTION
+	_text(_tip, caption, Rect2(87, y + 77, 546, 45), 23, "236950")
+	y += 138
+	for i in options.size():
+		var tag: String = options[i]
+		var chosen := tag == selected
+		var item := _button(_tip, "BondChoice%d" % i, Rect2(90, y, 540, 88), _bond_choices.bind(special, tag))
+		_plate(item, Rect2(0, 0, 540, 88), UI.MINT if chosen else UI.SOFT, 26)
+		var title := tag.right(2) + "专精" if special else tag
+		var effect := _specialty_text(tag) if special else _training_text(cat, tag)
+		_text(item, title, Rect2(10, 0, 150, 88), 26)
+		_text(item, effect, Rect2(157, 0, 369, 88), 23 if special else 21, "245a49")
+		y += 102
+	_text(_tip, "每只猫仅有一次机会，确认后无法更改", Rect2(80, y, 560, 50), 22, UI.MUTED)
+	var back := _button(_tip, "BackToBond", Rect2(90, y + 66, 175, 74), _care_info.bind(3))
+	_plate(back, Rect2(0, 0, 175, 74), UI.SOFT, 37)
+	_text(back, "返回", Rect2(0, 0, 175, 74), 25)
+	var confirm := _button(_tip, "ConfirmBond", Rect2(279, y + 66, 351, 74), _apply_bond.bind(_current, special, selected))
+	confirm.disabled = selected.is_empty()
+	_plate(confirm, Rect2(0, 0, 351, 74), UI.SOFT if confirm.disabled else UI.YELLOW, 37)
+	_text(confirm, "请选择一项" if confirm.disabled else ("确认专精" if special else "确认培养"), Rect2(0, 0, 351, 74), 25)
+	_tip.show()
+
+func _specialty_text(tag: String) -> String:
+	match tag:
+		Bond.CAFE: return "基础吸引力 +%d%%" % Bond.SPECIALTIES[tag]
+		Bond.DISPATCH: return "全路线金币 +%d%%" % Bond.SPECIALTIES[tag]
+	return "限定色概率 +%d 个百分点" % Bond.SPECIALTIES[tag]
+
+func _training_text(cat: Dictionary, tag: String) -> String:
+	var rank := Dispatch.tag_rank(cat, tag)
+	if rank >= Bond.rank_cap(GameState, cat):
+		return "%d★  已达品质上限" % rank
+	var preview := cat.duplicate(true)
+	preview.trait_ranks[tag] = rank + 1
+	preview.trained_tag = tag
+	return "%d★ → %d★  ·  吸引力 %s → %s" % [rank, rank + 1, CafeEconomy.attraction_text(cat), CafeEconomy.attraction_text(preview)]
+
+func _apply_bond(id: int, special: bool, tag: String) -> void:
+	if id != _current or tag.is_empty():
+		return
+	_hide_tip()
+	var success := Bond.specialize(GameState, id, tag) if special else Bond.train(GameState, id, tag)
+	if not success:
+		_tell("当前无法培养，请重新查看档案")
+		return
+	care_changed.emit()
+	refresh()
+	_tell(_specialty_text(tag) if special else "已培养「%s」  ·  吸引力 %s" % [tag, CafeEconomy.attraction_text(GameState.get_cat(id))])
 
 func _sell_current() -> void:
 	var cat := GameState.get_cat(_current)
@@ -908,6 +1018,10 @@ func _choose_supply(food: bool) -> void:
 	_icon(_tip, "close", 599, 480, 44)
 	var value := int(cat.satiety if food else cat.mood)
 	_text(_tip, ("选择猫粮   ·   饱腹 %d" if food else "选择玩具   ·   心情 %d") % value, Rect2(96, 453, 510, 58), 30)
+	if food:
+		var left := ceili(int(cat.get("premium_seconds", 0)) / 60.0)
+		var note := "高级粮可让自然消耗减半 60 分钟" if not left else "消耗减半还剩 %d 分钟，再喂刷新至 60 分钟" % left
+		_text(_tip, note, Rect2(82, 503, 556, 29), 19, "386d60")
 	for i in 2:
 		var stock: int = [GameState.food_stock, GameState.premium_food][i] if food else [GameState.toy_uses, GameState.premium_toys][i]
 		var title: String = ["普通猫粮", "高级猫粮"][i] if food else ["普通玩具", "高级玩具"][i]
@@ -946,10 +1060,13 @@ func _feed_one(chosen := false, premium := false) -> void:
 		_tell("猫粮不足，请前往商店补充")
 
 func _play(chosen := false, premium := false) -> void:
+	var before := GameState.get_cat(_current).duplicate()
+	if before.is_empty() or int(before.mood) >= 100:
+		_tell("心情已满，玩具留到下次吧")
+		return
 	if not chosen and GameState.premium_toys > 0:
 		_choose_supply(false)
 		return
-	var before := GameState.get_cat(_current).duplicate()
 	if GameState.play(_current, premium):
 		_after_care("玩具剩余 %d 次" % (GameState.toy_uses + GameState.premium_toys), before)
 	else:
