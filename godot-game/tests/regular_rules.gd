@@ -82,3 +82,30 @@ static func run(check: Callable) -> void:
 	check.call(not item.is_empty() and state.sell_cat(2) > 0 and item.status == "已离店" and not state.resolve_event(item.id),
 		"selling a cat closes its pending invitation")
 	state.free()
+	_photo_rewards(check)
+
+static func _photo_rewards(check: Callable) -> void:
+	var state := State.new()
+	state.cafe_level = 5
+	state.manager.xp = State.Manager.threshold(60)
+	var cat := state.make_cat(1, "奶糖", "英短", "普通", 1, "亲人")
+	state.cats.append(cat)
+	cat.regular = {"stage": 1, "pending": false, "name": "小夏", "visits": 0, "tips": 0}
+	state.cafe_operation.open_seconds = 200
+	Regulars.paid(state, cat, {"regular_name": "小夏", "requested_cat": 1}, 200, true)
+	var item: Dictionary = state.events.front()
+	var cash := state.coins
+	check.call(Regulars.photo_reward(item) == 158, "Window photos share the cafe and manager bonus")
+	state.cafe_level = 10
+	state.manager.xp = State.Manager.threshold(160)
+	state.save_game()
+	check.call(state.load_game() and state.resolve_event(item.id) and not state.resolve_event(item.id)
+		and state.coins == cash + 158, "The window photo pays its original preview once after reloading")
+	cat = state.get_cat(1)
+	cat.regular.stage = 1
+	cat.regular.pending = true
+	state.queue_event("窗边合影", "旧邀请", 0, {"kind": "regular", "cat_id": 1, "guest": "小夏", "step": 1})
+	item = state.events.front()
+	check.call(Regulars.photo_reward(item) == 35 and state.resolve_event(item.id)
+		and state.coins == cash + 158 + 35, "An older zero-reward letter keeps its original 35-coin promise")
+	state.free()

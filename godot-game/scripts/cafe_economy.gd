@@ -45,14 +45,16 @@ static func attraction_range_text(cat: Dictionary) -> String:
 	var values := attraction_range(cat)
 	return "%s ～ %s" % [String.num(values[0], 2).trim_suffix(".0"), String.num(values[1], 2).trim_suffix(".0")]
 
+static func upgrade_refund(cat: Dictionary) -> int:
+	# Use the coins actually paid, even if upgrade prices have changed since.
+	return roundi(int(cat.get("upgrade_spent", 0)) * 0.5)
+
 static func sell_price(cat: Dictionary) -> int:
 	if cat.is_empty():
 		return 0
 	var base := int(SELL_BASE.get(cat.get("quality", "普通"), 140))
 	base += 80 * (_tier(cat) - 1)
-	# Upgrades are refundable at a 50% discount so replacing a trained cat
-	# remains useful without creating an infinite coin loop.
-	return maxi(1, roundi(base * 0.6 + int(cat.get("upgrade_spent", 0)) * 0.5))
+	return maxi(1, roundi(base * 0.6) + upgrade_refund(cat))
 
 static func _trait_list(cat: Dictionary) -> Array:
 	var result: Array = []

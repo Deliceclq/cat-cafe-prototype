@@ -254,7 +254,11 @@ func _confirm(id: String, cat_id: int, show_all: bool) -> void:
 	_summary(cat, order)
 	var bill := _row(115)
 	_hud.plate(bill, Rect2(0, 0, 578, 115), "e1f1e9", 26)
-	_text(bill, "猫咪售价 %d   +   委托奖励 %d" % [price, order.bonus], Rect2(8, 8, 562, 44), 23, Flat.MUTED)
+	var refund := Economy.upgrade_refund(cat)
+	var line := "猫咪售价 %d   +   委托奖励 %d" % [price, order.bonus]
+	if refund > 0:
+		line = "基础售价 %d + 升级返还 %d + 委托奖励 %d" % [price - refund, refund, order.bonus]
+	_text(bill, line, Rect2(8, 8, 562, 44), 23, Flat.MUTED)
 	_text(bill, "合计  %d 金币" % total, Rect2(8, 51, 562, 55), 29, GREEN)
 	_ui.panel_line("送养后，猫咪将永久离开猫舍，无法撤销。").add_theme_color_override("font_color", Color(PEACH))
 	_ui.add_feature_button("取消，重新选择", _candidates.bind(id, show_all), false, "back").name = "CancelAdoption"

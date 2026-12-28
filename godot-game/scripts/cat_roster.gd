@@ -5,19 +5,11 @@ signal care_changed
 signal guide_chosen(step: Dictionary)
 const Guide = preload("res://scripts/first_steps.gd")
 
-const WebArt := preload("res://scripts/web_art.gd")
-const CatVariant := preload("res://scripts/cat_variant.gd")
+const Portrait := preload("res://scripts/cat_portrait.gd")
 const QUALITIES := ["普通", "良好", "稀有", "臻品", "传说"]
 const FALLBACK_BREEDS := ["三花", "奶牛猫", "英短", "橘猫"]
-const PORTRAIT_SHEET_SIZE := Vector2i(1920, 2688)
-static var _portrait_sheets: Dictionary[int, Texture2D] = {}
-static var _portrait_urls: Dictionary[int, String] = {}
-static var _large_sheets: Dictionary[int, ImageTexture] = {}
 # Keep stars readable even when the five rank colours look alike.
-const TRAIT_COLORS := [
-	["e9e0ce", "594937"], ["cde9dc", "215747"], ["d3e6fa", "26547c"],
-	["e9d9f5", "694188"], ["ffe3a1", "824610"],
-]
+const TRAIT_COLORS := preload("res://scripts/flat_ui.gd").QUALITY_COLORS
 const CafeEconomy := preload("res://scripts/cafe_economy.gd")
 const Bond := preload("res://scripts/bond.gd")
 const Genetics := preload("res://scripts/breeding.gd")
@@ -94,6 +86,7 @@ var _capacity: Label
 var _header_attraction: Label
 var _sell_button: Button
 var _sell_label: Label
+var _refund_label: Label
 var _indicator: Control
 var _marker: Panel
 var _shelf: Control
@@ -217,9 +210,12 @@ func _build_header() -> void:
 	_plate(_profile, Rect2(240, 221, 240, 240), "ffefcd", 120)
 	var title := _text(_profile, "猫咪档案", Rect2(226, 96, 268, 76), 46)
 	title.add_theme_font_override("font", _display)
-	_sell_button = _button(_profile, "SellCat", Rect2(510, 163, 158, 58), _sell_current)
-	_plate(_sell_button, Rect2(0, 0, 158, 58), "f3c7b6", 29)
-	_sell_label = _text(_sell_button, "出售", Rect2(4, 0, 150, 58), 22, "7d3429")
+	_sell_button = _button(_profile, "SellCat", Rect2(502, 154, 176, 68), _sell_current)
+	_plate(_sell_button, Rect2(0, 0, 176, 68), "f3c7b6", 24)
+	_sell_label = _text(_sell_button, "出售", Rect2(6, 0, 164, 68), 22, "7d3429")
+	_sell_label.name = "SaleTotal"
+	_refund_label = _text(_sell_button, "", Rect2(6, 34, 164, 29), 18, "7d3429")
+	_refund_label.name = "UpgradeRefund"
 	for pane in [_list, _profile]:
 		var key := "BackToList" if pane == _profile else "CloseRoster"
 		var back := _button(pane, key, Rect2(52, 89, 96, 96) if pane == _profile else Rect2(13, 20, 96, 96), _back)
@@ -482,10 +478,10 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and is_node_ready():
 		_cancel_gesture()
 
-func _tell(message: String) -> void:
+func _tell(message: String, seconds := 1.7) -> void:
 	_feedback.text = message
 	_feedback.show()
-	_message_timer.start(1.7)
+	_message_timer.start(seconds)
 
 func _clear(parent: Node) -> void:
 	for child in parent.get_children():
@@ -513,51 +509,26 @@ static func variant_for(cat: Dictionary) -> Color:
 static func eye_layer_for(cat: Dictionary) -> int:
 	return 0 if cat.get("odd_eyes", false) else -1
 
-static func _portrait_sheet(page: int, hd: bool) -> Texture2D:
-	if not _portrait_sheets.has(page):
-		var sheet: Texture2D = load("res://assets/ui/cat_roster/profiles/profile-%d.png" % page)
-		if OS.has_feature("web") and Vector2i(sheet.get_size()) != PORTRAIT_SHEET_SIZE:
-			# The optimized pack includes a small copy of each page. Keep all
-			# coordinates and existing AtlasTexture references valid on upgrade.
-			var preview := ImageTexture.create_from_image(sheet.get_image())
-			preview.set_size_override(PORTRAIT_SHEET_SIZE)
-			sheet = preview
-			var files = JavaScriptBridge.get_interface("catMotion")
-			if files != null:
-				var file = files["p%d" % page]
-				if file is String and not file.is_empty():
-					_portrait_urls[page] = file
-		_portrait_sheets[page] = sheet
-	if not hd or not _portrait_urls.has(page):
-		return _portrait_sheets[page]
-	# The album and market can span all ten tiers. Keep small icons on the
-	# bundled thumbnail pages. Only retain two recent HD pages for large art.
-	if _large_sheets.has(page):
-		var cached := _large_sheets[page]
-		_large_sheets.erase(page)
-		_large_sheets[page] = cached
-		return cached
-	if _large_sheets.size() >= 2:
-		_large_sheets.erase(_large_sheets.keys()[0])
-	var large := ImageTexture.create_from_image(_portrait_sheets[page].get_image())
-	large.set_size_override(PORTRAIT_SHEET_SIZE)
-	_large_sheets[page] = large
-	WebArt.upgrade(_portrait_urls[page], large, PORTRAIT_SHEET_SIZE)
-	return large
-
 static func portrait_for(cat: Dictionary, hd := false) -> Texture2D:
 	return portrait_id(int(coat_for(cat)), variant_for(cat), eye_layer_for(cat), hd)
 
 static func portrait_id(id: int, rare := Color.TRANSPARENT, eyes := -1, hd := false) -> Texture2D:
-	var breed := id / QUALITIES.size()
-	var cell := Vector2(id % QUALITIES.size(), breed % GameState.BREEDS_PER_TIER)
-	var texture := AtlasTexture.new()
-	texture.atlas = _portrait_sheet(breed / GameState.BREEDS_PER_TIER, hd)
-	texture.region = Rect2(cell * CatVariant.PORTRAIT_SIZE, CatVariant.PORTRAIT_SIZE)
-	texture.filter_clip = true
-	if rare.a == 0 and eyes < 0:
-		return texture
-	return CatVariant.new(texture, id, rare, eyes)
+	return Portrait.portrait(id, rare, eyes, hd)
+
+static func prepare_roster() -> void:
+	if not OS.has_feature("web") or GameState.cats.is_empty():
+		return
+	var wish := GameState.care_wish()
+	if not wish.is_empty():
+		Portrait.prepare(int(coat_for(GameState.get_cat(wish.id))))
+	for cat in GameState.cats.slice(0, 8):
+		Portrait.prepare(int(coat_for(cat)))
+
+func _stand(parent: Control, cat: Dictionary, area: Rect2, avatar := false) -> void:
+	var art := Portrait.new()
+	art.name = "StandingCat"
+	art.setup(int(coat_for(cat)), variant_for(cat), eye_layer_for(cat), avatar)
+	_put(parent, art, area)
 
 static func tint_button_icon(button: Button, cat: Dictionary) -> void:
 	button.icon = portrait_for(cat)
@@ -660,7 +631,7 @@ func _draw_row(row: Button, cat: Dictionary, current: bool, state: Array) -> voi
 		_put(row, Marker.new(), Rect2(Vector2.ZERO, AVATAR_SIZE))
 	else:
 		_plate(row, Rect2(16, 29, 100, 100), UI.PAPER, 50)
-	_art(row, portrait_for(cat), Rect2(17, 27, 98, 98))
+	_stand(row, cat, Rect2(17, 27, 98, 98), true)
 	var label := str(cat.name)
 	if UI.font().get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x > 124:
 		label = label.left(4) + "…"
@@ -678,7 +649,7 @@ func _draw_selected(cat: Dictionary, states: Array, wish: Dictionary) -> void:
 	var art := Rect2(7, 32, 418, 418)
 	if not viewing and two_rows:
 		art = Rect2(26, 27, 380, 380)
-	_art(_portrait_art, portrait_for(cat, true), art)
+	_stand(_portrait_art, cat, art)
 	_icon(_portrait_art, "shine", 50, 94, 39)
 	if wish.is_empty():
 		_icon(_portrait_art, "heart_note", 385, 61, 116).name = "HeartNote"
@@ -743,19 +714,24 @@ func _draw_selected(cat: Dictionary, states: Array, wish: Dictionary) -> void:
 		_draw_extra(cat, states)
 
 func _draw_meta(cat: Dictionary, states: Array) -> void:
-	var meta := "%d 阶  ·  %s" % [cat.tier, cat.quality]
-	if not _profile.visible:
-		meta = str(cat.breed) + "  ·  " + meta
-	var text_width := ceili(UI.font().get_string_size(meta, HORIZONTAL_ALIGNMENT_LEFT, -1, 23).x) + 5
+	var breed := "" if _profile.visible else str(cat.breed)
+	var breed_width := ceili(UI.font().get_string_size(breed, HORIZONTAL_ALIGNMENT_LEFT, -1, 23).x) + 12 if not breed.is_empty() else 0
 	var stars := maxi(1, QUALITIES.find(cat.quality) + 1)
 	var badge_width := 0
 	if not _profile.visible:
 		for state in states:
 			badge_width += 54 + str(state[1]).length() * 23
-	var x := 360 - (text_width + 12 + stars * 26 + badge_width) / 2
+	var chip_width := 176 if _profile.visible else 158
+	var width_needed := breed_width + chip_width + 12 + badge_width
+	if width_needed + stars * 26 > 684:
+		stars = 0
+	var x := 360 - (width_needed + stars * 26) / 2
 	var y := (554 if _profile.visible else 700) - CONTENT_Y
-	_text(_stats, meta, Rect2(x, y - 20, text_width, 40), 23, UI.MUTED)
-	x += text_width + 12
+	if not breed.is_empty():
+		_text(_stats, breed, Rect2(x, y - 20, breed_width - 7, 40), 23, UI.MUTED)
+		x += breed_width
+	UI.cat_badges(_stats, cat, Rect2(x, y - 18, chip_width, 36), 22)
+	x += chip_width + 12
 	for i in stars:
 		_icon(_stats, "star", x + 12, y, 26)
 		x += 26
@@ -1030,10 +1006,14 @@ func _sell_current() -> void:
 	if price <= 0:
 		_tell("%s，暂时不能出售" % GameState.departure_reason(cat))
 		return
-	_tell("已出售 %s，获得 %d 金币" % [cat.name, price])
+	var refund := CafeEconomy.upgrade_refund(cat)
 	_current = -1 if GameState.cats.is_empty() else int(GameState.cats[0].id)
 	_show_page(false)
 	care_changed.emit()
+	if refund > 0:
+		_tell("到账 %d 金币  ·  含升级返还 %d（50%%）" % [price, refund], 2.8)
+	else:
+		_tell("已出售 %s，获得 %d 金币" % [cat.name, price])
 
 func _draw_upgrade(cat: Dictionary) -> void:
 	var level := CafeEconomy.level(cat)
@@ -1041,7 +1021,11 @@ func _draw_upgrade(cat: Dictionary) -> void:
 	if _sell_label:
 		_sell_button.visible = GameState.unlocked("market") or GameState.cats.size() > 3
 		_sell_button.disabled = bool(cat.dispatching)
-		_sell_button.get_child(0).add_theme_stylebox_override("panel", UI.box("e7dfcf" if cat.dispatching else "f3c7b6", 29))
+		_sell_button.get_child(0).add_theme_stylebox_override("panel", UI.box("e7dfcf" if cat.dispatching else "f3c7b6", 24))
+		var refund := CafeEconomy.upgrade_refund(cat)
+		_refund_label.visible = refund > 0 and not cat.dispatching
+		_refund_label.text = "含升级返还 %d" % refund
+		_sell_label.size.y = 39 if _refund_label.visible else 68
 		_sell_label.text = "派遣中禁售" if cat.dispatching else "出售  %d" % CafeEconomy.sell_price(cat)
 		_sell_label.add_theme_color_override("font_color", Color(UI.MUTED if cat.dispatching else "7d3429"))
 	_plate(_extra, Rect2(65, 416, 590, 108), "f7f0e1", 32)

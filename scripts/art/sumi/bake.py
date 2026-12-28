@@ -16,23 +16,25 @@ DEST=Path(__file__).resolve().parents[3]/'godot-game/assets/ui/cat_roster'
 FRAMES=[*range(23),*range(29,56),*range(23,28)]
 
 
-def bake(args):
-    index,folder,preview=args
+def renderer(index):
     frame,faces,source=conformation.init(index)
-    def render(i):
-        p=frame(i)
+    def render(i,idle=0.,blink=False):
+        p=frame(i,idle)
         if i==28:
             size=(384,384)
             p[:,:2]*=97
-            p[:,0]+=192-(p[:,0].min()+p[:,0].max())*.5
-            p[:,1]+=343-p[:,1].max()
+            # Always frame the neutral stance. Recentring each moving
+            # silhouette would shift the paws when the tail swings.
+            ref=frame(28)[:,:2]*97 if idle else p
+            p[:,0]+=192-(ref[:,0].min()+ref[:,0].max())*.5
+            p[:,1]+=343-ref[:,1].max()
         else:
             size=(160,144)
             p[:,:2]*=36
             p[:,:2]+=[80,125]
         p[:,:2]*=2
         mask,xyz=raster.draw(p,faces,source,size[0]*2,size[1]*2)
-        base,rare,eyes,origin=paint(index,i,mask,xyz,size)
+        base,rare,eyes,origin=paint(index,i,mask,xyz,size,blink)
         left,top,right,bottom=base.getbbox()
         assert min(left,top,size[0]-right,size[1]-bottom)>0,(index,i,base.getbbox())
         if i==28:
@@ -43,6 +45,12 @@ def bake(args):
             ground.alpha_composite(base)
             base=ground
         return base,rare,eyes,origin
+    return render
+
+
+def bake(args):
+    index,folder,preview=args
+    render=renderer(index)
     portrait=render(28)
     if preview:
         portrait[0].save(folder/f'{index}.png')

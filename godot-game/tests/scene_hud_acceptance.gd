@@ -545,22 +545,28 @@ func _reminders() -> void:
 	_check(GameState.breeding.is_empty() and not buttons.breed.get_node("Hint").visible,
 		"Cancel breeding and clear the countdown")
 	await _close()
+	var previous_xp := GameState.manager_xp()
+	GameState.manager.xp = GameState.Manager.threshold(60)
 	await _open("dispatch")
+	_check("+25%" in main.feature_body.text and "40 金币" in main.feature_actions.get_child(0).text,
+		"The route list includes the current manager bonus in its five-minute walk")
 	await _action("街区散步")
-	_check(main.feature_actions.get_child(0).disabled, "No cats selected on a new trip")
+	_check(main.feature_actions.get_child(0).disabled and "40 金币" in main.feature_actions.get_child(0).text
+		and "+25%" in main.feature_body.text and "10%" in main.feature_body.text,
+		"No cats preselected, consistent base quote and unchanged short-trip drop rate")
 	var slots: Control = main.feature_actions.get_child(1)
 	_check(slots.get_child_count() == 3 and slots.get_children().all(func(slot): return slot.mouse_filter == Control.MOUSE_FILTER_IGNORE),
 		"Three roster slots are indicators, not buttons")
 	await _action("奶糖")
 	var satiety := int(GameState.get_cat(1).satiety)
 	food = GameState.food_stock
-	var estimate := int(GameState.Dispatch.quote(GameState.get_cat(1), 0).reward)
+	var estimate := int(GameState.dispatch_quote(GameState.get_cat(1), 0).reward)
 	_check(("%d 金币" % estimate) in main.feature_actions.get_child(0).text and "猫粮 ×1" in main.feature_actions.get_child(0).text,
 		"Show exact total and food before dispatch")
 	await _tap(main.feature_actions.get_node("TripDurations/Minutes480"))
-	var overnight := int(GameState.Dispatch.quote(GameState.get_cat(1), 0, 480).reward)
+	var overnight := int(GameState.dispatch_quote(GameState.get_cat(1), 0, 480).reward)
 	_check(("%d 金币" % overnight) in main.feature_actions.get_child(0).text and "猫粮 ×5" in main.feature_actions.get_child(0).text
-		and "75%" in main.feature_body.text and "高级猫粮" in main.feature_body.text,
+		and "80%" in main.feature_body.text and "高级猫粮" in main.feature_body.text,
 		"An eight-hour quote keeps selected cats and distinguishes a chance bonus")
 	await _tap(main.feature_actions.get_node("TripDurations/Minutes5"))
 	await _action("确认派遣")
@@ -580,6 +586,7 @@ func _reminders() -> void:
 	_check(main.feature_title.text == "派遣收获" and GameState.dispatch_history["0"].names == "奶糖"
 		and GameState.coins == coins + estimate, "Review the team's receipt without collecting twice")
 	await _close()
+	GameState.manager.xp = previous_xp
 	_dispatch_rules()
 
 
@@ -590,7 +597,8 @@ func _dispatch_rules() -> void:
 		cat.traits = ["好喂养", "安静", "独立"]
 		state.cats.append(cat)
 	var lead := state.get_cat(1)
-	_check(state.Dispatch.quote(lead, 2).reward == 80, "No hidden bonus for a neutral cat")
+	_check(state.dispatch_quote(lead, 2).reward == 80 and state.dispatch_extra_chance(480) == 75,
+		"No hidden bonus for a neutral cat during manager unlocks")
 	var high := lead.duplicate(true)
 	high.tier = 10
 	_check(state.Dispatch.quote(high, 2).reward == 109 and state.Dispatch.extra_amount([high], 480) == 1,
@@ -678,6 +686,27 @@ func _dispatch_rules() -> void:
 	_check(state.load_game() and state.process_dispatches() > 0 and state.premium_food == stock + 4
 		and state.dispatch_history["0"].extra == "高级猫粮 ×4" and state.process_dispatches() == 0,
 		"Reload pays the sealed four-item drop once and shows the correct receipt")
+	state.manager.xp = state.Manager.threshold(60)
+	_check(state.dispatch_quote({}, 0).reward == 40 and state.dispatch_quote({}, 1).reward == 70
+		and state.dispatch_quote({}, 2).reward == 100 and state.dispatch_quote(high, 2).reward == 136,
+		"Manager bonus applies to each route and combines multiplicatively with individual traits before rounding")
+	_check(state.dispatch_extra_chance(5) == 10 and state.dispatch_extra_chance(30) == 20
+		and state.dispatch_extra_chance(120) == 43 and state.dispatch_extra_chance(240) == 60
+		and state.dispatch_extra_chance(480) == 80, "Only long trips gain additional drop chance")
+	state.get_cat(2).satiety = 100
+	var locked := state.dispatch_quote(state.get_cat(2), 0, 480)
+	_check(locked.reward == 2240 and locked.food == 5 and state.start_dispatch(2, 0, 480),
+		"Manager bonus boosts the departing cat's coins, not the guaranteed food")
+	state.manager.xp = state.Manager.threshold(1000000)
+	state.save_game()
+	_check(state.load_game() and state.dispatch_quote({}, 2, 480).reward == 6720
+		and state.dispatch_extra_chance(480) == 85 and state.Progression.visit_percent(1, state.manager_level()) == 150,
+		"Even unbounded levels cap manager bonuses at 50 percent coins and ten points of extra drop chance")
+	coins = state.coins
+	state.dispatches.front().finish = 0
+	_check(state.process_dispatches() == locked.reward and state.coins == coins + locked.reward
+		and state.load_game() and state.process_dispatches() == 0 and state.coins == coins + locked.reward,
+		"Changing manager levels and reloading in transit cannot reprice or duplicate the original trip")
 	state.free()
 	GameState.save_game()
 

@@ -7,6 +7,15 @@ const MINT := "a6d9c6"
 const CORAL := "f16e55"
 const SOFT := "f3ecdc"
 const MUTED := "665f56"
+const QUALITY_COLORS := [
+	["e9e0ce", "594937"], ["cde9dc", "215747"], ["d3e6fa", "26547c"],
+	["e9d9f5", "694188"], ["ffe3a1", "824610"],
+]
+const TIER_COLORS := [
+	["deead0", "435f31"], ["c7e9d6", "20573d"], ["c5ebe9", "20575d"],
+	["c9e5fa", "244c76"], ["dbdefc", "404d89"], ["ead8fa", "5c3580"],
+	["f4d4eb", "79345d"], ["ffd3cb", "843733"], ["ffdbb5", "80431b"], ["ffca76", "69360f"],
+]
 const SHEET := preload("res://assets/ui/flat_hud/icons.png")
 const IconMap := preload("res://assets/ui/flat_hud/regions.gd")
 const HEADERS := preload("res://assets/ui/flat_hud/headers.png")
@@ -61,6 +70,27 @@ static func box(fill: String, radius: int, border := "", line := 0) -> StyleBoxF
 		style.border_color = Color(border)
 		style.set_border_width_all(line)
 	return style
+
+static func cat_badges(parent: Control, cat: Dictionary, area: Rect2, pts := 21) -> void:
+	var tier := clampi(int(cat.tier), 1, TIER_COLORS.size())
+	var quality := GameState.quality_rank(cat.quality)
+	var width := (area.size.x - 8) * .5
+	for i in 2:
+		var pair: Array = TIER_COLORS[tier - 1] if i == 0 else QUALITY_COLORS[quality - 1]
+		var rect := Rect2(area.position + Vector2((width + 8) * i, 0), Vector2(width, area.size.y))
+		var badge := Label.new()
+		badge.text = "%d阶" % tier if i == 0 else cat.quality
+		badge.name = "Tier" if i == 0 else "Quality"
+		badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge.add_theme_font_override("font", font())
+		badge.add_theme_font_size_override("font_size", pts)
+		badge.add_theme_color_override("font_color", Color(pair[1]))
+		badge.add_theme_stylebox_override("normal", box(pair[0], int(rect.size.y / 2)))
+		badge.position = rect.position
+		badge.size = rect.size
+		parent.add_child(badge)
 
 static func skin(button: Button, fill: String, size := 24, radius := 32, ink := INK) -> void:
 	button.focus_mode = Control.FOCUS_NONE

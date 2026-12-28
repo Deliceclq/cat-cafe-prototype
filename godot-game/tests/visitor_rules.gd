@@ -3,7 +3,6 @@ extends RefCounted
 const State = preload("res://scripts/game_state.gd")
 const Service = preload("res://scripts/cafe_service.gd")
 const Visits = preload("res://scripts/visitor_events.gd")
-const Dispatch = preload("res://scripts/dispatch.gd")
 
 static func _offer(state, key: String) -> int:
 	Visits.invite(state, key)
@@ -97,7 +96,7 @@ static func run(check: Callable) -> void:
 	check.call(not Visits.finish(state, market, [], false, 1) and Visits.finish(state, market, [])
 		and state.food_stock == stock + 3 and state.coins == 0, "A failed purchase can be retried with a cheaper deal")
 	var show := _offer(state, "show")
-	var reward := int(Dispatch.quote(state.cats[0], 2).reward) + 95
+	var reward := int(state.dispatch_quote(state.cats[0], 2).reward) + 95
 	check.call(Visits.finish(state, show, [1]) and state.coins == 0 and state.cats[0].at_cafe
 		and state.cats[0].satiety == 61 and state.dispatches[0].minutes == 5, "Show leaves the shift intact and defers payment")
 	check.call(not state.start_dispatch(2, 2) and state.process_dispatches() == 0, "An exhibition occupies its route")
@@ -120,4 +119,19 @@ static func run(check: Callable) -> void:
 	state.queue_event("摄影师来访", "旧邀请", 65, {"kind": "visit", "offer": "photo"})
 	check.call(Visits.quote(state, state.events.front(), [1]) == 105,
 		"Pre-update invitations retain their original flat cat bonus")
+	state.cafe_level = 5
+	state.manager.xp = State.Manager.threshold(60)
+	photo = _offer(state, "photo")
+	offer = state.events.front()
+	check.call(offer.reward == 293 and "180 金币" in offer.description and Visits.quote(state, offer, [1]) == 473,
+		"A level-60 manager improves both parts of a level-five cafe photo fee by 25 percent")
+	show = _offer(state, "show")
+	state.manager.xp = State.Manager.threshold(160)
+	state.save_game()
+	cash = state.coins
+	check.call(state.load_game() and Visits.finish(state, photo, [1]) and state.coins == cash + 473,
+		"Manager growth after an invitation cannot change its saved fee or matching bonus")
+	reward = int(state.dispatch_quote(state.cats[0], 2).reward) + 428
+	check.call(Visits.finish(state, show, [1]) and state.dispatches.front().reward == reward,
+		"The show combines its locked invitation with the updated dispatch quote at departure")
 	state.free()

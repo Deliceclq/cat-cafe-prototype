@@ -16,6 +16,13 @@ static func decode(result: int, code: int, bytes: PackedByteArray, sizes: Array,
 
 # Keep the same texture reference in already visible panels and sprites.
 static func upgrade(url: String, texture: ImageTexture, size: Vector2i) -> bool:
+	var image := await fetch(url, size)
+	if not image:
+		return false
+	texture.set_image(image)
+	return true
+
+static func fetch(url: String, size: Vector2i) -> Image:
 	var request := HTTPRequest.new()
 	request.timeout = 30.0
 	request.body_size_limit = 2 * 1024 * 1024
@@ -30,8 +37,7 @@ static func upgrade(url: String, texture: ImageTexture, size: Vector2i) -> bool:
 		if image:
 			image.fix_alpha_edges()
 			image.generate_mipmaps()
-			texture.set_image(image)
 			request.queue_free()
-			return true
+			return image
 	request.queue_free()
-	return false
+	return null

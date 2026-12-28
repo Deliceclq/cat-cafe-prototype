@@ -18,8 +18,7 @@ const OFFERS := {
 
 static func invite(store, key: String) -> void:
 	# Lock the fee and each match bonus together when the invitation arrives.
-	var step := clampi(int(store.cafe_level), 1, Progression.RELEASE_LEVEL) - 1
-	var percent := 100 + 25 * step + 10 * step * step
+	var percent := Progression.visit_percent(store.cafe_level, store.manager_level())
 	var row: Array = OFFERS[key]
 	var details := {"kind": "visit", "offer": key}
 	var description: String = row[2]

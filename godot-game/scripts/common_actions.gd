@@ -333,11 +333,13 @@ func _letter(item: Dictionary) -> void:
 	var options: Array = Regulars.OPTIONS[step]
 	var caption := String(options[0])
 	var offer := ""
-	if step == 3:
+	if step == 1:
+		caption = caption % Regulars.photo_reward(item)
+	elif step == 3:
 		var blocked := Regulars.outing_blocked(GameState, cat)
 		if blocked.is_empty():
 			var route: Dictionary = Dispatch.ROUTES[Regulars.STREET]
-			offer = Dispatch.reward_text([Dispatch.quote(cat, Regulars.STREET)])
+			offer = Dispatch.reward_text([GameState.dispatch_quote(cat, Regulars.STREET)])
 			caption += "  ·  %d 分钟  ·  饱腹 −%d\n%s，不影响营业" % [
 				route.minutes, route.cost, offer]
 		else:
@@ -356,7 +358,7 @@ func _resolve(item: Dictionary, accept: bool, offer := "") -> void:
 				_ui.show_notice(blocked)
 				_events()
 				return
-			if offer != Dispatch.reward_text([Dispatch.quote(cat, Regulars.STREET)]):
+			if offer != Dispatch.reward_text([GameState.dispatch_quote(cat, Regulars.STREET)]):
 				_ui.show_notice("猫咪状态变化，已更新预计奖励")
 				_events()
 				return
@@ -364,6 +366,8 @@ func _resolve(item: Dictionary, accept: bool, offer := "") -> void:
 			var message := "已回信，期待下次见面"
 			if item.status == "已拒绝":
 				message = "已婉拒来信"
+			elif int(item.step) == 1 and accept:
+				message = "合影完成，获得 %d 金币" % Regulars.photo_reward(item)
 			elif int(item.step) == 3 and accept:
 				message = "已安排街拍，不影响原有排班"
 				_ui.cafe_service.refresh_configuration()

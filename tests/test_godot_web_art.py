@@ -31,27 +31,59 @@ class WebArtTest(unittest.TestCase):
         preset.write_text('custom_template/release=""\nexclude_filter="tests/*"\n', encoding="utf8")
         web.configure_export(self.project)
         filters = preset.read_text(encoding="utf8")
-        for path in web.MOTION.values():
+        for path in (web.MOTION | web.IDLE).values():
             self.assertIn("assets/ui/" + path + ",", filters)
-        for path in web.PROFILES.values():
+        for path in web.PROFILE_PAGES:
             self.assertNotIn(path, filters)
+        self.assertNotIn("cat_roster/starters", filters)
         ui = self.project / "assets/ui"
         # A small transparent fixture checks every channel, including invisible RGB.
         fixture = Image.new("RGBA", (60, 84), (180, 50, 10, 0))
         fixture.putpixel((15, 10), (128, 90, 20, 196))
-        pictures = web.PROFILES | web.FURNITURE
-        for name in [*pictures.values(), "main_menu.png"]:
+        for name in [*web.FURNITURE.values(), "main_menu.png"]:
             (ui / name).parent.mkdir(parents=True, exist_ok=True)
             fixture.save(ui / name)
-        with patch.object(web, "PROFILE_SIZE", fixture.size):
+        # Exercise each column, row and the tier boundary with distinct pixels
+        # at opposite edges of the body, rare colour and odd-eye layers.
+        pages = web.PROFILE_PAGES[:2]
+        for page, name in enumerate(pages):
+            sheet = Image.new("RGBA", (1920, 2688))
+            for slot in range(15):
+                index = 15 * page + slot
+                x, y = slot % 5, slot // 5
+                sheet.putpixel((384*x, 384*y), (index, 34, 76, 0))
+                sheet.putpixel((384*x+383, 1152+384*y+383), (index, 96, 187, 168))
+                sheet.putpixel((192*x+191, 2304+128*y+127), (index, 29, 44, 255))
+            (ui / name).parent.mkdir(parents=True, exist_ok=True)
+            sheet.save(ui / name)
+        with patch.object(web, "PROFILE_PAGES", pages):
             files = web.stage_previews(self.project, self.site)
-        for key, path in pictures.items():
+        for key, path in web.FURNITURE.items():
             data = (self.site / files[key]).read_bytes()
             digest = hashlib.sha256(data).hexdigest()[:16]
             self.assertEqual(files[key], f"{Path(path).stem}-{digest}.webp")
             with Image.open(io.BytesIO(data)) as full, Image.open(ui / path) as thumb:
                 self.assertEqual(full.tobytes(), fixture.tobytes())
-                self.assertEqual(thumb.size, (10, 14) if key in web.PROFILES else (15, 21))
+                self.assertEqual(thumb.size, (15, 21))
+        for page in pages:
+            with Image.open(ui / page) as thumb:
+                self.assertEqual(thumb.size, (320, 448))
+        starters = ui / "cat_roster/starters"
+        self.assertEqual({path.name for path in starters.glob("*.png")}, {"cat-0.png", "cat-16.png", "cat-5.png"})
+        for index in range(30):
+            name = files[f"p{index}"]
+            data = (self.site / name).read_bytes()
+            self.assertEqual(name, f"profile-{index}-{hashlib.sha256(data).hexdigest()[:16]}.webp")
+            with Image.open(io.BytesIO(data)) as full:
+                self.assertEqual(full.size, (384, 896))
+                self.assertEqual(full.getpixel((0, 0)), (index, 34, 76, 0))
+                self.assertEqual(full.getpixel((383, 767)), (index, 96, 187, 168))
+                self.assertEqual(full.getpixel((191, 895)), (index, 29, 44, 255))
+                self.assertIsNone(full.crop((192, 768, 384, 896)).getbbox())
+                if index in web.STARTERS:
+                    with Image.open(starters / f"cat-{index}.png") as local:
+                        self.assertEqual(local.size, full.size)
+                        self.assertEqual(local.tobytes(), full.tobytes())
 
     def test_only_full_size_lossless_motion_is_copied_verbatim(self):
         texture = self.project / "pose.ctex"
@@ -84,7 +116,7 @@ class WebArtTest(unittest.TestCase):
             (self.site / ("game" + suffix)).write_bytes(b"x")
         (self.site / "stale.webp").write_bytes(b"x")
         previews = {key: web.write_webp(self.site, Path(path).stem, b"x")
-                    for key, path in (web.PROFILES | web.FURNITURE | {"cover": "welcome"}).items()}
+                    for key, path in (web.PORTRAITS | web.FURNITURE | {"cover": "welcome"}).items()}
 
         def copy_sheet(project, site, path, mobile=False):
             return web.write_webp(site, Path(path).stem, b"x")
@@ -95,10 +127,10 @@ class WebArtTest(unittest.TestCase):
         html = (self.site / "index.html").read_text(encoding="utf8")
         cfg, _ = json.JSONDecoder().raw_decode(html.split("const config = ", 1)[1])
         assets = cfg["motionFiles"]
-        self.assertEqual(set(assets), {f"m{i}" for i in range(150)} | {f"p{i}" for i in range(10)})
+        self.assertEqual(set(assets), {f"{key}{i}" for key in "mpi" for i in range(150)})
         self.assertEqual(set(cfg["houseFiles"]), {"bed", "cat_tree", "litter_box"})
         for key, name in assets.items():
-            stem = "pose" if key.startswith("m") else "profile"
+            stem = {"m": "pose", "p": "profile", "i": "idle"}[key[0]]
             self.assertRegex(name, rf"^{stem}-{key[1:]}-[0-9a-f]{{16}}\.webp$")
         with tarfile.open(archive) as package:
             names = [name for name in package.getnames() if name.endswith(".webp")]

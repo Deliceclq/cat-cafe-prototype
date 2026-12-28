@@ -101,6 +101,7 @@ func _ready() -> void:
 		if files != null:
 			_room_urls = {"cafe": str(files.cafe), "house": str(files.house)}
 			_fetch_panorama("cafe")
+			CatRosterScript.prepare_roster()
 	if cafe_service.settling_offline:
 		_settlement_overlay()
 
@@ -588,7 +589,7 @@ func _fit_sheet() -> void:
 	if not feature_panel.visible:
 		return
 	# Catalog, filters and quantity previews share one stationary sheet.
-	var shop := _page == "shop"
+	var shop := _page in ["shop", "market"]
 	var intro := 48.0 if shop else maxf(48, feature_body.get_combined_minimum_size().y)
 	feature_body.size.y = intro
 	var gap := 0 if feature_actions.get_child_count() == 0 else 24
@@ -815,6 +816,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		open_action("event")
 	elif feature_panel.visible and _page == "shop" and feature_actions.has_node("BackToShop"):
 		feature_actions.get_node("BackToShop").pressed.emit()
+	elif feature_panel.visible and _page == "market" and feature_actions.has_node("BackToMarket"):
+		feature_actions.get_node("BackToMarket").pressed.emit()
 	elif feature_panel.visible:
 		_close_page()
 

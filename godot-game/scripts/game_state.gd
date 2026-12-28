@@ -899,6 +899,16 @@ var last_dispatch_reward := ""
 var last_dispatch_results: Array[Dictionary] = []
 var dispatch_history := {}
 
+func dispatch_quote(cat: Dictionary, line: int, minutes := Dispatch.DEFAULT_MINUTES) -> Dictionary:
+	var bonus := Progression.manager_bonus(manager_level())
+	# Empty selection shows the same per-cat price before individual bonuses.
+	if cat.is_empty():
+		return Dispatch.base_reward(line, minutes, bonus)
+	return Dispatch.quote(cat, line, minutes, bonus)
+
+func dispatch_extra_chance(minutes: int) -> int:
+	return Dispatch.extra_chance(minutes, Progression.manager_bonus(manager_level()))
+
 func dispatch_unavailable_reason(cat: Dictionary, line: int, minutes := Dispatch.DEFAULT_MINUTES) -> String:
 	if line < 0 or line >= Dispatch.ROUTES.size():
 		return "路线不存在"
@@ -932,9 +942,9 @@ func _prepare_dispatch(ids: Array, line: int, minutes: int) -> bool:
 			return false
 		team[int(id)] = cat
 	var finish := Time.get_unix_time_from_system() + minutes * 60
-	var extra := randi_range(1, 100) <= int(Dispatch.DURATIONS[minutes].chance)
+	var extra := randi_range(1, 100) <= dispatch_extra_chance(minutes)
 	for cat in team.values():
-		var job := Dispatch.quote(cat, line, minutes)
+		var job := dispatch_quote(cat, line, minutes)
 		if extra:
 			job.extra = Dispatch.EXTRAS[line].pick_random()
 			job.extra_amount = Dispatch.extra_amount(team.values(), minutes)

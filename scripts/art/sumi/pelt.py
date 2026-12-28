@@ -321,7 +321,7 @@ def relatives(n,k,H,T,C,B,x,y,z,ax,F):
     return c,iris,u,v,np.hypot(u/rx,v/rz)
 
 
-def paint(index,i,mask,xyz,size):
+def paint(index,i,mask,xyz,size,blink=False):
     n,r=divmod(index,5)
     b=MODELS[n][0]
     k=r*.25
@@ -352,7 +352,7 @@ def paint(index,i,mask,xyz,size):
     c[crease]=c[crease]*.69+ink*.31
     shadow=(H&(z<1.51))|(B&(z<.697+.171*x-.084*y))|(T&(x>-.5)&(z<1.7))|(C&(z<.715+.351*ax))
     c[shadow]=c[shadow]*[.962,.951,.938]
-    shut=i in (4,5,6,8,9,10,12,13,14,31,32,33)
+    shut=blink or i in (4,5,6,8,9,10,12,13,14,31,32,33)
     eye=F&(lens<1.19)
     if shut:
         arc=(.05 if 11<=i<15 else -.049)*(1-(u/.135)**2)

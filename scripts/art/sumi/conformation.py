@@ -512,11 +512,20 @@ def init(index):
     add(v,f,7,None)
     faces=np.concatenate(tris)
     source=np.concatenate(rest)
-    def frame(i):
+    def frame(i, idle=0.):
         body,offset,angles,az,el,rise,theta,sway=pose(i,*meshes[0].T)
         hx,dy,dz=offset
         if i in (5,6) and hz<-.2: dz+=.12
         if i==28: angles=(-4,tilt,turn)
+        if idle:
+            # Standing portrait: weight stays over the same four paws.
+            # Lift the rib cage and turn the head just a few degrees.
+            assert i==28
+            breath=.013*idle
+            body[:,2]+=breath*smooth(.49,1.2,body[:,2])
+            hx-=.018*idle
+            dz+=breath
+            angles=(-4-.6*idle,tilt-2.2*idle,turn-4*idle)
         cap=meshes[1]@rotation(angles).T+np.array([hx,-.85+hy+dy,1.83+hz+dz],dtype='f')
         vertices=[body,cap]
         if long:
@@ -526,6 +535,12 @@ def init(index):
             vertices.append(chest)
         curve=stand*rise+curled*(1-rise)
         curve[:,0]+=.09*u*(rise*sin(theta)+sway)
+        if idle:
+            # A small bend that increases toward the plume, leaving
+            # the point of attachment on the lower back fixed.
+            curve[:,0]-=.163*idle*u**2
+            curve[:,1]-=.05*idle*u**2
+            curve[:,2]-=.046*abs(idle)*u**2
         if i in (5,6): curve[:,1]-=.235*u
         if 50<=i<=55: curve[:,2]-=u*[.081,.16,.35,.65,.41,.13][i-50]
         vertices.append(tube_mesh(curve))
