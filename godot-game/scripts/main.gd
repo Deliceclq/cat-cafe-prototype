@@ -402,6 +402,15 @@ func _can_open(key: String) -> bool:
 func _follow_guide(step: Dictionary) -> void:
 	if not logged_in or _editing or feature_panel.visible:
 		return
+	# Remember page recommendations per save. This keeps the guide focused on
+	# one new system at a time while allowing the player to revisit any page.
+	# Some recommendations share a button action but represent a separate
+	# chapter (for example the post-birth cat review). Persist the explicit
+	# guide key when present so each chapter is shown once.
+	var guide_action := str(step.get("guide_key", step.get("action", "")))
+	var guide_key := str(step.get("guide_key", guide_action))
+	if guide_key not in ["", "skip", "done", "feed", "play", "income", "shift", "care", "house", "clean", "clinic", "decor", "dispatch"]:
+		GameState.mark_guide(guide_key)
 	match step.action:
 		"skip":
 			show_notice("已跳过引导，可点左上角店长头像重新开启")
@@ -411,9 +420,19 @@ func _follow_guide(step: Dictionary) -> void:
 		"feed", "play":
 			_open_cat_menu()
 			cat_roster.follow_guide(int(step.id))
-		"care", "house", "clean", "clinic", "decor", "dispatch":
+		"cats":
+			_open_cat_menu()
+		"care", "house", "clean", "clinic", "decor", "market", "competition":
 			open_house_action(step.action)
-		"income", "shift", "cafe":
+		"dispatch":
+			if guide_key == "dispatch_history":
+				if scene_mode == "house":
+					house_actions.show_history(self)
+				else:
+					_go_to_room("house", "dispatch_history")
+			else:
+				open_house_action(step.action)
+		"income", "shift", "cafe", "menu", "promo", "report":
 			if scene_mode != "cafe":
 				_go_to_room("cafe", step.action)
 			else:
@@ -454,6 +473,12 @@ func open_action(key: String, context: Dictionary = {}) -> void:
 		return
 	if not _can_open(key):
 		return
+	# Visiting a page manually counts as experiencing that chapter too. The
+	# guide then advances instead of asking the player to open the same page a
+	# second time. Explicit sub-chapters such as dispatch reports are still
+	# tracked separately by _follow_guide.
+	if GameState.guide_active() and key in ["shop", "task", "album", "event", "market", "menu", "promo", "adoption", "report", "cats"]:
+		GameState.mark_guide(key)
 	# Opening another action cancels a pending switch, never the download.
 	_cancel_room_switch()
 	_reset_input()
@@ -480,8 +505,10 @@ func open_action(key: String, context: Dictionary = {}) -> void:
 			if scene_mode == "cafe":
 				var amount := GameState.collect_income()
 				show_notice("已收取 %d 金币" % amount if amount else "等客人结账后再来收取吧")
-		"care", "breed", "clinic", "market", "clean", "dispatch", "house", "adoption":
-			if scene_mode == "house" or key in ["breed", "adoption"]:
+		"care", "breed", "clinic", "market", "clean", "dispatch", "dispatch_history", "house", "adoption", "competition":
+			if key == "dispatch_history":
+				house_actions.show_history(self)
+			elif scene_mode == "house" or key in ["breed", "adoption"]:
 				house_actions.open(key, self, context)
 		"shift", "menu", "promo", "report", "cafe":
 			cafe_actions.open(key, self)

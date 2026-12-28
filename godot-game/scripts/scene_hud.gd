@@ -3,7 +3,7 @@ extends Control
 signal chosen(key: String)
 
 const LEFT := ["event", "bag", "album", "adoption"]
-const MANAGEMENT := {"cafe": ["menu", "promo", "report"], "house": ["clean", "decor"]}
+const MANAGEMENT := {"cafe": ["menu", "promo", "report"], "house": ["clean", "decor", "competition"]}
 const RIGHT := {"cafe": ["shift", "cafe", "decor"],
 	"house": ["clinic", "dispatch", "market", "house"]}
 const QUICK_Y := 993
@@ -14,6 +14,7 @@ const LABELS := {
 	"shift":"阵容", "menu":"菜单", "promo":"宣传", "report":"报告", "cafe":"管理",
 	"clinic":"治疗室", "dispatch":"派遣", "market":"宠物市场", "clean":"清洁", "house":"管理",
 	"cats":"我的猫咪", "breed":"繁育", "task":"任务", "shop":"商店",
+	"competition":"猫咪大赛",
 	"manager":"店长设置", "care":"照护", "income":"收取",
 }
 const Flat = preload("res://scripts/flat_ui.gd")
@@ -122,11 +123,11 @@ func button(parent: Node, key: String, rect: Rect2, callback: Callable) -> Butto
 
 func _shortcut(key: String, pos: Vector2) -> void:
 	var node := _action_button(self, key, Rect2(pos, Vector2(116, 119)))
-	image(node, Flat.icon("heart_note" if key == "adoption" else key), Rect2(14, -1, 88, 88)).name = "Icon"
+	image(node, Flat.icon("heart_note" if key == "adoption" else ("star" if key == "competition" else key)), Rect2(14, -1, 88, 88)).name = "Icon"
 	var caption := text(node, LABELS[key], Rect2(0, 78, 116, 37), 23, INK)
 	caption.add_theme_color_override("font_outline_color", Color(PAPER))
 	caption.add_theme_constant_override("outline_size", 7)
-	if key in ["event", "shift", "clinic", "house", "market", "dispatch", "cafe", "adoption"]:
+	if key in ["event", "shift", "clinic", "house", "market", "dispatch", "cafe", "adoption", "competition"]:
 		_badge(node, key, Vector2(114, -13) if key == "market" else Vector2(111, -8))
 
 func _action_button(parent: Node, key: String, area: Rect2) -> Button:
@@ -388,3 +389,4 @@ func _update_basket(ready_to_open: bool) -> void:
 		_basket = null
 		icon.rotation = 0.0
 		icon.texture = Flat.icon("breed")
+

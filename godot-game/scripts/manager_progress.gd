@@ -8,7 +8,7 @@ const COINS_PER_XP := 20
 const HOUSE_XP := {"care": 15, "clean": 10, "clinic": 10, "decor": 20}
 const UNLOCKS := {
 	"breed": 2, "task": 3, "album": 3, "decor": 4, "event": 5,
-	"dispatch": 6, "market": 7, "menu": 8, "promo": 9, "adoption": 10
+	"dispatch": 6, "market": 7, "menu": 8, "promo": 9, "adoption": 10, "competition": 6
 }
 
 static func threshold(level: int) -> int:
@@ -26,7 +26,7 @@ static func required(key: String) -> int:
 
 static func fresh() -> Dictionary:
 	return {"xp": 0, "feed": [], "play": 0, "collect": 0, "birth": 0, "shift": 0,
-		"house_steps": [], "guide": true, "legacy": false}
+		"house_steps": [], "guide_seen": [], "guide": true, "legacy": false}
 
 static func legacy(reputation := 0) -> Dictionary:
 	var data := fresh()
@@ -50,6 +50,10 @@ static func restore(saved: Variant, reputation: int) -> Dictionary:
 		for step in saved.house_steps:
 			if step is String and HOUSE_XP.has(step) and not data.house_steps.has(step):
 				data.house_steps.append(step)
+	if saved.get("guide_seen") is Array:
+		for step in saved.guide_seen:
+			if step is String and not data.guide_seen.has(step):
+				data.guide_seen.append(step)
 	if saved.get("feed") is Array:
 		for cat_id in saved.feed:
 			if data.feed.size() >= 3:
@@ -58,6 +62,17 @@ static func restore(saved: Variant, reputation: int) -> Dictionary:
 			if int(cat_id) > 0 and not data.feed.has(key):
 				data.feed.append(key)
 	return data
+
+static func guide_seen(data: Dictionary, key: String) -> bool:
+	return key in data.get("guide_seen", [])
+
+static func mark_guide(data: Dictionary, key: String) -> void:
+	if key.is_empty():
+		return
+	if not data.has("guide_seen") or not data.guide_seen is Array:
+		data.guide_seen = []
+	if key not in data.guide_seen:
+		data.guide_seen.append(key)
 
 static func record(data: Dictionary, key: String, amount := 1) -> void:
 	if amount <= 0:

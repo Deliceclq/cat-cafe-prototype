@@ -28,6 +28,16 @@ static func house_step(room: String) -> Dictionary:
 static func first_dispatch() -> bool:
 	return GameState.unlocked("dispatch") and GameState.dispatches.is_empty() and GameState.dispatch_history.is_empty()
 
+static func _seen(key: String) -> bool:
+	return GameState.guide_seen(key)
+
+static func _once(key: String, action: String, icon: String, title: String, note: String) -> Dictionary:
+	if _seen(key):
+		return {}
+	var result := goal(action, icon, title, note)
+	result.guide_key = key
+	return result
+
 # Give the player a real invitation at Lv.5 without waiting for the first
 # random visitor. Called once, before the first cattery layout is saved.
 static func first_invitation() -> void:
@@ -62,6 +72,11 @@ static func next(room: String) -> Dictionary:
 	var house := house_step(room)
 	if not house.is_empty():
 		return house
+	# Let the player see where food, toys and time-savers come from before the
+	# first longer dispatch timer. This is only a guided visit and never spends
+	# coins or stock.
+	if data.birth > 0 and GameState.unlocked("shop") and not _seen("shop"):
+		return goal("shop", "food", "逛逛猫舍商店", "看看猫粮、玩具和加速道具，按需再购买")
 	if first_dispatch():
 		if GameState.cats.any(func(cat): return GameState.dispatch_unavailable_reason(cat, 0).is_empty()):
 			return goal("dispatch", "dispatch", "派猫咪去街区散步", "手选 1～3 只，在岗也能去")
@@ -71,8 +86,69 @@ static func next(room: String) -> Dictionary:
 			return goal("shop", "food", "出发前先补充猫粮", "买一份普通猫粮，喂饱再出发")
 	if GameState.basket_ready():
 		return goal("breed", "market", "安置猫篮里的小猫", "腾出猫位后可以留养")
-	if data.birth > 0 and GameState.unlocked("dispatch") and not first_dispatch():
-		return goal("done", "check", "猫咖和猫舍初体验完成", "点此查看店长等级和后续解锁")
+	# After the first litter and cattery tour, introduce one available system at
+	# a time. A page is marked when it is opened, so returning to the game never
+	# produces a wall of unrelated prompts.
+	if data.birth > 0 and not first_dispatch():
+		if not GameState.dispatch_history.is_empty():
+			var dispatch_step := _once("dispatch_history", "dispatch", "bag", "查看派遣报告", "看看猫咪带回了哪些金币和道具")
+			if not dispatch_step.is_empty():
+				return dispatch_step
+		if GameState.unlocked("task"):
+			var step := _once("task", "task", "task", "看看店长任务", "领取一个已完成的任务，或先做一项每日目标")
+			if not step.is_empty():
+				return step
+		if GameState.unlocked("album"):
+			var step := _once("album", "album", "cats", "点亮第一本猫咪图鉴", "查看已拥有品种和还未发现的猫")
+			if not step.is_empty():
+				return step
+		if not _seen("shop"):
+			var shop_step := _once("shop", "shop", "shop", "逛一下商店", "看看猫粮、玩具和家具分别在哪里购买")
+			if not shop_step.is_empty():
+				return shop_step
+		if not _seen("bag") and GameState.unlocked("decor"):
+			var bag_step := _once("bag", "bag", "bag", "查看我的物品", "确认刚买的猫粮和家具都收进了库存")
+			if not bag_step.is_empty():
+				return bag_step
+		if GameState.unlocked("event") and not GameState.Visits.pending(GameState).is_empty():
+			return goal("event", "event", "处理一条客人邀请", "选择接受或婉拒，看看事件会怎样影响经营")
+		if GameState.unlocked("event"):
+			var step := _once("event", "event", "event", "看看事件列表", "客人的邀请会在这里等待处理")
+			if not step.is_empty():
+				return step
+		if GameState.unlocked("market"):
+			var step := _once("market", "market", "market", "打开宠物市场", "每天有一批新猫，先看看品阶、品质和标签")
+			if not step.is_empty():
+				return step
+		if GameState.unlocked("menu"):
+			var step := _once("menu", "menu", "menu", "看看猫咖菜单", "菜单会改变客人的偏好和每次消费")
+			if not step.is_empty():
+				return step
+		if GameState.unlocked("promo"):
+			var step := _once("promo", "promo", "promo", "做一次宣传活动", "短时间提高客流，记得留意活动成本")
+			if not step.is_empty():
+				return step
+		if GameState.unlocked("adoption"):
+			var step := _once("adoption", "adoption", "heart_note", "看看领养委托", "为合适的小猫寻找新家，也能获得回报")
+			if not step.is_empty():
+				return step
+		var upcoming := ["task", "album", "event", "market", "menu", "promo", "adoption"]
+		var waiting_for_unlock := upcoming.any(func(key): return not GameState.unlocked(key))
+		if waiting_for_unlock:
+			var manager_step := goal("manager", "manager", "继续提升店长等级", "完成任务、照护和营业来解锁下一项功能")
+			manager_step.guide_key = "manager_progress"
+			return manager_step
+		if not _seen("report") and not GameState.cafe_operation.get("last_report", {}).is_empty():
+			var report_step := goal("report", "report", "查看一份营业报告", "对比客流、互动收入和猫咪表现")
+			report_step.guide_key = "report"
+			return report_step
+		if not _seen("cats_after"):
+			var cats_step := goal("cats", "cats", "再看看你的猫咪", "查看吸引力、个性标签和升级入口")
+			cats_step.guide_key = "cats_after"
+			return cats_step
+		var done_step := goal("done", "check", "猫咖和猫舍功能都体验过了", "点此查看店长等级，之后按自己的节奏经营")
+		done_step.guide_key = "tour_done"
+		return done_step
 	if data.birth == 0 and GameState.breeding.is_empty():
 		# Prefer resting cats, then fill in with active hosts. The player
 		# reviews their shifts before committing to this pair.

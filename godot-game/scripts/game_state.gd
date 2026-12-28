@@ -7,6 +7,7 @@ const Adoption = preload("res://scripts/adoption.gd")
 const Visits = preload("res://scripts/visitor_events.gd")
 const Tasks = preload("res://scripts/tasks.gd")
 const Manager = preload("res://scripts/manager_progress.gd")
+const Competition = preload("res://scripts/competition.gd")
 const BOOST_PRICES := {"breed": 450, "clinic": 120}
 const FOOD_PRICE := 30
 const PREMIUM_FOOD_PRICE := 80
@@ -83,6 +84,10 @@ var events: Array[Dictionary] = []
 var adoptions := {}
 var adoption_mail: Array[Dictionary] = []
 var dispatches: Array[Dictionary] = []
+var competition: Dictionary = {}
+var competition_date := ""
+var competition_uses := 0
+var competition_history: Array[Dictionary] = []
 var furniture: Dictionary = {"litter_box": 1, "cat_tree": 0, "bed": 0, "coffee_table": 1, "window": 1, "plant": 0}
 # All copies of a furniture type share a single level.
 var furniture_counts: Dictionary = furniture.duplicate()
@@ -112,6 +117,15 @@ func unlocked(key: String) -> bool:
 
 func guide_active() -> bool:
 	return manager.guide
+
+func guide_seen(key: String) -> bool:
+	return Manager.guide_seen(manager, key)
+
+func mark_guide(key: String) -> void:
+	if not guide_active():
+		return
+	Manager.mark_guide(manager, key)
+	_save_now()
 
 func set_guide(active: bool) -> void:
 	if manager.guide != active:
@@ -163,6 +177,10 @@ func reset_for_new_game() -> void:
 	adoptions.clear()
 	adoption_mail.clear()
 	dispatches.clear()
+	competition = {}
+	competition_date = Time.get_date_string_from_system()
+	competition_uses = 0
+	competition_history.clear()
 	last_dispatch_results.clear()
 	last_dispatch_reward = ""
 	dispatch_history.clear()
@@ -954,6 +972,23 @@ var last_dispatch_reward := ""
 var last_dispatch_results: Array[Dictionary] = []
 var dispatch_history := {}
 
+func competition_reset_day() -> void:
+	Competition.ensure_day(self)
+
+func cat_attraction(cat: Dictionary) -> float:
+	return CafeEconomy.attraction(cat)
+
+func competition_available() -> int:
+	return Competition.remaining(self)
+
+func start_competition(cat_id: int) -> bool:
+	return Competition.start(self, cat_id)
+
+func play_competition_round() -> Dictionary:
+	var result: Dictionary = Competition.play_round(self)
+	_save_now()
+	return result
+
 func dispatch_quote(cat: Dictionary, line: int, minutes := Dispatch.DEFAULT_MINUTES) -> Dictionary:
 	var bonus := Progression.manager_bonus(manager_level())
 	# Empty selection shows the same per-cat price before individual bonuses.
@@ -1292,6 +1327,10 @@ func _save_now() -> void:
 	payload["room_cleanliness"] = room_cleanliness
 	payload["last_daily_reset"] = last_daily_reset
 	payload["last_weekly_reset"] = last_weekly_reset
+	payload["competition_date"] = competition_date
+	payload["competition_uses"] = competition_uses
+	payload["competition"] = competition
+	payload["competition_history"] = competition_history
 	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if file:
 		file.store_string(JSON.stringify(payload))
@@ -1452,6 +1491,14 @@ func load_game() -> bool:
 				treatment_slots.append(treatment)
 	reconcile_cafe_slots()
 	room_cleanliness = int(data.get("room_cleanliness", room_cleanliness))
+	competition_date = String(data.get("competition_date", Time.get_date_string_from_system()))
+	competition_uses = clampi(int(data.get("competition_uses", 0)), 0, 3)
+	competition = data.get("competition", {}) if data.get("competition", {}) is Dictionary else {}
+	competition_history.clear()
+	for item in data.get("competition_history", []):
+		if item is Dictionary:
+			competition_history.append(item)
+	Competition.ensure_day(self)
 	last_daily_reset = int(data.get("last_daily_reset", last_daily_reset))
 	last_weekly_reset = int(data.get("last_weekly_reset", last_weekly_reset))
 	return true

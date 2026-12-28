@@ -14,6 +14,7 @@ const RESCUE_NAMES := [
 	"蓝莓", "云朵", "小麦", "花卷", "可可", "芝麻", "松果", "桃酥",
 	"银星", "麦芽", "黑糖", "小雪", "奶茶"
 ]
+const Competition = preload("res://scripts/competition.gd")
 
 var _ui
 var _timers: Array[Dictionary] = []
@@ -36,6 +37,54 @@ func open(key: String, main, context: Dictionary = {}) -> void:
 		"care": _care()
 		"breed": _nursery.open(main, _capacity_hint(), context.get("ids", []), context.get("focus", {}))
 		"adoption": _adoption.open(main, context.get("order", ""))
+		"competition": _competition()
+
+func _competition() -> void:
+	GameState.competition_reset_day()
+	_ui.panel_start("competition", "猫咪大赛", "每日 3 次 · 8 猫淘汰赛 · 参赛不影响猫咖、繁育和派遣")
+	if not GameState.competition.is_empty():
+		var current: Dictionary = GameState.competition
+		var status := "已完成" if current.get("finished", false) else "正在进行：%s" % Competition.round_name(int(current.get("round", 0)))
+		_ui.panel_line("%s  ·  %s  ·  已击败 %d 只" % [String(current.get("cat_name", "我的猫")), status, int(current.get("beaten", 0))])
+		_show_competition_rounds(current)
+		if not current.get("finished", false):
+			_ui.add_feature_button("进行下一轮", _competition_round, false, "star", Flat.YELLOW)
+		else:
+			var outcome := "赢下决赛" if current.get("eliminated", "") == "冠军" else "淘汰于" + String(current.get("eliminated", ""))
+			_ui.panel_line(outcome + " · 奖励已领取")
+			_ui.add_feature_button("选择另一只猫", _competition_replace, false, "back", Flat.MINT)
+		return
+	_ui.panel_line("今日剩余 %d 次 · 选择一只猫参赛" % GameState.competition_available())
+	for cat in GameState.cats:
+		var reason := "生病或治疗中" if cat.sick or cat.get("treatment", false) else ""
+		var label := "%s · %s · 吸引力 %s" % [cat.name, cat.breed, Economy.attraction_text(cat)]
+		if not reason.is_empty(): label += "\n不可参赛：" + reason
+		_ui.add_feature_button(label, _competition_start.bind(int(cat.id)), not reason.is_empty(), "star", Flat.MINT, Roster.coat_for(cat))
+
+func _competition_start(id: int) -> void:
+	if GameState.start_competition(id): _competition()
+	else: _ui.show_notice("今天的参赛次数已用完，或这只猫暂时不能参赛")
+
+func _competition_round() -> void:
+	var result := GameState.play_competition_round()
+	if result.is_empty(): return
+	_competition()
+	_ui.show_notice("%s：%s" % [result.round_name, "晋级" if result.won else "淘汰"])
+
+func _competition_replace() -> void:
+	GameState.competition = {}
+	GameState.save_game()
+	_competition()
+
+func _show_competition_rounds(data: Dictionary) -> void:
+	_ui.panel_line("晋级路径  8 强 → 4 强 → 决赛 → 冠军")
+	var matches: Array = data.get("matches", [])
+	for i in 3:
+		var state := "等待进行"
+		if i < matches.size():
+			var m: Dictionary = matches[i]
+			state = "%s  %d : %d  %s" % [m.opponent, m.player_score, m.opponent_score, "晋级" if m.won else "本轮淘汰"]
+		_ui.panel_line("%s · %s" % [Competition.round_name(i), state])
 
 func refresh_adoption(new_day: bool) -> void:
 	_adoption.refresh(new_day)
@@ -557,19 +606,23 @@ func _management_links() -> void:
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ui.feature_actions.add_child(row)
 	var placed: int = GameState.room_layouts.house.size()
-	var width := 282 if GameState.unlocked("decor") else 578
+	var visible_count: int = hud.MANAGEMENT.house.filter(func(key): return GameState.unlocked(key)).size()
+	var width: float = (578.0 - 10.0 * (visible_count - 1)) / maxi(1, visible_count)
 	var guide_clean: bool = Guide.house_step("house").get("action") == "house"
 	for i in hud.MANAGEMENT.house.size():
 		var key: String = hud.MANAGEMENT.house[i]
 		if not GameState.unlocked(key):
 			continue
 		var cleaning := key == "clean"
-		var card: Button = hud.button(row, key, Rect2(296 * i, 0, width, 120), _ui.open_action.bind(key))
-		hud.plate(card, Rect2(0, 0, width, 120), "d9efe5" if cleaning else "fee9c0", 26)
-		var offset := (width - 282) / 2
+		var slot := 0
+		for prior in range(i):
+			if GameState.unlocked(hud.MANAGEMENT.house[prior]): slot += 1
+		var card: Button = hud.button(row, key, Rect2((width + 10) * slot, 0, width, 120), _ui.open_action.bind(key))
+		hud.plate(card, Rect2(0, 0, width, 120), "d9efe5" if cleaning else ("e8e0f8" if key == "competition" else "fee9c0"), 26)
+		var offset: float = (width - 282) / 2
 		hud.image(card, Flat.icon(key), Rect2(offset + 12, 18, 84, 84))
-		hud.text(card, "清洁房间" if cleaning else "家具布局", Rect2(offset + 92, 16, 174, 45), 25)
-		var caption := "清洁度 %d / 100" % _shown_cleanliness if cleaning else "已摆放 %d 件" % placed
+		hud.text(card, "清洁房间" if cleaning else ("猫咪大赛" if key == "competition" else "家具布局"), Rect2(offset + 92, 16, 174, 45), 25)
+		var caption := "清洁度 %d / 100" % _shown_cleanliness if cleaning else ("每日 3 次 · 淘汰赛" if key == "competition" else "已摆放 %d 件" % placed)
 		if cleaning and guide_clean:
 			caption = "检查清洁度  %d" % _shown_cleanliness
 		var dirty := cleaning and _shown_cleanliness < 20
