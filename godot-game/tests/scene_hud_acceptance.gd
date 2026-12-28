@@ -1312,6 +1312,7 @@ func _first_steps() -> void:
 	await _tap(buttons.income)
 	_check(GameState.manager_level() == 3 and not buttons.task.disabled and buttons.album.is_visible_in_tree(),
 		"First collection reveals tasks and album without restarting the cafe")
+	await _cattery_guide(card)
 	for rank in range(4, 11):
 		GameState.manager.xp = GameState.Manager.threshold(rank)
 		main.switch_scene("house" if rank in [6, 7] else "cafe")
@@ -1325,6 +1326,150 @@ func _first_steps() -> void:
 		else:
 			_check(buttons[key].is_visible_in_tree() and not buttons[key].disabled,
 				"Expose the %s shortcut as soon as its level is reached" % key)
+
+
+func _cattery_guide(card: BaseButton) -> void:
+	var actions: Control = main.feature_actions
+	# Only the feeding daily is guaranteed. Prove the minimum path works
+	# even on days without "reply to a letter" or "play twice".
+	GameState.tasks.task_day = ["daily_feed"]
+	var coins := GameState.coins
+	var food := GameState.food_stock
+	var toys := GameState.toy_uses
+	await _tap(card)
+	await _tap(actions.get_node_or_null("ConfirmBreeding"))
+	if not _check(GameState.breeding.size() > 0 and actions.has_node("GuideNext"),
+			"Start a real litter and offer a trip to the cattery before the first nest timer"):
+		return
+	await _tap(actions.get_node("GuideNext"))
+	_check(main.scene_mode == "house" and main._page == "care" and GameState.manager.house_steps.is_empty(),
+		"Visiting the cattery from the nursery spends and awards nothing")
+	await _tap(actions.get_node_or_null("Inspect_care"))
+	_check(main._page == "house" and GameState.manager_xp() == 36, "Inspect the roster, then see the reserved kitten space")
+	await _tap(actions.get_node_or_null("ManagementLinks/clean"))
+	await _tap(actions.get_node_or_null("Inspect_clean"))
+	_check(main._page == "clinic" and GameState.manager_level() == 4 and GameState.room_cleanliness == 100,
+		"Full cleanliness permits a free check and a visit to the clinic")
+	await _tap(actions.get_node_or_null("Inspect_clinic"))
+	_check(main._page == "decor" and GameState.treatment_slots.is_empty() and GameState.manager_xp() == 56,
+		"Healthy cats need neither treatment nor a new bed")
+	await _tap(actions.get_node_or_null("StartDecor"))
+	await _tap(main._tools.get_node("Cancel"))
+	_check(GameState.manager_xp() == 56 and main.top_hud._step.action == "decor", "Cancel keeps the layout goal")
+	main.switch_scene("cafe")
+	main.open_action("decor")
+	await _settle()
+	await _tap(actions.get_node_or_null("StartDecor"))
+	await _tap(main._tools.get_node("Save"))
+	_check(GameState.manager_xp() == 56 and main.top_hud._step.action == "decor", "Saving cafe furniture cannot credit a house layout")
+	await _tap(card)
+	await _tap(actions.get_node_or_null("StartDecor"))
+	await _tap(main._tools.get_node("Save"))
+	_check(main.scene_mode == "house" and GameState.manager_xp() == 76 and GameState.manager_level() == 5
+		and GameState.coins == coins and GameState.food_stock == food and GameState.toy_uses == toys,
+		"A saved house layout completes the free tour and reaches level five")
+	_check(GameState.Visits.pending(GameState).size() == 1 and main.top_hud._step.action == "feed",
+		"Level five has a real invitation and a third cat to feed during breeding")
+	main.open_action("decor")
+	await _settle()
+	await _tap(actions.get_node_or_null("StartDecor"))
+	await _tap(main._tools.get_node("Save"))
+	_check(GameState.manager_xp() == 76 and GameState.Visits.pending(GameState).size() == 1,
+		"Re-saving the layout cannot generate more visitors or experience")
+	await _tap(card)
+	await _tap(main.cat_roster.find_child("FeedCat", true, false))
+	await _tap(main.cat_roster.find_child("CareGuide", true, false))
+	_check(main._page == "task", "Feeding the third cat leads to a claimable daily")
+	await _tap(actions.find_child("Claim_daily_feed", true, false))
+	await _tap(actions.get_node_or_null("GuideNext"))
+	await _tap(main.cat_roster.find_child("PlayCat", true, false))
+	await _tap(main.cat_roster.find_child("CareGuide", true, false))
+	if not _check(main._page == "event" and GameState.manager_xp() == 91, "Guided play leads to the camera invitation"):
+		return
+	await _tap(actions.get_node_or_null("Visit%d" % GameState.Visits.pending(GameState)[0].id))
+	await _tap(actions.get_node_or_null("VisitCat2"))
+	await _tap(actions.get_node_or_null("AcceptVisit0"))
+	_check(actions.has_node("GuideNext") and GameState.manager_xp() == 96,
+		"The event inbox offers a next action after the last invitation")
+	# A randomly rolled letter daily can replace the second play. Check
+	# both variations without changing the XP of the minimum-path fixture.
+	GameState.tasks.task_day.append("daily_letter")
+	main.refresh_ui()
+	_check(main.top_hud._step.action == "task" and GameState.Tasks.claimable(GameState.tasks, "daily_letter"),
+		"Optional letter daily can be claimed immediately instead of waiting")
+	GameState.tasks.task_day.erase("daily_letter")
+	main.refresh_ui()
+	await _tap(actions.get_node_or_null("GuideNext"))
+	await _tap(main.cat_roster.find_child("PlayCat", true, false))
+	await _tap(main.cat_roster.find_child("CareGuide", true, false))
+	if not _check(main._page == "dispatch" and GameState.manager_level() == 6 and GameState.dispatches.is_empty(),
+			"Dispatch opens before the first birth with no auto-selected cats"):
+		return
+	await _action("街区散步")
+	_check(actions.get_child(0).disabled, "Even in the tutorial a team starts empty")
+	await _action("团子")
+	await _action("确认派遣")
+	_check(GameState.dispatches.size() == 1 and GameState.get_cat(2).at_cafe and GameState.get_cat(2).dispatching,
+		"The player can choose one working cat and keep it on shift")
+	await _close()
+	GameState.breeding.finish = 0
+	main._process(1.0)
+	await _tap(card)
+	await _tap(actions.get_node_or_null("RevealKitten"))
+	await _tap(actions.get_node_or_null("GuideNext"))
+	await _tap(actions.get_node_or_null("CafeSlot1"))
+	await _tap(actions.get_node_or_null("CafeAssign1"))
+	_check(main._page == "shift" and main.top_hud._step.action == "done" and GameState.dispatches.size() == 1,
+		"Finish the tour after staffing without waiting for the crew to return")
+	await _tap(actions.get_node_or_null("GuideNext"))
+	_check(not GameState.guide_active() and main._page == "manager", "The two-room guide can finish normally")
+	# Prior releases stopped the guide at this point. Re-enable without
+	# replacing the cats, resetting the cafe, or replaying the introduction.
+	GameState.manager = GameState.Manager.restore({"guide": false, "birth": 1, "shift": 1, "collect": 40, "xp": 65}, 0)
+	GameState.dispatches.clear()
+	GameState.get_cat(2).dispatching = false
+	main.open_action("manager")
+	await _settle()
+	await _tap(actions.get_node_or_null("ToggleGuide"))
+	_check(card.is_visible_in_tree() and main.top_hud._step.action == "care", "Existing level-five players can enter the cattery chapter")
+	await _tap(card)
+	await _tap(actions.get_node_or_null("Inspect_care"))
+	await _close()
+	await _tap(card.get_node("Skip"))
+	await _tap(buttons.manager)
+	await _tap(actions.get_node_or_null("ToggleGuide"))
+	_check(GameState.manager_xp() == 80 and main.top_hud._step.action == "house",
+		"Reopening after a skip resumes at the first unfinished inspection")
+	GameState.food_stock = 0
+	GameState.toy_uses = 0
+	GameState.coins = 0
+	await _tap(card)
+	await _tap(actions.get_node_or_null("ManagementLinks/clean"))
+	await _tap(actions.get_node_or_null("Inspect_clean"))
+	await _tap(actions.get_node_or_null("Inspect_clinic"))
+	await _tap(actions.get_node_or_null("StartDecor"))
+	await _tap(main._tools.get_node("Save"))
+	_check(GameState.manager_xp() == 120 and main.top_hud._step.action == "dispatch" and GameState.coins == 0,
+		"A former level-five save can reach dispatch without stock, money or another kitten")
+	GameState.manager = GameState.Manager.restore({"guide": true, "birth": 0, "shift": 0, "xp": 20, "collect": 1}, 0)
+	GameState.remove_from_cafe(1)
+	GameState.cats.resize(3)
+	_check(GameState.start_breeding(1, 3), "Start the early-birth path")
+	main.refresh_ui()
+	await _tap(card)
+	GameState.breeding.finish = 0
+	main._process(1.0)
+	_check(main._page == "care" and GameState.birth_unread, "Keep the player's page open when a kitten arrives")
+	await _tap(actions.get_node_or_null("Inspect_care"))
+	await _tap(actions.get_node_or_null("RevealKitten"))
+	await _tap(actions.get_node_or_null("GuideNext"))
+	await _tap(actions.get_node_or_null("CafeSlot1"))
+	await _tap(actions.get_node_or_null("CafeAssign1"))
+	await _tap(actions.get_node_or_null("GuideNext"))
+	_check(main._page == "house" and main.scene_mode == "house" and GameState.manager.house_steps == ["care"],
+		"Reveal and staff first, then return to the next unfinished cattery step")
+	await _close()
+	await _tap(card.get_node("Skip"))
 
 
 func _reset_progress() -> void:

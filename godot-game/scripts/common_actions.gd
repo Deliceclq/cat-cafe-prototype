@@ -45,7 +45,10 @@ func _manager() -> void:
 	if rank < Guide.FEATURES.size() - 1:
 		_ui.panel_line("再得 %d 经验，解锁%s" % [need-earned, Guide.FEATURES[rank+1]])
 	_ui.add_feature_button("查看解锁等级和经验来源", _milestones, false, "shine", Flat.YELLOW).name = "Milestones"
-	_ui.add_feature_button("跳过新手引导" if GameState.guide_active() else "开启新手引导", _toggle_guide, false, "paw", Flat.MINT).name = "ToggleGuide"
+	var resume := "开启新手引导"
+	if GameState.manager.birth > 0 and GameState.manager.house_steps.size() < GameState.Manager.HOUSE_XP.size():
+		resume = "继续新手引导  ·  探索猫舍"
+	_ui.add_feature_button("跳过新手引导" if GameState.guide_active() else resume, _toggle_guide, false, "paw", Flat.MINT).name = "ToggleGuide"
 	_ui.add_feature_button("关闭角标提醒" if GameState.settings.badges else "开启角标提醒", _toggle_badges, false, "event", Flat.MINT)
 	_ui.add_feature_button("保存到本机并返回登录页", _ui.logout, false, "back")
 	_ui.add_feature_button("删除本机存档", _delete_save, false, "close", "f3c7b6").name = "DeleteSave"
@@ -89,6 +92,7 @@ func _milestones() -> void:
 		var status := "已解锁" if i <= rank else "%d 经验" % GameState.Manager.threshold(i)
 		hud.text(row, status, Rect2(405, 12, 157, 50), 22, "387362" if i <= rank else "805238")
 	_ui.panel_line("首次收款、首次手动排班各 +10 经验\n首次喂食不同的猫，前 3 只各 +5，前 2 次陪玩各 +5\n揭晓小猫前 3 窝各 +15，以后每窝 +4")
+	_ui.panel_line("猫舍首次检查照护 +15，检查清洁度和床位各 +10\n首次保存猫舍布局 +20，重复操作不再增加")
 	_ui.panel_line("完成派遣或处理事件各 +5 经验\n领取每日任务 +5，每周任务 +15\n店长经验和声望分开计算，声望会吸引更多客人")
 
 func _toggle_badges() -> void:
@@ -247,6 +251,7 @@ func _events() -> void:
 	var friends := GameState.cats.filter(func(cat): return not Regulars.profile(cat).is_empty())
 	_ui.panel_start("event", "事件列表", "待处理 %d 件    ·    常客 %d 位" % [pending.size(), friends.size()])
 	if not pending:
+		_ui.add_guide_link(["task", "play", "dispatch", "shift", "done"])
 		_ui.empty_note("邀请和来信都处理好了。\n有猫上岗营业时，每隔 3～6 分钟会有新邀请。", "moon")
 	for item in pending:
 		if item.get("kind") == "visit":
@@ -474,6 +479,8 @@ func _claim(key: String) -> void:
 	elif Tasks.claim(GameState, key):
 		_ui.show_notice("%s  ·  +%d 经验  ·  +%d 声望" % [Tasks.reward_text(key), Tasks.reputation(key) * 5, Tasks.reputation(key)])
 	_ui.refresh_ui()
+	if not _ui.feature_actions.has_node("GuideNext"):
+		_ui.add_guide_link(["play", "event", "dispatch", "shift", "done"])
 
 func _stock_text(key: String, room: String) -> String:
 	return "已摆放 %d / %d" % [GameState.furniture_placed_count(room, key), int(GameState.furniture_counts[key])]
@@ -583,8 +590,11 @@ func _decor() -> void:
 	if not GameState.unlocked("decor"):
 		return
 	var room: String = _ui.scene_mode
-	_ui.panel_start("decor", "%s装饰" % ROOM_NAMES[room], "选择已拥有的家具，拖动到合适的位置，保存后生效。")
-	_ui.add_feature_button("开始装饰", _ui.begin_decor, false, "decor", Flat.YELLOW)
+	var prompt := "选择已拥有的家具，拖动到合适的位置，保存后生效。"
+	if room == "house" and "decor" not in GameState.manager.house_steps:
+		prompt = "试着把猫砂盆拖到绿格，也可以保留原位。\n点「保存布局」生效，首次 +%d 经验。" % GameState.Manager.HOUSE_XP.decor
+	_ui.panel_start("decor", "%s装饰" % ROOM_NAMES[room], prompt)
+	_ui.add_feature_button("开始装饰", _ui.begin_decor, false, "decor", Flat.YELLOW).name = "StartDecor"
 	for key in ROOMS[room]:
 		var level := int(GameState.furniture.get(key, 0))
 		_furniture_line(key, level, _stock_text(key, room) if level else "")

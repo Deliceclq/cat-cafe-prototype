@@ -6,6 +6,7 @@ const Roster = preload("res://scripts/cat_roster.gd")
 const Economy = preload("res://scripts/cafe_economy.gd")
 const Dispatch = preload("res://scripts/dispatch.gd")
 const Progression = preload("res://scripts/progression.gd")
+const Guide = preload("res://scripts/first_steps.gd")
 const TRIP_ICONS := ["leaf", "camera", "star"]
 const TRIP_COLORS := ["ffedc3", "d5eddf", "dcedf3"]
 const Nursery = preload("res://scripts/breeding_view.gd")
@@ -74,6 +75,27 @@ func _capacity_hint() -> String:
 func _cat_name(id: int) -> String:
 	return String(GameState.get_cat(id).get("name", "小猫"))
 
+func _inspection(key: String, label: String) -> void:
+	if key in GameState.manager.house_steps or GameState.manager.legacy and not GameState.guide_active():
+		return
+	var caption := "%s   ·   首次 +%d 经验" % [label, GameState.Manager.HOUSE_XP[key]]
+	_ui.add_feature_button(caption, _inspect.bind(key), false, "check", Flat.MINT).name = "Inspect_" + key
+
+func _inspect(key: String) -> void:
+	if _ui._page != key or key in GameState.manager.house_steps:
+		return
+	var guided := not Guide.house_step("house").is_empty()
+	GameState.manager_record(key)
+	GameState.save_game()
+	var step := Guide.next("house")
+	# Inspection never spends food or coins. Navigate only to another free
+	# preview, and leave a sick cat's treatment options on screen.
+	if guided and step.get("action", "") in ["house", "clinic", "decor", "breed", "shift", "dispatch"]:
+		_ui._guide_from_page(step)
+	else:
+		_ui.open_action(key)
+	_ui.show_notice("检查完成  ·  +%d 经验  ·  店长 Lv.%d" % [GameState.Manager.HOUSE_XP[key], GameState.manager_level()])
+
 func _clinic() -> void:
 	var capacity := GameState.treatment_capacity()
 	var occupied := GameState.treatment_slots.size()
@@ -92,6 +114,7 @@ func _clinic() -> void:
 			Roster.tint_button_icon(button, cat)
 	if waiting == 0 and occupied == 0:
 		_ui.empty_note("目前没有需要送治的猫咪", "health")
+	_inspection("clinic", "确认空床 %d 个" % (capacity - occupied))
 	if capacity < 5:
 		var cost := 300 + GameState.house_level * 250
 		_ui.add_feature_button("增设 1 个床位   ·   %d 金币" % cost, _expand_clinic, false, "clinic", Flat.YELLOW)
@@ -119,6 +142,11 @@ func _active_route(line: int) -> Array:
 func _dispatch() -> void:
 	_timers.clear()
 	_ui.panel_start("dispatch", "派遣任务", "每队 1 至 3 只   ·   5 分钟至 8 小时可选\n派遣不影响营业、繁育和治疗，期间不能出售。")
+	if GameState.guide_active():
+		if Guide.first_dispatch():
+			_ui.panel_line("推荐先选「街区散步」，5 分钟就能带回猫粮。")
+		else:
+			_ui.add_guide_link(["done", "breed", "shift"])
 	for line in Dispatch.ROUTES.size():
 		var route: Dictionary = Dispatch.ROUTES[line]
 		var jobs := _active_route(line)
@@ -425,6 +453,7 @@ func _clean() -> void:
 	_ui.panel_start("clean", "清洁房间", "当前清洁度   %d / 100" % GameState.room_cleanliness)
 	_ui.meter("清洁度低于 20 时，猫咪会持续掉健康。", GameState.room_cleanliness, 100, "clean")
 	_ui.panel_line("猫舍 %d 级   ·   %d 只猫   ·   持有 %d 金币" % [GameState.house_level, GameState.cats.size(), GameState.coins])
+	_inspection("clean", "检查清洁度，不花金币")
 	var clean := GameState.room_cleanliness >= 100
 	_ui.add_feature_button("房间已经很干净了" if clean else "清洁至 100   ·   %d 金币" % GameState.cleaning_cost(), _clean_room, clean, "clean", Flat.MINT)
 
@@ -442,6 +471,7 @@ func _management_links() -> void:
 	_ui.feature_actions.add_child(row)
 	var placed: int = GameState.room_layouts.house.size()
 	var width := 282 if GameState.unlocked("decor") else 578
+	var guide_clean: bool = Guide.house_step("house").get("action") == "house"
 	for i in hud.MANAGEMENT.house.size():
 		var key: String = hud.MANAGEMENT.house[i]
 		if not GameState.unlocked(key):
@@ -453,6 +483,8 @@ func _management_links() -> void:
 		hud.image(card, Flat.icon(key), Rect2(offset + 12, 18, 84, 84))
 		hud.text(card, "清洁房间" if cleaning else "家具布局", Rect2(offset + 92, 16, 174, 45), 25)
 		var caption := "清洁度 %d / 100" % _shown_cleanliness if cleaning else "已摆放 %d 件" % placed
+		if cleaning and guide_clean:
+			caption = "检查清洁度  %d" % _shown_cleanliness
 		var dirty := cleaning and _shown_cleanliness < 20
 		hud.text(card, caption, Rect2(offset + 92, 61, 174, 40), 20, "a13c26" if dirty else Flat.MUTED)
 		if dirty and GameState.settings.badges:
@@ -465,6 +497,8 @@ func _house() -> void:
 	_ui.panel_start("house", "猫舍管理", "猫舍 %d 级   ·   已养 %d / %d 只   ·   %d 金币\n猫咖总吸引力 +%d%%   ·   治疗床位 %d 个" % [
 		level, GameState.cats.size(), capacity, GameState.coins, Progression.house_bonus(level), GameState.treatment_capacity()])
 	_management_links()
+	if Guide.house_step("house").get("action") == "house":
+		_ui.panel_line("先点「清洁房间」检查环境，不用花钱扩建。")
 	if not GameState.breeding.is_empty():
 		_ui.panel_line("已为繁育中的小猫预留 1 个位置" if GameState.cats.size() < capacity else "猫舍已满，小猫出生后可暂住猫篮。")
 	elif not GameState.pending_kitten.is_empty():
@@ -509,6 +543,12 @@ func care_count() -> int:
 
 func _care() -> void:
 	_ui.panel_start("care", "今日照护", "需要照护 %d 只   ·   猫粮 %d 份   ·   玩具 %d 次" % [care_count(), GameState.food_stock + GameState.premium_food, GameState.toy_uses + GameState.premium_toys])
+	if not GameState.cats.is_empty() and "care" not in GameState.manager.house_steps and (GameState.guide_active() or not GameState.manager.legacy):
+		_ui.panel_line("全员最低值    饱腹 %d    心情 %d    健康 %d" % [
+			GameState.cats.map(func(cat): return cat.satiety).min(),
+			GameState.cats.map(func(cat): return cat.mood).min(),
+			GameState.cats.map(func(cat): return cat.health).min()])
+		_inspection("care", "检查全员状态")
 	_shown_wish = GameState.care_wish()
 	if not _shown_wish.is_empty():
 		var cat := GameState.get_cat(_shown_wish.id)

@@ -221,6 +221,7 @@ func _compare(waiting: bool) -> void:
 		_ui.panel_line("两只猫的品种都未解锁，点右上角的叉换一只吧。")
 		return
 	if waiting:
+		_ui.add_guide_link(["care", "house", "clinic", "decor", "dispatch"])
 		_care_panel()
 	_forecast(odds)
 	if waiting:
@@ -499,6 +500,8 @@ func _birth() -> void:
 	if GameState.basket_ready():
 		_basket_choices(kitten)
 		return
+	if first_look:
+		_ui.add_guide_link(["shift", "care", "house", "clinic", "decor", "dispatch"])
 	_ui.add_feature_button("查看小猫档案", _ui.open_cat_profile.bind(int(kitten.id)), false, "note", Flat.YELLOW)
 	if adoption:
 		_ui.add_feature_button("查看领养委托", _ui.open_action.bind("adoption"), false, "heart_note", "d9efe3")
