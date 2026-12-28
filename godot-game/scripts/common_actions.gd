@@ -339,8 +339,8 @@ func _letter(item: Dictionary) -> void:
 		var blocked := Regulars.outing_blocked(GameState, cat)
 		if blocked.is_empty():
 			var route: Dictionary = Dispatch.ROUTES[Regulars.STREET]
-			offer = Dispatch.reward_text([GameState.dispatch_quote(cat, Regulars.STREET)])
-			caption += "  ·  %d 分钟  ·  饱腹 −%d\n%s，不影响营业" % [
+			offer = Regulars.outing_quote(GameState, cat, item)
+			caption += "  ·  %d 分钟  ·  饱腹 −%d\n回程共 %s" % [
 				route.minutes, route.cost, offer]
 		else:
 			caption += "  ·  " + blocked + "，点此重试"
@@ -358,7 +358,7 @@ func _resolve(item: Dictionary, accept: bool, offer := "") -> void:
 				_ui.show_notice(blocked)
 				_events()
 				return
-			if offer != Dispatch.reward_text([GameState.dispatch_quote(cat, Regulars.STREET)]):
+			if offer != Regulars.outing_quote(GameState, cat, item):
 				_ui.show_notice("猫咪状态变化，已更新预计奖励")
 				_events()
 				return

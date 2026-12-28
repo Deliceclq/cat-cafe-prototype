@@ -95,17 +95,36 @@ static func _photo_rewards(check: Callable) -> void:
 	Regulars.paid(state, cat, {"regular_name": "小夏", "requested_cat": 1}, 200, true)
 	var item: Dictionary = state.events.front()
 	var cash := state.coins
-	check.call(Regulars.photo_reward(item) == 158, "Window photos share the cafe and manager bonus")
+	check.call(Regulars.photo_reward(item) == 206, "Window photos share the cafe and manager bonus")
 	state.cafe_level = 10
 	state.manager.xp = State.Manager.threshold(160)
 	state.save_game()
 	check.call(state.load_game() and state.resolve_event(item.id) and not state.resolve_event(item.id)
-		and state.coins == cash + 158, "The window photo pays its original preview once after reloading")
+		and state.coins == cash + 206, "The window photo pays its original preview once after reloading")
 	cat = state.get_cat(1)
 	cat.regular.stage = 1
 	cat.regular.pending = true
 	state.queue_event("窗边合影", "旧邀请", 0, {"kind": "regular", "cat_id": 1, "guest": "小夏", "step": 1})
 	item = state.events.front()
 	check.call(Regulars.photo_reward(item) == 35 and state.resolve_event(item.id)
-		and state.coins == cash + 158 + 35, "An older zero-reward letter keeps its original 35-coin promise")
+		and state.coins == cash + 206 + 35, "An older zero-reward letter keeps its original 35-coin promise")
+	state.manager.xp = State.Manager.threshold(5000)
+	cash = state.coins
+	cat.regular.stage = 1
+	Regulars._send(state, cat, 300)
+	item = state.events.front()
+	check.call(Regulars.photo_reward(item) == 5640 and state.resolve_event(item.id, false)
+		and state.coins == cash, "Choosing bond instead of a late photo does not pay the fee")
+	cat.regular.stage = 3
+	Regulars._send(state, cat, 400)
+	item = state.events.front()
+	var amount := int(state.dispatch_quote(cat, Regulars.STREET).reward) + 9669
+	check.call(item.reward == 9669 and Regulars.outing_quote(state, cat, item).begins_with("%d 金币" % amount)
+		and state.resolve_event(item.id) and state.coins == cash and state.dispatches.front().reward == amount,
+		"A regular's street photo adds the locked fee to the displayed walk and defers payment")
+	check.call(state.load_game() and not state.resolve_event(item.id) and state.dispatches.size() == 1,
+		"Reload preserves the outing and cannot issue a duplicate job")
+	state.dispatches.front().finish = 0
+	check.call(state.process_dispatches() == amount and state.coins == cash + amount and state.process_dispatches() == 0,
+		"The actual payout includes the street photo fee once")
 	state.free()

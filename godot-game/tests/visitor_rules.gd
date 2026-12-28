@@ -106,16 +106,16 @@ static func run(check: Callable) -> void:
 	state.cafe_level = 5
 	var middle := _offer(state, "photo")
 	var offer: Dictionary = state.events.front()
-	check.call(offer.reward == 234 and "144 金币" in offer.description and Visits.quote(state, offer, [1]) == 378,
+	check.call(offer.reward == 306 and "188 金币" in offer.description and Visits.quote(state, offer, [1]) == 494,
 		"A developed cafe earns more for the invitation and the matching cat")
 	state.cafe_level = 10
 	state.save_game()
 	cash = state.coins
-	check.call(state.load_game() and Visits.finish(state, middle, [1]) and state.coins == cash + 378,
+	check.call(state.load_game() and Visits.finish(state, middle, [1]) and state.coins == cash + 494,
 		"Saving and expanding the cafe do not reprice a pending offer")
 	var late := _offer(state, "photo")
-	check.call(Visits.quote(state, state.events.front(), [1]) == 1192 and Visits.finish(state, late, [1])
-		and state.coins == cash + 378 + 1192, "New photo fees grow with the cafe and match the selection preview")
+	check.call(Visits.quote(state, state.events.front(), [1]) == 11280 and Visits.finish(state, late, [1])
+		and state.coins == cash + 494 + 11280, "New photo fees grow with the cafe and match the selection preview")
 	state.queue_event("摄影师来访", "旧邀请", 65, {"kind": "visit", "offer": "photo"})
 	check.call(Visits.quote(state, state.events.front(), [1]) == 105,
 		"Pre-update invitations retain their original flat cat bonus")
@@ -123,15 +123,46 @@ static func run(check: Callable) -> void:
 	state.manager.xp = State.Manager.threshold(60)
 	photo = _offer(state, "photo")
 	offer = state.events.front()
-	check.call(offer.reward == 293 and "180 金币" in offer.description and Visits.quote(state, offer, [1]) == 473,
+	check.call(offer.reward == 383 and "236 金币" in offer.description and Visits.quote(state, offer, [1]) == 619,
 		"A level-60 manager improves both parts of a level-five cafe photo fee by 25 percent")
 	show = _offer(state, "show")
 	state.manager.xp = State.Manager.threshold(160)
 	state.save_game()
 	cash = state.coins
-	check.call(state.load_game() and Visits.finish(state, photo, [1]) and state.coins == cash + 473,
+	check.call(state.load_game() and Visits.finish(state, photo, [1]) and state.coins == cash + 619,
 		"Manager growth after an invitation cannot change its saved fee or matching bonus")
-	reward = int(state.dispatch_quote(state.cats[0], 2).reward) + 428
+	reward = int(state.dispatch_quote(state.cats[0], 2).reward) + 560
 	check.call(Visits.finish(state, show, [1]) and state.dispatches.front().reward == reward,
 		"The show combines its locked invitation with the updated dispatch quote at departure")
+	state.free()
+	_late_invitations(check)
+
+static func _late_invitations(check: Callable) -> void:
+	var state := State.new()
+	state.manager.xp = State.Manager.threshold(5000)
+	state.cafe_level = 10
+	state.cats.assign([state.make_cat(1, "奶糖", "英短", "普通", 1, "亲人"),
+		state.make_cat(2, "团子", "布偶", "良好", 2, "亲人")])
+	var previous := 0
+	for level in range(1, State.Progression.RELEASE_LEVEL + 1):
+		var percent := State.Progression.visit_percent(level, state.manager_level())
+		check.call(percent > previous, "Invitation fees rise at cafe level %d" % level)
+		previous = percent
+	check.call(State.Progression.visit_percent(1, 5) == 100 and State.Progression.visit_percent(3, 10) == 200,
+		"Early invitations count only expansions already completed")
+	var fees := {"photo": 10475, "birthday": 14504, "dessert": 12086, "fan": 9669, "show": 15309,
+		"play": 0, "table": 0, "market": 0}
+	for key in fees:
+		_offer(state, key)
+		check.call(state.events.front().reward == fees[key], "Late cafe base fee for " + key)
+		if key == "photo":
+			state.cats[0].odd_eyes = true
+			state.cats[0].coat_variant = "限定色"
+			check.call(Visits.quote(state, state.events.front(), [1]) == 16921,
+				"Two matching appearance traits count only once")
+	var party := _offer(state, "birthday")
+	var cash := state.coins
+	check.call(Visits.quote(state, state.events.front(), [1, 2]) == 24174
+		and Visits.finish(state, party, [1, 2]) and not Visits.finish(state, party, [1, 2])
+		and state.coins == cash + 24174, "A full late-game birthday pays both bonuses exactly once")
 	state.free()

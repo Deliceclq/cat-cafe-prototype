@@ -3,7 +3,9 @@ extends RefCounted
 ## Away progress stops at the next response. Only finished stories can repeat.
 
 const Progression = preload("res://scripts/progression.gd")
+const Dispatch = preload("res://scripts/dispatch.gd")
 const PHOTO_BASE := 35
+const OUTING_BASE := 60
 const NAMES := ["小夏", "阿梨", "小满", "青禾", "阿南", "林夕", "米粒", "小秋", "冬青", "小葵", "小茶", "七月"]
 const WAIT := [150, 180, 210, 210, 240, 240]
 const TITLES := ["第一次见面", "窗边合影", "指名回访", "街角的邀请", "给你的礼物", "第一张明信片"]
@@ -93,8 +95,9 @@ static func _send(store: Node, cat: Dictionary, online: float) -> void:
 	record.pending = true
 	store.cafe_operation.next_letter = online + 90
 	var reward := 0
-	if step == 1:
-		reward = roundi(PHOTO_BASE * Progression.visit_percent(store.cafe_level, store.manager_level()) / 100.0)
+	if step in [1, 3]:
+		var base := PHOTO_BASE if step == 1 else OUTING_BASE
+		reward = roundi(base * Progression.visit_percent(store.cafe_level, store.manager_level()) / 100.0)
 	store.queue_event("%s  ·  %s" % [cat.name, TITLES[step]], _letter(cat), reward,
 		{"kind": "regular", "cat_id": int(cat.id), "guest": record.name, "step": step})
 
@@ -149,6 +152,11 @@ static func outing_blocked(store: Node, cat: Dictionary) -> String:
 		return "街区散步已有队伍"
 	return store.dispatch_unavailable_reason(cat, STREET)
 
+static func outing_quote(store: Node, cat: Dictionary, item: Dictionary) -> String:
+	var job: Dictionary = store.dispatch_quote(cat, STREET)
+	job.reward += int(item.get("reward", 0))
+	return Dispatch.reward_text([job])
+
 static func resolve(store: Node, item: Dictionary, first: bool) -> bool:
 	var cat: Dictionary = store.get_cat(int(item.cat_id))
 	var record: Dictionary = cat.get("regular", {})
@@ -158,8 +166,11 @@ static func resolve(store: Node, item: Dictionary, first: bool) -> bool:
 	if step == 3 and first:
 		if not outing_blocked(store, cat).is_empty():
 			return false
-		if not store.start_dispatch(int(cat.id), STREET):
+		# Save the letter and the outgoing job together. The fee is locked
+		# when the letter arrives, the ordinary walk is priced at departure.
+		if not store._prepare_dispatch([int(cat.id)], STREET, Dispatch.DEFAULT_MINUTES):
 			return false
+		store.dispatches.back().reward += int(item.get("reward", 0))
 	var bond := 0
 	match step:
 		0:
