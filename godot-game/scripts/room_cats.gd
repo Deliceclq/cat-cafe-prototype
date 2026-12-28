@@ -5,18 +5,14 @@ const Roster = preload("res://scripts/cat_roster.gd")
 const Flat = preload("res://scripts/flat_ui.gd")
 const Cat = preload("res://scripts/cat_sprite.gd")
 const Guest = preload("res://scripts/guest_sprite.gd")
+const Customer = preload("res://scripts/cafe_customer.gd")
 const Paths = preload("res://scripts/room_paths.gd")
+const Layout = preload("res://scripts/cafe_layout.gd")
 const Perch = preload("res://scripts/perch.gd")
 const WebArt := preload("res://scripts/web_art.gd")
 const ICONS = preload("res://assets/ui/flat_hud/icons.png")
 const IconMap = preload("res://assets/ui/flat_hud/regions.gd")
 const CENTER := 1138.0
-const COUNTER := Vector2(1048, 480)
-const DOOR := Vector2(728, 1010)
-const SEATS := [Vector2(1260, 946), Vector2(1140, 635), Vector2(811, 922),
-	Vector2(1475, 875), Vector2(622, 692), Vector2(1634, 655)]
-const CAFE_SPOTS := [Vector2(1280, 933), Vector2(1025, 626), Vector2(1340, 790),
-	Vector2(827, 896), Vector2(1534, 828), Vector2(672, 935)]
 const HOME_SPOTS := [Vector2(1024, 712), Vector2(1218, 908), Vector2(972, 970),
 	Vector2(1290, 505), Vector2(852, 566), Vector2(1441, 786)]
 const REST := ["sit", "groom", "stretch", "look", "chase", "doze"]
@@ -29,6 +25,7 @@ var _visible_cats: Array[Dictionary] = []
 var _guests := {}
 var _pairs: Array[PackedVector2Array] = []
 var _coins: Array[Dictionary] = []
+var _door_open := 0.0
 var _time := 0.0
 var _rng := RandomNumberGenerator.new()
 var _join_visit := false
@@ -47,10 +44,10 @@ func _ready() -> void:
 	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_rng.randomize()
-	service.payment_received.connect(_payment)
 	visibility_changed.connect(func():
 		if not is_visible_in_tree():
 			_coins.clear()
+			_door_open = 0.0
 			_guests.clear()
 			_join_visit = true)
 
@@ -66,6 +63,7 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 		_pairs.clear()
 		_guests.clear()
 		_coins.clear()
+		_door_open = 0.0
 		_join_visit = true
 		if changed:
 			_visible_cats.clear()
@@ -81,15 +79,7 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 				_stop(cat)
 				cat.partner = -1
 	if room == "cafe" and _pairs.size() != service.seat_capacity():
-		var booked: Array[Vector2] = []
-		_pairs.clear()
-		for i in service.seat_capacity():
-			var preferred: Vector2 = SEATS[i] if i < SEATS.size() else Vector2(CENTER, 920)
-			var pair := _nav.pair_near(preferred, -1 if i < 2 or i % 2 == 0 else 1, booked)
-			if pair.is_empty():
-				pair = _nav.pair_near(preferred, -1, [])
-			booked.append_array(pair)
-			_pairs.append(pair)
+		_pairs = _nav.cafe_pairs(service.seat_capacity())
 	var previous := {}
 	for actor in _visible_cats:
 		previous[actor.id] = actor
@@ -102,7 +92,7 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 		var cat: Dictionary = previous.get(id, {})
 		if cat.is_empty():
 			var index := _visible_cats.size()
-			var spots := CAFE_SPOTS if room == "cafe" else HOME_SPOTS
+			var spots := Layout.REST if room == "cafe" else HOME_SPOTS
 			var start: Vector2 = spots[index] if index < spots.size() else Vector2(350 + 121 * index, 928)
 			# Most cats are already settled when the player enters either room.
 			var pose := "sit" if index % 4 == 2 else "doze"
@@ -229,7 +219,7 @@ func _new_actor(id: int, point: Vector2, action: String) -> Dictionary:
 func _vacant(preferred: Vector2) -> Vector2:
 	var result := _nav.nearest(preferred)
 	for tries in 16:
-		var occupied := false
+		var occupied := _room == "cafe" and Layout.reserved(Rect2(result - Vector2(15, 15), Vector2(30, 30)))
 		for other in _visible_cats:
 			if _near(other.goal, result) or _near(other.pos, result):
 				occupied = true
@@ -426,23 +416,91 @@ func _wander(cat: Dictionary, dt: float) -> void:
 		cat.turn += 1
 		_settle(cat)
 
-func _sync_guests(dt: float) -> void:
-	var active := {}
-	var wait := 0
+func _leave(guest: Dictionary, dt: float) -> void:
+	if guest.mode != "exit":
+		# Only the short crossing through the frame is outside the indoor grid.
+		# A cancelled visit may turn back while it is still on the threshold.
+		if guest.mode == "entrance":
+			_stop(guest)
+		else:
+			_target(guest, Layout.MAT, "exit")
+		guest.route.append(Layout.DOOR)
+		guest.route.append(Layout.OUTSIDE)
+		guest.goal = Layout.OUTSIDE
+		guest.mode = "exit"
+	_move(guest, dt, 242.0)
+
+func _checkout_speed(guest: Dictionary, customer: Dictionary) -> float:
+	# Service owns the bill and its timing. Allow for a longer walk in a
+	# decorated panorama without delaying the order or changing offline sales.
+	var distance := 0.0
+	var last: Vector2 = guest.pos
+	for point: Vector2 in guest.route:
+		distance += last.distance_to(point)
+		last = point
+	var remaining := 0.0
+	last = customer.position
+	if customer.state == "checkout":
+		for point: Vector2 in customer.path:
+			remaining += last.distance_to(point)
+			last = point
+	return maxf(240.0, distance / maxf(.5, remaining / Customer.WALK_SPEED))
+
+func _visible_visits() -> Dictionary:
+	# The service can settle multiple bills on the same tick. Finish the
+	# short payment gesture in the room before starting each exit. Never
+	# replay receipts for guests already leaving when we re-enter the cafe.
+	var visits := {}
 	for customer in service.customers:
-		var id := int(customer.id)
-		var state: String = customer.state
-		active[id] = true
+		visits[customer.id] = customer
+		if customer.state == "leaving" and customer.get("paid", false):
+			var guest: Dictionary = _guests.get(customer.id, {})
+			if not guest.is_empty() and guest.mode != "exit":
+				guest.bill = customer
+	for guest in _guests.values():
+		if not guest.has("bill"):
+			continue
+		visits[guest.id] = guest.bill
+		if guest.action == "pay" and guest.phase >= .35:
+			_coins.append({"start": _time, "pos": Layout.REGISTER, "amount": guest.bill.spend})
+			guest.erase("bill")
+	return visits
+
+func _sync_guests(dt: float) -> void:
+	var visits := _visible_visits()
+	var wait := 0
+	var till_wait := 0
+	var free_tills := Layout.TILL_PLACES.duplicate()
+	for id in visits:
+		var previous: Dictionary = _guests.get(id, {})
+		if previous.has("till") and (visits[id].state in ["checkout", "paying"] or previous.has("bill")):
+			free_tills.erase(previous.till)
+	for id in visits:
+		var customer: Dictionary = visits[id]
 		var guest: Dictionary = _guests.get(id, {})
+		var state: String = "paying" if guest.has("bill") else customer.state
 		var created := guest.is_empty()
 		if created:
-			guest = _new_actor(id, _nav.nearest(DOOR), "idle")
+			guest = _new_actor(id, Layout.MAT, "idle")
 			guest.kind = customer.type
 			guest.regular = str(customer.get("regular_name", ""))
+			if state == "entering":
+				guest.pos = Layout.OUTSIDE
+				guest.mode = "entrance"
+				guest.route = PackedVector2Array([Layout.DOOR, Layout.MAT])
+			elif state == "leaving" and customer.get("paid", false):
+				guest.pos = Layout.PAY_AT
 			_guests[id] = guest
-		var target := DOOR
+		guest.state = state
+		guest.cat_id = int(customer.cat_id)
+		if state == "leaving":
+			_leave(guest, dt)
+			continue
+		if guest.mode == "entrance" and _move(guest, dt, 192.0):
+			continue
+		var target := Layout.MAT
 		var action := "idle"
-		var speed := 179.0
+		var speed := 196.0
 		var mode := state
 		if int(customer.seat) >= 0:
 			var pair := _pairs[int(customer.seat)]
@@ -453,32 +511,54 @@ func _sync_guests(dt: float) -> void:
 				action = "drink"
 			if state == "watching" or state == "interacting":
 				speed = 260
-		elif state in ["entering", "waiting"]:
-			target = Vector2(910 - 136 * wait, 1030 - 121 * (wait % 2))
+		elif state == "waiting":
+			target = Layout.QUEUE[mini(wait, Layout.QUEUE.size() - 1)]
 			mode = "queue%d" % wait
 			wait += 1
 		elif state in ["checkout", "paying"]:
-			target = COUNTER
-			mode = "counter"
-			action = "pay" if state == "paying" else "idle"
-			speed = 254 if state == "checkout" else 355
-		elif state == "leaving":
-			speed = 242
+			# Two customers may finish together. Approach the same register
+			# from either side without switching places when one leaves.
+			if not guest.has("till") and not free_tills.is_empty():
+				guest.till = free_tills.pop_front()
+			if guest.has("till"):
+				target = guest.till
+				mode = "counter"
+				action = "pay" if state == "paying" else "idle"
+			else:
+				target = Layout.checkout_wait(till_wait)
+				mode = "till_wait%d" % till_wait
+				till_wait += 1
+				speed = 240.0
+		var new_route: bool = guest.mode != mode
 		_target(guest, target, mode)
 		if created and _join_visit and state != "entering":
 			guest.pos = guest.goal
 			guest.route = PackedVector2Array()
+		if mode == "counter" and not guest.route.is_empty():
+			if new_route:
+				guest.counter_speed = _checkout_speed(guest, customer)
+			speed = guest.counter_speed
 		if not _move(guest, dt, speed):
 			if int(customer.seat) >= 0:
 				guest.facing = signf(guest.cat_spot.x - guest.pos.x)
+			elif state in ["checkout", "paying"]:
+				guest.facing = signf(Layout.REGISTER.x - guest.pos.x)
 			# A petting pose continues across frames until the pair separates.
 			if state != "interacting" or guest.action != "pet":
 				_pose(guest, action, dt)
-		guest.state = state
-		guest.cat_id = int(customer.cat_id)
+	var opening := false
 	for key in _guests.keys():
-		if not active.has(key):
-			_guests.erase(key)
+		var guest: Dictionary = _guests[key]
+		if not visits.has(key):
+			# Finish the last few visual steps even if the shorter simulation
+			# route has ended. This actor can never take a seat or pay again.
+			if guest.mode != "exit" or guest.route.is_empty():
+				_guests.erase(key)
+				continue
+			_leave(guest, dt)
+		if guest.mode in ["entrance", "exit"] and not guest.route.is_empty() and guest.pos.distance_to(Layout.DOOR) < 109.0:
+			opening = true
+	_door_open = move_toward(_door_open, 1.0 if opening else 0.0, dt * 4.0)
 
 func _visit(cat: Dictionary, dt: float) -> bool:
 	var actor: Dictionary = service.cat_actors.get(cat.id, {})
@@ -535,20 +615,18 @@ func advance(dt: float) -> void:
 		_coins.pop_front()
 	queue_redraw()
 
-func _payment(amount: int, _tip: int, _point: Vector2) -> void:
-	if is_visible_in_tree() and _room == "cafe":
-		var origin := _nav.nearest(COUNTER)
-		for guest in _guests.values():
-			if guest.state == "paying":
-				origin = guest.pos
-				break
-		_coins.append({"start": _time, "pos": origin, "amount": amount})
-
 func _draw() -> void:
+	if _room == "cafe":
+		Layout.draw_door(self, _door_open)
+		var amount := "0" if _coins.is_empty() else str(_coins[-1].amount)
+		draw_string(Flat.font(), Layout.DISPLAY + Vector2(-23, 6), amount,
+			HORIZONTAL_ALIGNMENT_CENTER, 46, 18, Color("d8ffad"))
 	var queue: Array[Dictionary] = []
 	for item in _items:
 		queue.append({"depth": item.footprint.end.y, "object": item})
 	for guest in _guests.values():
+		if guest.mode == "exit" and guest.route.is_empty():
+			continue
 		queue.append({"depth": guest.pos.y + 1.0, "object": guest})
 	for cat in _visible_cats:
 		# Height above the floor must not put the cat behind its support.
@@ -585,17 +663,21 @@ func _draw() -> void:
 				draw_texture_rect_region(ICONS, Rect2(center - Vector2.ONE * r, Vector2.ONE * r * 2),
 					IconMap.region("love"))
 		else:
-			Guest.paint(self, pos, obj.kind, obj.action, obj.facing, obj.phase, zoom)
+			var opacity := 1.0
+			if obj.mode == "entrance" or (obj.mode == "exit" and obj.route.size() == 1):
+				opacity = smoothstep(Layout.OUTSIDE.y, Layout.DOOR.y, pos.y)
+			Guest.paint(self, pos, obj.kind, obj.action, obj.facing, obj.phase, zoom, opacity)
 	for guest in _guests.values():
 		if not guest.regular.is_empty() and guest.state in ["seating", "watching", "interacting", "consuming"]:
 			var anchor: Vector2 = guest.pos - Vector2(64, 240 * _zoom_at(guest.pos))
 			draw_style_box(_regular_badge, Rect2(anchor, Vector2(128, 38)))
 			draw_string(Flat.font(), anchor + Vector2(0, 27), "常客 " + guest.regular,
 				HORIZONTAL_ALIGNMENT_CENTER, 128, 22, Color("7b4636"))
-	for reward in _coins:
+	for i in _coins.size():
+		var reward := _coins[i]
 		var age: float = _time - reward.start
 		var tint := Color(1, 1, 1, clampf((1.65 - age) * 2, 0, 1))
-		var origin: Vector2 = reward.pos - Vector2(52, 222 + age * 32)
+		var origin: Vector2 = reward.pos - Vector2(55, 32 + age * 37 + (_coins.size() - i - 1) * 42)
 		draw_texture_rect_region(ICONS, Rect2(origin, Vector2(44,44)), IconMap.region("coin"), tint)
 		var value := "+%d" % reward.amount
 		var baseline := origin + Vector2(44, 33)

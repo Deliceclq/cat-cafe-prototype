@@ -975,6 +975,11 @@ func _recovery_and_ui() -> void:
 	var start_clock: float = service.clock
 	var first_guest := -1.0
 	var met_cat := false
+	var entered := false
+	var at_till := false
+	var receipt := false
+	var exited := false
+	const Layout = preload("res://scripts/cafe_layout.gd")
 	for frame in 600:
 		await get_tree().process_frame
 		if service.customers.is_empty():
@@ -986,6 +991,18 @@ func _recovery_and_ui() -> void:
 		var cat: Dictionary = room._visible_cats[0]
 		if first_guest < 0 and cat.id == 2:
 			first_guest = service.clock - start_clock
+		if not entered and visitor.mode == "entrance" and visitor.pos.y >= Layout.DOOR.y and room._door_open > .9:
+			entered = true
+			await _capture("cafe-enter.png")
+		if not at_till and visitor.action == "pay":
+			at_till = visitor.pos == Layout.PAY_AT and visitor.facing > 0
+			await _capture("cafe-checkout.png")
+		if not receipt and guest.paid and not room._coins.is_empty():
+			receipt = room._coins[0].pos == Layout.REGISTER and room._coins[0].amount == guest.spend
+			await _capture("cafe-receipt.png")
+		if not exited and visitor.mode == "exit" and visitor.pos.distance_to(Layout.DOOR) < 40 and room._door_open > .9:
+			exited = true
+			await _capture("cafe-exit.png")
 		if not met_cat and guest.state == "interacting" and cat.action == "pet" and visitor.action == "pet":
 			met_cat = true
 			var offset: Vector2 = cat.pos - visitor.pos
@@ -995,6 +1012,8 @@ func _recovery_and_ui() -> void:
 		if not service.completed.is_empty():
 			break
 	check(first_guest >= 0 and first_guest <= 2.0, "the normal scene loop displays both cat and guest within two seconds")
+	check(entered and exited, "the first guest crosses the open door in both directions")
+	check(at_till and receipt, "the guest faces the register to pay and the exact receipt appears over the till")
 	check(met_cat and state.cafe_pending > pending and not service.completed.is_empty(), "the recovered shop completes an interaction, payment and departure in the normal scene loop")
 	print("RECOVERY first_guest_seconds=", first_guest, " served=", service.daily.served, " pending_gain=", state.cafe_pending - pending)
 	var restored := State.new()

@@ -27,6 +27,8 @@ const WIDTH := {
 const NO_POINTER := -2
 const MOUSE_POINTER := -1
 const WebArt := preload("res://scripts/web_art.gd")
+const Layout = preload("res://scripts/cafe_layout.gd")
+const Paths = preload("res://scripts/room_paths.gd")
 
 var _room := ""
 var _saved: Dictionary = {}
@@ -40,6 +42,7 @@ var _selected := ""
 var _pointer := NO_POINTER
 var _grab_offset := Vector2.ZERO
 var _candidate := Vector2i.ZERO
+var adjusted := false
 
 # Keep existing saves intact: the first table is "coffee_table", then
 # "coffee_table#2", "coffee_table#3", ... . Only their positions are unique.
@@ -65,6 +68,7 @@ func setup(scene: String, placements: Dictionary) -> void:
 	_selected = ""
 	_pointer = NO_POINTER
 	_draft = {}
+	adjusted = false
 	var files = JavaScriptBridge.get_interface("catFurniture") if scene == "house" and OS.has_feature("web") else null
 	for key: String in ROOMS.get(scene, []):
 		var path := "res://assets/ui/room_furniture/%s.png" % key
@@ -75,6 +79,7 @@ func setup(scene: String, placements: Dictionary) -> void:
 				_update_mask(key)
 		if files != null and _textures.has(key) and not _upgrading.has(key):
 			_upgrade_furniture(key, str(files[key]))
+	var displaced := {}
 	for key in placements:
 		if not key is String or not _valid_instance(key):
 			continue
@@ -86,6 +91,20 @@ func setup(scene: String, placements: Dictionary) -> void:
 		var cell := Vector2i(int(raw[0]), int(raw[1]))
 		if _fits(key, cell):
 			_draft[key] = [cell.x, cell.y]
+		elif _room == "cafe":
+			displaced[key] = cell
+	# Place undisturbed items first. Only the preview changes until Save;
+	# anything without a free location remains in the player's inventory.
+	for key: String in displaced:
+		var nearby := _best_cell(key, _base_rect(key, displaced[key]).get_center())
+		if nearby.x >= 0:
+			_draft[key] = [nearby.x, nearby.y]
+		adjusted = true
+	if _room == "cafe":
+		# Reserve room for future expansions as well as today's seats.
+		while not _draft.is_empty() and not service_accessible():
+			_draft.erase(_draft.keys()[-1])
+			adjusted = true
 	_saved = _draft.duplicate(true)
 	queue_redraw()
 
@@ -143,17 +162,8 @@ func select_item(kind: String) -> void:
 
 func _place_new(key: String) -> void:
 	var center := get_global_transform_with_canvas().affine_inverse() * get_viewport_rect().get_center()
-	var best_score := INF
-	var best := Vector2i.ZERO
-	for y in ROWS:
-		for x in COLS:
-			var cell := Vector2i(x, y)
-			if _fits(key, cell):
-				var score := _placement_score(key, cell, center)
-				if score < best_score:
-					best_score = score
-					best = cell
-	if best_score == INF:
+	var best := _best_cell(key, center, true)
+	if best.x < 0:
 		hint.emit("没有足够的空位，请先收起其他家具")
 		return
 	_draft[key] = [best.x, best.y]
@@ -161,6 +171,29 @@ func _place_new(key: String) -> void:
 	placement_changed.emit(_kind(key))
 	focus_requested.emit(_base_rect(key, best).get_center())
 	queue_redraw()
+
+func _best_cell(key: String, center: Vector2, suggest := false) -> Vector2i:
+	var best_score := INF
+	var best := Vector2i(-1, -1)
+	for y in ROWS:
+		for x in COLS:
+			var cell := Vector2i(x, y)
+			if _fits(key, cell):
+				var score := _placement_score(key, cell, center)
+				if suggest and _room == "cafe":
+					var area := _base_rect(key, cell)
+					match _kind(key):
+						"plant":
+							score += mini(x, COLS - 1 - x) * 40000.0
+						"coffee_table":
+							var proximity := INF
+							for seat: Vector2 in Layout.SEATS:
+								proximity = minf(proximity, area.get_center().distance_squared_to(seat - Vector2(0, 138)))
+							score += proximity
+				if score < best_score:
+					best_score = score
+					best = cell
+	return best
 
 func remove_selected() -> void:
 	if not _editing or active_drag():
@@ -176,6 +209,7 @@ func remove_selected() -> void:
 func finish_edit(save: bool) -> Dictionary:
 	if save and _editing:
 		_saved = _draft.duplicate(true)
+		adjusted = false
 	_draft = _saved.duplicate(true)
 	_editing = false
 	_selected = ""
@@ -187,6 +221,24 @@ func finish_edit(save: bool) -> Dictionary:
 func active_drag() -> bool:
 	return _pointer != NO_POINTER
 
+func _feet(key: String, cell: Vector2i) -> Rect2:
+	var base := _base_rect(key, cell)
+	var size_on_floor := base.size * FURNITURE_SCALE
+	return Rect2(Vector2(base.get_center().x - size_on_floor.x * .5, base.end.y - size_on_floor.y), size_on_floor)
+
+func service_accessible() -> bool:
+	if _room != "cafe":
+		return true
+	var obstacles: Array[Rect2] = []
+	for key: String in _draft:
+		var cell := _cell(key)
+		if not _fits(key, cell):
+			return false
+		obstacles.append(_feet(key, cell))
+	var paths := Paths.new()
+	paths.setup(_room, obstacles)
+	return paths.service_accessible() and paths.cafe_pairs(Layout.SEATS.size()).size() == Layout.SEATS.size()
+
 func furnishings() -> Array[Dictionary]:
 	# The sprite, preview and collision base share a bottom-centre anchor.
 	var items: Array[Dictionary] = []
@@ -194,10 +246,8 @@ func furnishings() -> Array[Dictionary]:
 		var kind := _kind(key)
 		if _textures.has(kind):
 			var cell := Vector2i(_saved[key][0], _saved[key][1])
-			var base := _base_rect(key, cell)
-			var feet := base.size * FURNITURE_SCALE
 			items.append({"key": key, "kind": kind, "texture": _textures[kind], "rect": _sprite_rect(key, cell),
-				"footprint": Rect2(Vector2(base.get_center().x - feet.x * .5, base.end.y - feet.y), feet)})
+				"footprint": _feet(key, cell)})
 	return items
 
 func _cell(key: String) -> Vector2i:
@@ -241,6 +291,14 @@ func _fits(key: String, cell: Vector2i) -> bool:
 		return false
 	if not _floor_cell(Vector2i(footprint.end.x - 1, cell.y)):
 		return false
+	if _room == "cafe":
+		if Layout.reserved(_feet(key, cell)):
+			return false
+		# Existing freestanding window benches may stay where the player
+		# put them. New ones follow the back or sloping side walls.
+		if _kind(key) == "window" and cell.y > 3 and cell.x > 3 and footprint.end.x < COLS - 3:
+			if _editing and _saved.get(key, []) != [cell.x, cell.y]:
+				return false
 	for other: String in _draft:
 		if other != key and footprint.intersects(Rect2i(_cell(other), FOOTPRINT[_kind(other)])):
 			return false
@@ -260,12 +318,22 @@ func _draw() -> void:
 	# Outside the editor the room sorts furniture, guests and cats together.
 	if not _editing:
 		return
+	if _room == "cafe":
+		Layout.draw_door(self, 0.0)
 	for y in ROWS:
 		for x in COLS:
 			if _floor_cell(Vector2i(x, y)):
 				var tile := Rect2(ORIGIN + Vector2(x, y) * CELL, CELL).grow(-2)
 				draw_rect(tile, Color("fff3d52d"))
 				draw_rect(tile, Color("fffbe2ab"), false, 2)
+	if _room == "cafe":
+		for zone: Rect2 in Layout.RESERVED:
+			draw_rect(zone, Color("a8603028"))
+			draw_rect(zone, Color("fff1c2bc"), false, 2)
+		for point: Vector2 in Layout.QUEUE:
+			draw_arc(point, 24, 0, TAU, 24, Color("fff8dd"), 3, true)
+		for i in range(1, Layout.WALKWAY.size()):
+			draw_dashed_line(Layout.WALKWAY[i-1], Layout.WALKWAY[i], Color("fffae1"), 5, 14)
 	var invalid := not _selected.is_empty() and not _fits(_selected, _cell(_selected))
 	var tint := Color("df4c41") if invalid else Color("409e53")
 	if not _selected.is_empty():
@@ -332,6 +400,10 @@ func _pointer_button(id: int, point: Vector2, pressed: bool, canceled: bool) -> 
 			_move_candidate(point)
 			if _fits(_selected, _candidate):
 				_draft[_selected] = [_candidate.x, _candidate.y]
+			elif _room == "cafe" and Layout.reserved(_feet(_selected, _candidate)):
+				hint.emit("请留出入口、等位区和收银通道")
+			elif _room == "cafe" and _kind(_selected) == "window":
+				hint.emit("请把窗台放在后方或两侧的空位")
 			else:
 				hint.emit("这里放不下，已移回原位")
 		_pointer = NO_POINTER

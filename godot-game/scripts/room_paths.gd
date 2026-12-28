@@ -2,6 +2,7 @@ extends RefCounted
 ## Walkable foot positions in the 2275.56 x 1280 room panoramas.
 ## Rebuild only when the room or saved furniture changes.
 
+const Layout = preload("res://scripts/cafe_layout.gd")
 const WIDTH := 2275.556
 const STEP := 20.0
 const ORIGIN := Vector2(140, 310)
@@ -14,12 +15,17 @@ var _grid := AStarGrid2D.new()
 var _floor_y := 320.0
 var _obstacles: Array[AABB] = []
 var _floor := PackedVector2Array()
+var _cafe := false
 
 func setup(room: String, footprints: Array[Rect2]) -> void:
-	_floor_y = 464.0 if room == "cafe" else 320.0
+	_cafe = room == "cafe"
+	_floor_y = 360.0 if _cafe else 320.0
 	_obstacles.clear()
+	var areas: Array[Rect2] = footprints.duplicate()
+	if _cafe:
+		areas.append_array(Layout.FIXTURES)
 	var pad := Vector2(46, 13) * ACTOR_SCALE
-	for area in footprints:
+	for area: Rect2 in areas:
 		# Expand by half a scaled actor footprint. AABB provides a segment
 		# test for shortcuts, even when a corner lies between grid points.
 		var box := area.grow_individual(pad.x, pad.y, pad.x, pad.y).grow(0.1)
@@ -31,7 +37,7 @@ func setup(room: String, footprints: Array[Rect2]) -> void:
 	_grid.diagonal_mode = AStarGrid2D.DIAGONAL_MODE_ONLY_IF_NO_OBSTACLES
 	_grid.update()
 	# A row of furniture against a wall can enclose an unreachable pocket.
-	# Keep the largest connected floor for both spawns and destinations.
+	# Use the entrance's connected floor in the cafe, the largest in the house.
 	var open := {}
 	for y in REGION.size.y:
 		for x in REGION.size.x:
@@ -51,7 +57,10 @@ func setup(room: String, footprints: Array[Rect2]) -> void:
 				if open.erase(next):
 					group.append(next)
 			index += 1
-		if group.size() > largest.size():
+		if _cafe and group.has(_cell(Layout.DOOR)):
+			largest = group
+			break
+		if not _cafe and group.size() > largest.size():
 			largest = group
 	_floor.clear()
 	for cell in largest:
@@ -102,6 +111,25 @@ func _anchor(point: Vector2) -> Vector2:
 func clear_at(point: Vector2) -> bool:
 	return _on_floor(point) and not _floor.is_empty() and _straight(point, _anchor(point))
 
+func service_accessible() -> bool:
+	# clear_at only accepts points on the component containing the door.
+	for point: Vector2 in [Layout.DOOR, Layout.MAT, Layout.PAY_AT, Layout.PAY_RIGHT] + Layout.QUEUE:
+		if not clear_at(point):
+			return false
+	return _straight(Layout.DOOR, Layout.MAT)
+
+func cafe_pairs(count: int) -> Array[PackedVector2Array]:
+	var booked: Array[Vector2] = []
+	var pairs: Array[PackedVector2Array] = []
+	for index in count:
+		var preferred: Vector2 = Layout.SEATS[index % Layout.SEATS.size()]
+		var pair := pair_near(preferred, -1 if index < 2 or index % 2 == 0 else 1, booked)
+		if pair.is_empty():
+			break
+		booked.append_array(pair)
+		pairs.append(pair)
+	return pairs
+
 func nearest(point: Vector2) -> Vector2:
 	var anchor := _anchor(point)
 	return point if _on_floor(point) and _straight(point, anchor) else anchor
@@ -145,6 +173,8 @@ func pair_near(preferred: Vector2, facing: float, taken: Array[Vector2]) -> Pack
 		if d >= distance or not clear_at(guest):
 			continue
 		for cat: Vector2 in [guest + offset, guest - offset]:
+			if _cafe and Layout.reserved(Rect2(guest, cat - guest).abs().grow(8)):
+				continue
 			if clear_at(cat) and _straight(guest, cat) and _separated(guest, cat, taken):
 				best = PackedVector2Array([guest, cat])
 				if d == 0:

@@ -1,5 +1,6 @@
 extends RefCounted
 
+const WALK_SPEED := 110.0
 const TYPES := {
 	"regular": {"label": "普通客人", "patience": 35.0, "stay": 9.0, "price": 1.0, "tip": .12, "color": "#93b9ad"},
 	"cat_lover": {"label": "爱猫客人", "patience": 45.0, "stay": 12.0, "price": 1.05, "tip": .22, "color": "#d4a0ae"},
@@ -28,7 +29,7 @@ static func change(customer: Dictionary, state: String, timer: float = 0.0) -> v
 	var history: Array = customer["history"]
 	history.append(state)
 
-static func move(customer: Dictionary, delta: float, speed: float = 110.0) -> bool:
+static func move(customer: Dictionary, delta: float, speed: float = WALK_SPEED) -> bool:
 	var route: Array = customer["path"]
 	var remaining := speed * delta
 	while not route.is_empty() and remaining > 0.0:

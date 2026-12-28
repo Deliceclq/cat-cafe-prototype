@@ -726,7 +726,10 @@ func begin_decor() -> void:
 		top_hud.text(action, "", Rect2(0, 136, 218, 38), 22).name = "Count"
 		_update_tray_count(key)
 		index += 1
-	show_notice("点选家具后拖动，绿色格子可以摆放")
+	if editor.adjusted:
+		show_notice("已为通道调整家具，确认后可保存布局")
+	else:
+		show_notice("虚线是客人通道，请留空" if scene_mode == "cafe" else "点选家具后拖动，绿色格子可以摆放")
 
 func _update_tray_count(key: String) -> void:
 	var label := _tools.get_node("Tray/%s/Count" % key) as Label
@@ -738,6 +741,9 @@ func _update_tray_count(key: String) -> void:
 
 func _end_decor(save: bool) -> void:
 	if editor.active_drag():
+		return
+	if save and not editor.service_accessible():
+		show_notice("请为入口、收银台和客座留出通道")
 		return
 	var layout := editor.finish_edit(save)
 	var before := GameState.manager_xp()
