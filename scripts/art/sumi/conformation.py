@@ -512,20 +512,27 @@ def init(index):
     add(v,f,7,None)
     faces=np.concatenate(tris)
     source=np.concatenate(rest)
-    def frame(i, idle=0.):
-        body,offset,angles,az,el,rise,theta,sway=pose(i,*meshes[0].T)
+    def frame(i, idle=0):
+        # The room's stationary cat uses the same planted-paw rig as the
+        # large portrait. Only its projection and resting gaze differ.
+        room_stance=i==56
+        body,offset,angles,az,el,rise,theta,sway=pose(28 if room_stance else i,*meshes[0].T)
         hx,dy,dz=offset
         if i in (5,6) and hz<-.2: dz+=.12
-        if i==28: angles=(-4,tilt,turn)
-        if idle:
-            # Standing portrait: weight stays over the same four paws.
-            # Lift the rib cage and turn the head just a few degrees.
-            assert i==28
-            breath=.013*idle
+        if i==28 or room_stance:
+            if room_stance:
+                az,el=-48,17
+            # One seamless eight-sample cycle. All channels return to the
+            # neutral pose together, but the head leads the rib cage and
+            # the tail describes its own arc instead of rocking in unison.
+            phase=tau*idle/8
+            s,c=sin(phase),1-cos(phase)
+            gaze=.82*s+.18*c
+            breath=.012*s+.007*c
             body[:,2]+=breath*smooth(.49,1.2,body[:,2])
-            hx-=.018*idle
+            hx-=.017*gaze
             dz+=breath
-            angles=(-4-.6*idle,tilt-2.2*idle,turn-4*idle)
+            angles=(-4-.6*c,tilt-1.6*s+.5*c,turn-3.4*gaze-(7 if room_stance else 0))
         cap=meshes[1]@rotation(angles).T+np.array([hx,-.85+hy+dy,1.83+hz+dz],dtype='f')
         vertices=[body,cap]
         if long:
@@ -538,9 +545,9 @@ def init(index):
         if idle:
             # A small bend that increases toward the plume, leaving
             # the point of attachment on the lower back fixed.
-            curve[:,0]-=.163*idle*u**2
-            curve[:,1]-=.05*idle*u**2
-            curve[:,2]-=.046*abs(idle)*u**2
+            curve[:,0]-=(.135*s-.047*c)*u**2
+            curve[:,1]-=(.039*s+.036*c)*u**2
+            curve[:,2]-=.029*c*u**2
         if i in (5,6): curve[:,1]-=.235*u
         if 50<=i<=55: curve[:,2]-=u*[.081,.16,.35,.65,.41,.13][i-50]
         vertices.append(tube_mesh(curve))

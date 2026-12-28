@@ -3,6 +3,7 @@ import argparse
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 import os
+import re
 
 os.environ['OPENBLAS_NUM_THREADS']='1'
 import numpy as np
@@ -14,11 +15,13 @@ from pelt import paint
 
 DEST=Path(__file__).resolve().parents[3]/'godot-game/assets/ui/cat_roster'
 FRAMES=[*range(23),*range(29,56),*range(23,28)]
+ROOM_STILL=56
+SLOTS=len(FRAMES)+9
 
 
 def renderer(index):
     frame,faces,source=conformation.init(index)
-    def render(i,idle=0.,blink=False):
+    def render(i,idle=0,blink=False):
         p=frame(i,idle)
         if i==28:
             size=(384,384)
@@ -48,34 +51,64 @@ def renderer(index):
     return render
 
 
+def room_sheet(index,folder,render,previous=None):
+    atlas=Image.new('RGBA',(1760,1936))
+    placements=[]
+    # --extend-poses can reuse the original 55 slots exactly. The mirrored
+    # eye bank starts at a new slot, so copy both directions individually.
+    if previous is not None:
+        with Image.open(folder/'poses'/f'pose-{index}.png') as old:
+            assert old.size==(1760,1648) and old.mode=='RGBA'
+            atlas.paste(old.crop((0,0,1760,720)),(0,0))
+            atlas.paste(old.crop((0,720,1760,1440)),(0,864))
+            for slot in range(110):
+                x,y=slot%31*56,1440+slot//31*40
+                j=slot if slot<55 else slot+9
+                atlas.paste(old.crop((x,y,x+56,y+40)),(j%31*56,1728+j//31*40))
+        placements.extend(previous)
+    for slot in range(len(placements),SLOTS):
+        if slot<len(FRAMES):
+            base,rare,eyes,origin=render(FRAMES[slot])
+        else:
+            step=slot-len(FRAMES)
+            base,rare,eyes,origin=render(ROOM_STILL,idle=step%8,blink=step==8)
+            assert len(eyes)==(0 if step==8 else 2)
+            # The tips of the long-haired breeds' bibs reach below y=120.
+            # Check the ground-contact strip clear of the moving chest.
+            contact=base.crop((0,126,160,144)).tobytes()
+            if step==0:
+                paws=contact
+            assert contact==paws, (index,step,'moving feet')
+        x,y=slot%11*160,slot//11*144
+        atlas.paste(base,(x,y))
+        atlas.paste(rare,(x,y+864))
+        for flip,layer in enumerate(eyes):
+            j=slot+SLOTS*flip
+            atlas.paste(layer,(j%31*56,1728+j//31*40))
+        placements.append(origin)
+    atlas.save(folder/'poses'/f'pose-{index}.png',compress_level=7)
+    return placements
+
+
 def bake(args):
-    index,folder,preview=args
+    index,folder,preview,previous=args
     render=renderer(index)
     portrait=render(28)
     if preview:
         portrait[0].save(folder/f'{index}.png')
         return
-    atlas=Image.new('RGBA',(1760,1648))
-    placements=[]
-    for slot,i in enumerate(FRAMES):
-        base,rare,eyes,origin=render(i)
-        x,y=slot%11*160,slot//11*144
-        atlas.paste(base,(x,y))
-        atlas.paste(rare,(x,y+720))
-        for flip,layer in enumerate(eyes):
-            j=slot+55*flip
-            atlas.paste(layer,(j%31*56,1440+j//31*40))
-        placements.append(origin)
-    atlas.save(folder/'poses'/f'pose-{index}.png',compress_level=7)
+    placements=room_sheet(index,folder,render,previous)
     return portrait,placements
 
 
-def write(folder,items):
+def write(folder,items,extend=False):
     portraits=[]; poses=[]
     for index,(portrait,offsets) in enumerate(items):
         base,rare,eyes,pos=portrait
         portraits.append(pos)
         poses.append(offsets)
+        if extend:
+            continue
         if index%15==0:
             sheet=Image.new('RGBA',(1920,2688))
         x=index%5;y=index%15//5
@@ -97,6 +130,7 @@ if __name__=='__main__':
     parser.add_argument('--out',type=Path,default=DEST)
     parser.add_argument('--jobs',type=int,default=8)
     parser.add_argument('--portraits',action='store_true',help='Generate preview PNGs only')
+    parser.add_argument('--extend-poses',action='store_true',help='Extend existing 55-slot room sheets in place')
     parser.add_argument('--ids',type=int,nargs='+',help='Sample only, without updating combined sheets')
     args=parser.parse_args()
     if (args.portraits or args.ids) and args.out.resolve()==DEST:
@@ -105,10 +139,19 @@ if __name__=='__main__':
         (args.out/name).mkdir(exist_ok=True,parents=True)
     raster._native()
     ids=args.ids or range(150)
+    previous=[None]*150
+    if args.extend_poses:
+        if args.ids or args.portraits:
+            parser.error('Extension requires all 150 motion sheets')
+        source=(args.out/'placement.gd').read_text(encoding='utf8').split('const POSE_EYES := [')[1]
+        pairs=[(int(x),int(y)) for x,y in re.findall(r'Vector2\((-?\d+), (-?\d+)\)',source)]
+        if len(pairs)!=150*55:
+            parser.error('Expected 55-slot placement.gd')
+        previous=[pairs[i:i+55] for i in range(0,len(pairs),55)]
     with ProcessPoolExecutor(args.jobs) as pool:
-        work=pool.map(bake,((idx,args.out,args.portraits) for idx in ids))
+        work=pool.map(bake,((idx,args.out,args.portraits,previous[idx]) for idx in ids))
         if not args.ids and not args.portraits:
-            write(args.out,work)
+            write(args.out,work,args.extend_poses)
         else:
             list(work)
     print('Finished',len(ids),'cats',flush=True)

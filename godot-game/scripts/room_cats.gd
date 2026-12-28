@@ -33,6 +33,11 @@ var _time := 0.0
 var _rng := RandomNumberGenerator.new()
 var _join_visit := false
 var _motion_sheets: Dictionary[int, Texture2D] = {}
+# Only keep compressed WebPs when switching rooms. A decoded texture is
+# roughly 13 MB, so retaining both rooms' textures would penalize phones.
+const RECENT_BYTES_LIMIT := 4 * 1024 * 1024
+var _recent_motion: Dictionary[int, PackedByteArray] = {}
+var _recent_bytes := 0
 var _motion_requests := {}
 var _motion_attempts := {}
 var _motion_retry_at := {}
@@ -89,6 +94,7 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 	for actor in _visible_cats:
 		previous[actor.id] = actor
 	_visible_cats.clear()
+	var greeting := previous.is_empty()
 	for data in GameState.cats:
 		if bool(data.at_cafe) != (room == "cafe") or data.get("treatment", false):
 			continue
@@ -100,10 +106,13 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 			var start: Vector2 = spots[index] if index < spots.size() else Vector2(350 + 121 * index, 928)
 			# Most cats are already settled when the player enters either room.
 			var pose := "sit" if index % 4 == 2 else "doze"
+			if greeting and not data.sick:
+				pose = "standing"
+				greeting = false
 			cat = _new_actor(id, _vacant(start), pose)
 			cat.rest_pool = []
 			cat.resting = pose
-			cat.pose_left = _rng.randf_range(7.0, 22.0)
+			cat.pose_left = _rng.randf_range(4.0, 6.0) if pose == "standing" else _rng.randf_range(7.0, 22.0)
 			cat.pause = 19.0 + fmod(index * 13.0, 38.0) + _rng.randf_range(0.0, 6.0)
 			cat.turn = id * 2
 			cat.partner = -1
@@ -147,13 +156,18 @@ func _sync_motion() -> void:
 			continue
 		if Cat.motion_files == null:
 			_motion_sheets[page] = Cat.local_sheet(page)
+		elif _recent_motion.has(page):
+			var data := _recent_motion[page]
+			_recent_motion.erase(page)
+			_recent_bytes -= data.size()
+			if not _accept_motion(page, HTTPRequest.RESULT_SUCCESS, 200, data):
+				_request_motion(page)
 		else:
 			_request_motion(page)
 	for cat in _visible_cats:
 		cat.waiting = not _motion_sheets.has(cat.coat)
-		# Immediately show the matching embedded thumbnail, including
-		# breeding traits. Do not download a separate HD portrait here.
-		cat.preview = Roster.portrait_id(cat.coat, cat.rare, cat.eyes, false) if cat.waiting else null
+		# Reuse the sharp roster portrait until the heavier room page arrives.
+		cat.preview = Roster.portrait_id(cat.coat, cat.rare, cat.eyes, true) if cat.waiting else null
 
 # refresh() runs once per second as well as on roster changes. Retry only
 # sheets still needed in this room, with at most three attempts per visit.
@@ -180,10 +194,7 @@ func _on_motion(result: int, code: int, _headers: PackedStringArray, bytes: Pack
 		return
 	request.queue_free()
 	_motion_requests.erase(page)
-	var image := WebArt.decode(result, code, bytes, [Cat.PAGE_SIZE])
-	if image:
-		# The exported WebP is the imported texture with alpha edges already fixed.
-		_motion_sheets[page] = ImageTexture.create_from_image(image)
+	if _accept_motion(page, result, code, bytes):
 		for cat in _visible_cats:
 			if cat.coat == page:
 				cat.waiting = false
@@ -191,6 +202,25 @@ func _on_motion(result: int, code: int, _headers: PackedStringArray, bytes: Pack
 		queue_redraw()
 	else:
 		_motion_retry_at[page] = _time + (2.0 if _motion_attempts.get(page, 0) <= 1 else 8.0)
+
+func _accept_motion(page: int, result: int, code: int, bytes: PackedByteArray) -> bool:
+	var image := WebArt.decode(result, code, bytes, [Cat.PAGE_SIZE])
+	if not image:
+		return false
+	_motion_sheets[page] = ImageTexture.create_from_image(image)
+	# The exported WebP is already validated, lossless and alpha-corrected.
+	if bytes.size() > RECENT_BYTES_LIMIT:
+		return true
+	if _recent_motion.has(page):
+		_recent_bytes -= _recent_motion[page].size()
+		_recent_motion.erase(page)
+	while _recent_bytes + bytes.size() > RECENT_BYTES_LIMIT:
+		var oldest: int = _recent_motion.keys()[0]
+		_recent_bytes -= _recent_motion[oldest].size()
+		_recent_motion.erase(oldest)
+	_recent_motion[page] = bytes
+	_recent_bytes += bytes.size()
+	return true
 
 func _new_actor(id: int, point: Vector2, action: String) -> Dictionary:
 	return {"id": id, "pos": point, "goal": point, "route": PackedVector2Array(),
@@ -291,13 +321,17 @@ func _settle(cat: Dictionary, after_visit := false) -> void:
 		cat.pause = maxf(cat.pause, _rng.randf_range(3.0, 5.0))
 	else:
 		cat.pause = _rng.randf_range(33.0, 68.0)
-	cat.resting = "sit"
-	cat.pose_left = _rng.randf_range(.6, 1.2) if after_visit else _rng.randf_range(1.6, 3.5)
+	# Pause on all fours after walking or landing. A cat being petted is
+	# already seated and should not get up just because a guest leaves.
+	cat.resting = "standing" if cat.action == "walk" else "sit"
+	cat.pose_left = _rng.randf_range(.6, 1.2) if after_visit and cat.resting == "sit" else _rng.randf_range(2.0, 3.5)
 
 func _rest_in_place(cat: Dictionary, dt: float) -> void:
 	cat.pose_left -= dt
 	if cat.pose_left <= 0.0:
-		if cat.resting == "doze" and cat.pause > 5.0:
+		if cat.resting == "standing":
+			cat.resting = "sit"
+		elif cat.resting == "doze" and cat.pause > 5.0:
 			cat.resting = _next_rest(cat)
 		else:
 			cat.resting = "doze"
@@ -465,10 +499,12 @@ func _visit(cat: Dictionary, dt: float) -> bool:
 		if _join_visit and guest.state == "interacting":
 			cat.pos = cat.goal
 			cat.route = PackedVector2Array()
+			# The guest and cat are already together on returning to the cafe.
+			_pose(cat, "pet", 0.0)
 	var speed := 159.0 if guest.state == "watching" else 227.0
 	if not _move(cat, dt, speed):
 		var together: bool = guest.state == "interacting" and guest.route.is_empty() and cat.pos.distance_to(guest.pos) < 108
-		Cat.rest(cat, "pet" if together else "sit", dt, signf(guest.goal.x - cat.pos.x))
+		Cat.rest(cat, "pet" if together else "standing", dt, signf(guest.goal.x - cat.pos.x))
 		if cat.action == "pet":
 			guest.facing = -cat.facing
 			_pose(guest, "pet", dt)

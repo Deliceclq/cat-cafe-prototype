@@ -298,15 +298,16 @@ func _on_panorama(result: int, code: int, _headers: PackedStringArray, bytes: Pa
 		return
 	var action := _pending_action
 	_pending_action = ""
-	_pending_room = ""
 	_enter.text = "进入猫咖"
 	_enter.disabled = false
 	if _panoramas.has(mode):
 		_go_to_room(mode, action)
-	elif logged_in:
-		show_notice("猫舍未加载，请再次点击")
 	else:
-		_enter.text = "重新进入"
+		_cancel_room_switch()
+		if logged_in:
+			show_notice("猫舍未加载，请再次点击")
+		else:
+			_enter.text = "重新进入"
 
 func open_house_action(key: String) -> void:
 	if not _can_open(key):
@@ -326,7 +327,11 @@ func _go_to_room(mode: String, action := "") -> void:
 			_enter.text = "加载中…"
 			_enter.disabled = true
 		_fetch_panorama(mode)
+		if mode == "house":
+			house_actions.prepare_market_art()
 		return
+	if mode == "house" and _pending_room != mode and not _room_urls.is_empty():
+		house_actions.prepare_market_art()
 	logged_in = true
 	switch_scene(mode)
 	if action.is_empty():

@@ -18,8 +18,9 @@ var rare_offset := RARE_OFFSET
 func _init(texture: AtlasTexture, id: int, coat_color: Color, eye_layer: int, frame := -1) -> void:
 	base = texture
 	rare = coat_color
-	var single_row := base.atlas.get_height() == 896
-	if single_row:
+	# Both rows of the idle sheet pack base, coat and eyes together.
+	var packed := frame >= 0 or base.atlas.get_height() == 896
+	if packed:
 		rare_offset = Vector2(0, 384)
 	if eye_layer < 0:
 		return
@@ -27,7 +28,7 @@ func _init(texture: AtlasTexture, id: int, coat_color: Color, eye_layer: int, fr
 	if origin.x < 0:
 		return # Blink. Neither iris should be painted over closed eyelids.
 	eye_area = Rect2(origin, EYE_SIZE)
-	if single_row:
+	if packed:
 		eye_region = Rect2(base.region.position + Vector2(0, 768), EYE_SIZE)
 	else:
 		var cell := base.region.position / PORTRAIT_SIZE

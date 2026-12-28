@@ -764,6 +764,14 @@ func _check_motion_pages() -> void:
 	room._on_motion(HTTPRequest.RESULT_SUCCESS, 200, [], image.save_webp_to_buffer(), 149, request)
 	_check(not kitten.waiting and kitten.preview == null and room._motion_sheets.keys() == [149],
 		"Receipt of the correct page replaces the temporary portrait")
+	room._visible_cats.clear()
+	room._sync_motion()
+	_check(room._motion_sheets.is_empty() and room._recent_bytes > 0
+		and room._recent_bytes <= room.RECENT_BYTES_LIMIT, "Only compressed bytes remain after leaving a Web room")
+	room._visible_cats.append(kitten)
+	room._sync_motion()
+	_check(room._motion_sheets.has(149) and room._motion_requests.is_empty() and not kitten.waiting,
+		"Return to a visited room in the first frame with no enlarged thumbnail or repeat download")
 	Cat.motion_files = saved
 	room.free()
 
@@ -771,7 +779,7 @@ func _check_motion_pages() -> void:
 func _cat_stride() -> void:
 	const Cat = preload("res://scripts/cat_sprite.gd")
 	const Roster = preload("res://scripts/cat_roster.gd")
-	_check(Cat.EYE_ORIGINS.size() == 150 and Cat.POSE_COUNT == 55, "Each breed and quality has a complete pose set")
+	_check(Cat.EYE_ORIGINS.size() == 150 and Cat.POSE_COUNT == 64, "Each breed and quality has a complete pose set")
 	var page_bounds := Rect2(Vector2.ZERO, Vector2(Cat.PAGE_SIZE))
 	var colour_bounds := Rect2(Vector2.ZERO, Cat.RARE_OFFSET + Vector2(Cat.PAGE_SIZE.x, 0))
 	var eye_bounds := Rect2(Cat.EYE_OFFSET, Vector2(Cat.PAGE_SIZE) - Cat.EYE_OFFSET)
@@ -793,6 +801,8 @@ func _cat_stride() -> void:
 					valid = false
 			_check(valid and offsets[0].x >= 0 and offsets[5].x < 0 and offsets[6].x < 0,
 				"Eyes follow the face and disappear while napping on page " + key)
+			_check(valid and offsets.slice(55, 63).all(func(pos): return pos.x >= 0) and offsets[63] == Vector2(-1, -1),
+				"Only the standing blink skips the eye overlay on page " + key)
 	for frame in Cat.POSE_COUNT:
 		var region := Cat.pose_region(frame)
 		var mask := Rect2(region.position + Cat.RARE_OFFSET, Cat.CELL)
@@ -805,6 +815,9 @@ func _cat_stride() -> void:
 		_check(Cat.slot_for("jump", (f + .5) / 6.0) == 44 + f, "Jump frame fits the pose page")
 	for k in 8:
 		_check(Cat.slot_for("walk", (k + .5) / 8.0) == 15 + k, "All eight stride poses on the same page")
+		_check(Cat.slot_for("standing", (k + .5) / 8.0) == 55 + k, "Standing uses eight dedicated frames")
+	_check(Cat.slot_for("standing", 3.06) == 63 and Cat.slot_for("standing", 3.16) == 56
+		and Cat.slot_for("standing", 4.06) == 55, "Blink replaces one neutral frame without delaying the next pose")
 	for k in 5:
 		_check(Cat.slot_for("stand", (k + .5) * Cat.TURN_TIME) == 50 + k, "Transition follows the last jump")
 	var unique := {}
@@ -861,6 +874,18 @@ func _cat_stride() -> void:
 	Cat.rest(cat, "pet", .1)
 	_check(cat.action == "pet" and is_equal_approx(cat.phase, .02) and cat.pos == stopped,
 		"Start petting in place with just the remaining time after the interrupted rise")
+	Cat.rest(cat, "standing", Cat.STAND_TIME + .05)
+	_check(cat.action == "standing" and is_equal_approx(cat.phase, .05), "Rise from a seated pose before standing still")
+	cat.route = PackedVector2Array([stopped + Vector2.RIGHT * 90])
+	view._move(cat, .1, 90)
+	_check(cat.action == "walk" and cat.pos.is_equal_approx(stopped + Vector2.RIGHT * 9),
+		"Walk immediately from a standing pose without a second rise")
+	view._stop(cat)
+	Cat.rest(cat, "standing", .05)
+	_check(cat.action == "standing" and is_equal_approx(cat.phase, .05), "Stop on all fours without sitting first")
+	Cat.rest(cat, "sit", .035)
+	_check(cat.action == "stand" and Cat.slot_for(cat.action, cat.phase) == 54,
+		"Use the same five-frame transition to sit down from a standing pause")
 
 
 func _living_rooms() -> void:
@@ -956,6 +981,7 @@ func _living_rooms() -> void:
 
 func _quiet_room(room: String) -> void:
 	# Isolate idle movement from guest assignments and furniture approaches.
+	const Cat = preload("res://scripts/cat_sprite.gd")
 	const IDS := [1, 2, 3, 4, 5, 6]
 	const STEPS := 1800
 	var view = main.room_cats
@@ -981,15 +1007,27 @@ func _quiet_room(room: String) -> void:
 	var dozing_at := {}
 	var stirred := {}
 	var settled_again := false
+	var greeting: Dictionary = view._visible_cats[0]
+	var initial_phase: float = greeting.phase
+	var initial_pos: Vector2 = greeting.pos
+	var standing_frames := {}
+	var stopped_upright := false
 	for step in STEPS:
 		if step % 10 == 0:
 			view.refresh(room, main.editor.furnishings())
 		view.advance(.1)
+		if step < 20:
+			_check(greeting.action == "standing" and greeting.pos == initial_pos
+				and is_equal_approx(greeting.phase, initial_phase + .1 * (step + 1)),
+				"Keep the greeting cat in place and preserve its animation through HUD refreshes in " + room)
+			standing_frames[Cat.slot_for(greeting.action, greeting.phase)] = true
 		var moving := 0
 		for cat in view._visible_cats:
 			if cat.action == "walk":
 				moving += 1
 				walkers[cat.id] = true
+			elif cat.action == "standing" and walkers.has(cat.id):
+				stopped_upright = true
 			if dozing_at.has(cat.id) and dozing_at[cat.id] != cat.pos:
 				dozing_at.erase(cat.id)
 				stirred.erase(cat.id)
@@ -1004,6 +1042,8 @@ func _quiet_room(room: String) -> void:
 		walks += moving
 		peak = maxi(peak, moving)
 	var samples := STEPS * IDS.size()
+	_check(standing_frames.size() == 8 and stopped_upright,
+		"Show all eight standing frames on entry and stand again after walking in " + room)
 	_check(naps >= samples * .6 and walks < samples * .2,
 		"Idle cats spend most of their time lying down and occasionally walk in " + room)
 	_check(walkers.size() == IDS.size(), "Each cat eventually gets up to change spots in " + room)

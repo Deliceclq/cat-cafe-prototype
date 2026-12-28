@@ -642,18 +642,26 @@ func _draw_row(row: Button, cat: Dictionary, current: bool, state: Array) -> voi
 		_icon(row, "bowl" if hungry else state[0], 109, 44, 31)
 
 func _draw_selected(cat: Dictionary, states: Array, wish: Dictionary) -> void:
-	_clear(_portrait_art)
 	_clear(_stats)
 	var viewing := _profile.visible
 	var two_rows: bool = cat.get("traits", []).size() > 3
 	var art := Rect2(7, 32, 418, 418)
 	if not viewing and two_rows:
 		art = Rect2(26, 27, 380, 380)
-	_stand(_portrait_art, cat, art)
-	_icon(_portrait_art, "shine", 50, 94, 39)
-	if wish.is_empty():
+	# A wallet update, feeding and opening the record must not restart the loop.
+	var appearance_key := [cat.id, coat_for(cat), variant_for(cat), eye_layer_for(cat)]
+	if _portrait_art.get_meta("appearance", []) != appearance_key:
+		_clear(_portrait_art)
+		_stand(_portrait_art, cat, art)
+		_icon(_portrait_art, "shine", 50, 94, 39)
 		_icon(_portrait_art, "heart_note", 385, 61, 116).name = "HeartNote"
+		_portrait_art.set_meta("appearance", appearance_key)
 	else:
+		var standing := _portrait_art.get_node("StandingCat") as Portrait
+		standing.position = art.position
+		standing.size = art.size
+	_portrait_art.get_node("HeartNote").visible = wish.is_empty()
+	if not wish.is_empty():
 		var x := 480 if viewing else 485
 		var y := (226 if viewing else 155) - CONTENT_Y
 		_plate(_stats, Rect2(x, y, 180, 78), "ffeadf", 25)

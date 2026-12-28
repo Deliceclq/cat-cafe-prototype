@@ -319,6 +319,22 @@ func _send(line: int, selected: Array, preview: String, minutes: int) -> void:
 func market_free() -> bool:
 	return GameState.market_free()
 
+func _stray_for(today: String) -> Dictionary:
+	if GameState.tasks.get("stray_day", "") == today:
+		return {}
+	var breeds := GameState.unlocked_breeds()
+	var pick := posmod(today.hash(), breeds.size())
+	return _rescue_cat([RESCUE_NAMES[pick % RESCUE_NAMES.size()], breeds[pick]])
+
+func prepare_market_art() -> void:
+	if not OS.has_feature("web") or not GameState.unlocked("market"):
+		return
+	for offer in GameState.upcoming_market():
+		Roster.Portrait.prepare(int(Roster.coat_for(offer)))
+	var stray := _stray_for(Time.get_date_string_from_system())
+	if not stray.is_empty():
+		Roster.Portrait.prepare(int(Roster.coat_for(stray)))
+
 func _market(rescue := false) -> void:
 	GameState.ensure_market()
 	var free := market_free()
@@ -330,12 +346,8 @@ func _market(rescue := false) -> void:
 	var hud = _ui.top_hud
 	var tabs: Control = _ui.feature_tabs
 	var today := Time.get_date_string_from_system()
-	var can_rescue: bool = GameState.tasks.get("stray_day", "") != today
-	var stray := {}
-	if can_rescue:
-		var breeds := GameState.unlocked_breeds()
-		var pick := posmod(today.hash(), breeds.size())
-		stray = _rescue_cat([RESCUE_NAMES[pick % RESCUE_NAMES.size()], breeds[pick]])
+	var stray := _stray_for(today)
+	var can_rescue := not stray.is_empty()
 	hud.plate(tabs, Rect2(0, 0, 578, 70), Flat.SOFT, 35)
 	for i in 2:
 		var tab: Button = hud.button(tabs, "Featured" if i == 0 else "Rescue", Rect2(i * 289, 0, 289, 70), _market.bind(i == 1))

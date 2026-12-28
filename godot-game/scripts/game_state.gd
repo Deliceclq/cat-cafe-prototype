@@ -752,15 +752,21 @@ func market_free() -> bool:
 func market_unseen() -> bool:
 	return tasks.get("market_stock_day", tasks.get("market_day", "")) != Time.get_date_string_from_system()
 
+func upcoming_market() -> Array[Dictionary]:
+	# Preview the same deterministic batch without opening the market, changing
+	# a locked offer or marking the day's recommendation as seen.
+	var old_day: String = tasks.get("market_stock_day", tasks.get("market_day", ""))
+	if (old_day.is_empty() and market_cats.is_empty()) or (not old_day.is_empty() and market_unseen()):
+		return _stock_with_lock(true)
+	return market_cats
+
 func ensure_market() -> void:
 	var today := Time.get_date_string_from_system()
 	if tasks.get("market_stock_day", "") == today:
 		return
 	# Older saves only dated the first refresh. Preserve that day's stock,
 	# including an empty shelf, and never silently spend the free refresh.
-	var old_day: String = tasks.get("market_stock_day", tasks.get("market_day", ""))
-	if (old_day.is_empty() and market_cats.is_empty()) or (not old_day.is_empty() and old_day != today):
-		_restock_market(true)
+	market_cats = upcoming_market()
 	if market_free():
 		market_refreshes = 0
 	tasks.market_stock_day = today
@@ -783,18 +789,19 @@ func toggle_market_lock(offer: Dictionary) -> bool:
 	_save_now()
 	return true
 
-func _restock_market(daily: bool) -> void:
-	var held := market_lock()
-	market_cats = _market_batch(daily)
+func _stock_with_lock(daily: bool) -> Array[Dictionary]:
+	var held := market_lock().duplicate(true)
+	var batch := _market_batch(daily)
 	if not held.is_empty():
 		# Keep the featured listing and the top-quality slot available.
 		var original := MARKET_NAMES.find(held.name)
 		var slot := clampi(original, 1, MARKET_NAMES.size() - 2)
 		if original >= 0 and original != slot:
-			market_cats[original].name = MARKET_NAMES[slot]
+			batch[original].name = MARKET_NAMES[slot]
 		if daily and held.get("highlight", "") == "今日推荐":
 			held.highlight = ""
-		market_cats[slot] = held
+		batch[slot] = held
+	return batch
 
 func refresh_market(free_refresh: bool = false) -> bool:
 	ensure_market()
@@ -808,7 +815,7 @@ func refresh_market(free_refresh: bool = false) -> bool:
 			return false
 		coins -= cost
 		market_refreshes += 1
-	_restock_market(false)
+	market_cats = _stock_with_lock(false)
 	_save_now()
 	return true
 

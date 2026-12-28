@@ -105,9 +105,10 @@ func _has_coat(container: Control, breed: String, rank := 1) -> bool:
 
 func _check_portraits() -> void:
 	var portrait := Roster.Portrait
-	_check(portrait.pose_at(0.0) == -1 and portrait.pose_at(0.7) == 0 and portrait.pose_at(1.0) == 1
-		and portrait.pose_at(2.2) == 2 and portrait.pose_at(3.35) == 3 and portrait.pose_at(4.65) == -1,
-		"Standing animation sways, blinks once, then returns to the original stance")
+	for tick in 32:
+		var slot := 7 if tick == 24 else tick % 8 - 1
+		_check(portrait.pose_at(tick / 8.0) == slot and portrait.pose_at((tick + .999) / 8.0) == slot,
+			"Every pose lasts 125ms with one blink in four seconds at tick %d" % tick)
 	for breed in GameState.BREEDS:
 		for rank in range(1, 6):
 			var cat := {"breed": breed, "quality": GameState.quality_name(rank)}
@@ -115,7 +116,7 @@ func _check_portraits() -> void:
 			_check(_matches_portrait(still, breed, rank), "Portrait for %s %s" % [breed, cat.quality])
 			var coat := int(Roster.coat_for(cat))
 			_check(ResourceLoader.exists("res://assets/ui/cat_roster/idle/idle-%d.png" % coat)
-				and CatVariant.IDLE_EYES[coat].size() == 4 and CatVariant.IDLE_EYES[coat][3] == Vector2(-1, -1),
+				and CatVariant.IDLE_EYES[coat].size() == 8 and CatVariant.IDLE_EYES[coat][7] == Vector2(-1, -1),
 				"Matching standing poses with closed eyelids for coat %d" % coat)
 			for value in [rank, float(rank), str(rank)]:
 				_check(Roster.coat_for({"breed": breed, "quality": value}) == Roster.coat_for(cat),
@@ -133,13 +134,19 @@ func _check_portraits() -> void:
 	var standing := Roster.Portrait.new()
 	add_child(standing)
 	standing.setup(149, special.rare, 0)
-	standing._process(1.0)
+	standing._process(.25)
 	var turned := standing.texture as CatVariant
 	_check(turned != null and turned.eye_region == Rect2(384, 768, 192, 128)
 		and turned.eye_area.position == CatVariant.IDLE_EYES[149][1] and turned.rare_offset == Vector2(0, 384)
 		and turned.rare == special.rare, "Idle portrait keeps both breeding layers aligned when turning")
-	standing._process(2.35)
+	standing._process(.5)
+	turned = standing.texture as CatVariant
+	_check(turned.base.region == Rect2(384, 896, 384, 384) and turned.eye_region == Rect2(384, 1664, 192, 128)
+		and turned.eye_area.position == CatVariant.IDLE_EYES[149][5], "Row two has its own coat and eye offsets")
+	standing._process(2.25)
 	_check((standing.texture as CatVariant).eye_region == Rect2(), "Blink hides even mismatched irises")
+	standing._process(1.0)
+	_check(standing.texture == standing.neutral, "Loop returns to the sharp neutral portrait")
 	standing.queue_free()
 
 
@@ -406,6 +413,7 @@ func _run() -> void:
 	await _swipe(window_center, Vector2(110, 0))
 	await _swipe(window_center, Vector2(25, -95))
 	_check(not profile.visible and _has_coat(portrait, "橘猫"), "Vertical drags are neither taps nor horizontal swipes")
+	var kept_portrait := portrait.find_child("StandingCat", true, false)
 	await _swipe(Vector2(205, 947), Vector2(34, 0))
 	_check(GameState.food_stock == 2 and _has_coat(portrait, "橘猫"), "A short drag across the feed button neither feeds nor switches cats")
 	if not await _press(roster.find_child("FeedCat", true, false), "Feed directly from the window"):
@@ -422,6 +430,8 @@ func _run() -> void:
 	if not _check(is_instance_valid(profile) and profile.is_visible_in_tree(), "Display the cat profile"):
 		return
 	_check(_has_coat(profile, "橘猫"), "Keep the orange cat in its profile")
+	_check(is_instance_valid(kept_portrait) and profile.find_child("StandingCat", true, false) == kept_portrait,
+		"Feeding, playing and opening the record preserve the running portrait clock")
 	_check(profile.find_child("StandingCat", true, false) is Roster.Portrait
 		and profile.find_child("Tier", true, false).text == "%d阶" % selected.tier
 		and profile.find_child("Quality", true, false).text == selected.quality,

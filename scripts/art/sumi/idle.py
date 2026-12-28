@@ -1,4 +1,4 @@
-"""Bake four extra standing portrait poses per coat. Run beside bake.py."""
+"""Bake seven standing poses and a blink per coat. Run beside bake.py."""
 import argparse
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
@@ -13,21 +13,22 @@ DESTINATION = DEST / 'idle'
 def bake_idle(args):
     index, folder = args
     render = renderer(index)
-    sheet = Image.new('RGBA', (1536, 896))
+    sheet = Image.new('RGBA', (1536, 1792))
     offsets = []
     contact = (0, 327, 384, 384)
     paws = render(28)[0].crop(contact).tobytes()
-    # The unchanged full-resolution portrait supplies the neutral pose.
-    for slot, sway in enumerate((.50, 1., -.64, 0.)):
-        base, rare, eyes, origin = render(28, idle=sway, blink=slot == 3)
+    # Frame zero is the existing neutral portrait. Frame eight occupies
+    # its place on blinking cycles without moving the rest of the body.
+    for slot in range(8):
+        base, rare, eyes, origin = render(28, idle=(slot + 1) % 8, blink=slot == 7)
         assert base.crop(contact).tobytes() == paws, (index, slot, 'moving feet')
-        x = 384 * slot
-        sheet.paste(base, (x, 0))
-        sheet.paste(rare, (x, 384))
+        x, y = 384 * (slot % 4), 896 * (slot // 4)
+        sheet.paste(base, (x, y))
+        sheet.paste(rare, (x, y + 384))
         if eyes:
             assert 0 <= origin[0] <= 384 - 192 and 0 <= origin[1] <= 384 - 128
-            sheet.paste(eyes[0], (x, 768))
-        assert (origin == (-1, -1)) == (slot == 3)
+            sheet.paste(eyes[0], (x, y + 768))
+        assert (origin == (-1, -1)) == (slot == 7)
         offsets.append(origin)
     sheet.save(folder / f'idle-{index}.png', compress_level=7)
     return offsets

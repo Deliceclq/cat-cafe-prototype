@@ -1,20 +1,22 @@
 extends TextureRect
 ## A standing portrait is independent of the cat's activity in either room.
-## All five poses were rendered with the same camera and paw positions.
+## All eight poses were rendered with the same camera and paw positions.
 const VariantArt := preload("res://scripts/cat_variant.gd")
 const WebArt := preload("res://scripts/web_art.gd")
+const Cycle := preload("res://scripts/standing_cycle.gd")
+const Flat := preload("res://scripts/flat_ui.gd")
 const PAGE_SIZE := Vector2i(1920, 2688)
 const SINGLE_SIZE := Vector2i(384, 896)
-const MOTION_SIZE := Vector2i(1536, 896)
+const MOTION_SIZE := Vector2i(1536, 1792)
 const STILL := -1
-const TIMING := [0.62, 0.82, 1.25, 1.46, 2.11, 2.44, 3.28, 3.42, 4.65]
-const POSES := [STILL, 0, 1, 0, STILL, 2, STILL, 3, STILL]
+const MOTION_CACHE := 4
 static var _sheets: Dictionary[int, Texture2D] = {}
 static var _portraits: Dictionary[int, Texture2D] = {}
 static var _motions: Dictionary[int, Texture2D] = {}
 static var _loading := {}
 static var _retry_at := {}
 static var _files
+static var _pending_art: Image
 
 var coat: int
 var neutral: Texture2D
@@ -56,9 +58,13 @@ static func _fetch(key: String, id: int, target: ImageTexture = null) -> void:
 			target.set_image(image)
 			_store(_portraits, id, target, 16)
 		else:
-			_store(_motions, id, ImageTexture.create_from_image(image), 8)
+			_store(_motions, id, ImageTexture.create_from_image(image), MOTION_CACHE)
 		_retry_at.erase(key)
 	else:
+		if target:
+			# A failed request must not strand the card on a loading symbol.
+			target.set_image(_thumbnail(id))
+			target.set_size_override(SINGLE_SIZE)
 		_retry_at[key] = Time.get_ticks_msec() + 30000
 	_loading.erase(key)
 
@@ -77,8 +83,23 @@ static func _single(id: int) -> Texture2D:
 		var starter: Image = load(path).get_image()
 		starter.generate_mipmaps()
 		return _store(_portraits, id, ImageTexture.create_from_image(starter), 16)
-	# Repack only the selected thumbnail, including the two breeding layers.
-	# Its reference stays valid in existing controls when the full art arrives.
+	# Keep a crisp, compact paw while the very first download is in flight.
+	# The same ImageTexture is upgraded in place in every open view. The
+	# lower two layers stay empty until the actual coat and eyes are ready.
+	if not _pending_art:
+		var paw := Flat.icon("paw").get_image()
+		paw.convert(Image.FORMAT_RGBA8)
+		_pending_art = Image.create_empty(192, 448, false, Image.FORMAT_RGBA8)
+		paw.resize(64, 64, Image.INTERPOLATE_LANCZOS)
+		_pending_art.blit_rect(paw, Rect2i(0, 0, 64, 64), Vector2i(64, 64))
+		_pending_art.generate_mipmaps()
+	var texture := ImageTexture.create_from_image(_pending_art)
+	texture.set_size_override(SINGLE_SIZE)
+	_store(_portraits, id, texture, 16)
+	_fetch(key, id, texture)
+	return texture
+
+static func _thumbnail(id: int) -> Image:
 	var source := _page(id / 15).get_image()
 	var cell := Vector2i(id % 5, id / 5 % 3)
 	var small := Image.create_empty(64, 150, false, Image.FORMAT_RGBA8)
@@ -87,16 +108,12 @@ static func _single(id: int) -> Texture2D:
 		small.blit_rect(source, Rect2i(start, Vector2i(64, 64)), Vector2i(0, layer * 64))
 	var eyes_at := Vector2i(cell.x * 32, 384 + roundi(cell.y * 128.0 / 6.0))
 	small.blit_rect(source, Rect2i(eyes_at, Vector2i(32, 21)), Vector2i(0, 128))
-	var texture := ImageTexture.create_from_image(small)
-	texture.set_size_override(SINGLE_SIZE)
-	_store(_portraits, id, texture, 16)
-	_fetch(key, id, texture)
-	return texture
+	return small
 
-static func _region(sheet: Texture2D, cell: Vector2, id: int, rare: Color, eyes: int, frame := STILL) -> Texture2D:
+static func _region(sheet: Texture2D, position: Vector2, id: int, rare: Color, eyes: int, frame := STILL) -> Texture2D:
 	var atlas := AtlasTexture.new()
 	atlas.atlas = sheet
-	atlas.region = Rect2(cell * VariantArt.PORTRAIT_SIZE, VariantArt.PORTRAIT_SIZE)
+	atlas.region = Rect2(position, VariantArt.PORTRAIT_SIZE)
 	atlas.filter_clip = true
 	if rare.a == 0 and eyes < 0:
 		return atlas
@@ -105,14 +122,16 @@ static func _region(sheet: Texture2D, cell: Vector2, id: int, rare: Color, eyes:
 static func portrait(id: int, rare: Color, eyes: int, hd: bool) -> Texture2D:
 	if hd and _files != null and _files["p%d" % id] is String:
 		return _region(_single(id), Vector2.ZERO, id, rare, eyes)
-	return _region(_page(id / 15), Vector2(id % 5, id / 5 % 3), id, rare, eyes)
+	var position := Vector2(id % 5, id / 5 % 3) * VariantArt.PORTRAIT_SIZE
+	return _region(_page(id / 15), position, id, rare, eyes)
 
 static func prepare(id: int) -> void:
 	if _files != null and _files["p%d" % id] is String:
 		_single(id)
 
 static func pose_at(seconds: float) -> int:
-	return POSES[TIMING.bsearch(fposmod(seconds, TIMING[-1]))]
+	# The full-resolution initial portrait supplies frame 0.
+	return Cycle.frame_at(seconds) - 1
 
 func setup(id: int, rare: Color, eyes: int, avatar := false) -> void:
 	coat = id
@@ -130,22 +149,25 @@ func _process(delta: float) -> void:
 	if not is_visible_in_tree():
 		return
 	if _avatar and not get_global_rect().intersects(get_viewport_rect()):
+		if not _frames.is_empty():
+			texture = neutral
+			_frames.clear()
+			_time = 0.0
 		return
-	_time += delta
-	var key := "i%d" % coat
+	_time = fposmod(_time + delta, Cycle.PERIOD)
 	if _frames.is_empty():
+		var key := "i%d" % coat
 		# Let rapid swipes pass without fetching motion sheets for skipped cats.
-		if _time < (0.55 if _avatar else 0.12):
-			return
 		if not _motions.has(coat):
 			if _files != null:
-				if not _loading.has(key) and _files[key] is String:
+				if _time >= (0.55 if _avatar else 0.12) and not _loading.has(key) and _files[key] is String:
 					_fetch(key, coat)
 				return
-			_store(_motions, coat, load("res://assets/ui/cat_roster/idle/idle-%d.png" % coat), 8)
+			_store(_motions, coat, load("res://assets/ui/cat_roster/idle/idle-%d.png" % coat), MOTION_CACHE)
 		var sheet := _motions[coat]
-		for slot in 4:
-			_frames.append(_region(sheet, Vector2(slot, 0), coat, _rare, _eyes, slot))
+		for slot in Cycle.FRAMES:
+			var origin := Vector2((slot % 4) * SINGLE_SIZE.x, (slot / 4) * SINGLE_SIZE.y)
+			_frames.append(_region(sheet, origin, coat, _rare, _eyes, slot))
 	var frame := pose_at(_time + (coat * 0.67 if _avatar else 0.0))
 	# Never swap an already-sharp pose back to a still-downloading thumbnail.
 	var still_key := "p%d" % coat

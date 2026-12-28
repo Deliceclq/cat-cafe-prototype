@@ -5,7 +5,11 @@ static func run(check: Callable) -> void:
 	var store := State.new()
 	store.house_level = 10
 	store.coins = 5500
+	var initial := store.upcoming_market()
+	check.call(initial.size() == 6 and store.market_unseen() and store.market_free()
+		and store.market_cats.is_empty(), "Preparing market portraits never claims or opens the daily market")
 	store.ensure_market()
+	check.call(initial == store.market_cats, "The predicted art matches every actual daily listing")
 	var first := store.market_cats[0]
 	var preview := store.market_preview(first)
 	var spread := float(State.CafeEconomy.ATTRACT_VARIANCE[first.tier])
@@ -30,7 +34,11 @@ static func run(check: Callable) -> void:
 	store.tasks.market_day = "2000-01-01"
 	store.coins = first.price
 	check.call(not store.buy_market_cat(store.market_cats.find(first)), "Stale detail cannot buy after midnight")
+	var tomorrow := store.upcoming_market()
+	check.call(tomorrow.size() == 6 and store.market_unseen() and store.market_refreshes == 10
+		and store.market_lock().highlight == "今日推荐", "Preparing tomorrow's portraits never modifies a locked offer")
 	store.ensure_market()
+	check.call(tomorrow == store.market_cats, "The actual overnight batch has the predicted portraits")
 	first.highlight = ""
 	check.call(store.market_lock() == first and store.market_free() and store.market_cats.size() == 6
 		and store.market_refreshes == 0 and store.market_cats.filter(func(c): return c.highlight == "今日推荐").size() == 1
