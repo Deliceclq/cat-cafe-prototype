@@ -34,6 +34,22 @@ static func _initial_roll(cat: Dictionary) -> float:
 		return clampf(float(cat.get("attraction_roll", 1.0)), 0.8, 1.2)
 	return 1.0
 
+static func initial_attraction(cat: Dictionary) -> float:
+	if cat.is_empty():
+		return 0.0
+	return float(ATTRACT.get(cat.get("quality", "普通"), 10)) * _initial_roll(cat)
+
+static func potential(cat: Dictionary) -> float:
+	# The quality multiplier cancels when measuring a position within a tier.
+	var spread := float(ATTRACT_VARIANCE[_tier(cat)])
+	return clampf(inverse_lerp(1.0 - spread, 1.0 + spread, _initial_roll(cat)), 0.0, 1.0)
+
+static func appearance_bonus(cat: Dictionary) -> int:
+	var coat: bool = cat.get("coat_variant", "") != ""
+	if cat.get("odd_eyes", false):
+		return 25 if coat else 12
+	return 8 if coat else 0
+
 static func attraction_range(cat: Dictionary) -> Array[float]:
 	if cat.is_empty():
 		return [0.0, 0.0]
@@ -130,7 +146,7 @@ static func bond_fee(cat: Dictionary) -> int:
 static func attraction(cat: Dictionary, extra_levels: int = 0) -> float:
 	if cat.is_empty():
 		return 0.0
-	var base := float(ATTRACT.get(cat.get("quality", "普通"), 10)) * _initial_roll(cat)
+	var base := initial_attraction(cat)
 	var upgrades := clampi(level(cat) + extra_levels, 1, MAX_LEVEL) - 1
 	var boost := 100 + _tier_bonus(cat) + 4 * upgrades
 	if int(cat.get("bond", 0)) >= 80:
@@ -139,7 +155,8 @@ static func attraction(cat: Dictionary, extra_levels: int = 0) -> float:
 	boost += _trait_total(cat, _trait_list(cat))
 	var health := 0.8 if int(cat.get("health", 100)) < 50 else 1.0
 	# The flat part keeps training valuable for cats with a low starting score.
-	return snappedf((base * boost / 100.0 + 2 * upgrades) * health, 0.01)
+	var appearance := 1.0 + appearance_bonus(cat) / 100.0
+	return snappedf((base * boost / 100.0 + 2 * upgrades) * health * appearance, 0.01)
 
 static func attraction_text(cat: Dictionary, extra_levels: int = 0) -> String:
 	return String.num(attraction(cat, extra_levels), 2).trim_suffix(".0")

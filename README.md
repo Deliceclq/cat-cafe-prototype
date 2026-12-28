@@ -386,3 +386,5 @@ node --test tests/cafe-scene.test.cjs tests/cafe-layout.test.cjs
 ## 开发协作
 
 两人并行开发时，请按 [MODULE_BOUNDARIES.md](MODULE_BOUNDARIES.md) 使用猫咖、猫舍和公共层边界。文档列出了目录建议、公共状态契约、跨模块事件、代码所有权和合并规则。当前原型仍是单文件入口，迁移期间由集成人维护 `index.html`、`README.md` 和发布版本，猫咖与猫舍开发者只在各自目录工作。
+
+本轮 Godot 优化已补充在岗猫繁育预览、猫篮对比换猫、按猫舍等级平滑的派遣收益，以及按真实繁育时长计算的领养奖励，详见 CHANGELOG.md。

@@ -544,6 +544,18 @@ func _reminders() -> void:
 	await _action("取消本次繁育")
 	_check(GameState.breeding.is_empty() and not buttons.breed.get_node("Hint").visible,
 		"Cancel breeding and clear the countdown")
+	var shifts := GameState.cafe_slots.duplicate()
+	var host: Button = options.get_node("Parent2")
+	_check(not host.disabled and "在岗" in host.text, "A working cat can be selected for breeding")
+	await _tap(host)
+	await _action("奶糖")
+	_check(options.find_child("ShiftWarning", true, false) != null and GameState.cafe_slots == shifts
+		and "上半区" in options.find_child("PotentialForecast", true, false).text,
+		"Preview the shift impact and inherited potential before changing the roster")
+	await _action("确认繁育")
+	_check(not GameState.get_cat(2).at_cafe and GameState.get_cat(2).breeding, "Confirmation frees the host's slot")
+	await _action("取消本次繁育")
+	_check(GameState.cafe_slots == shifts and GameState.get_cat(2).at_cafe, "Cancelling automatically brings the host back")
 	await _close()
 	var previous_xp := GameState.manager_xp()
 	GameState.manager.xp = GameState.Manager.threshold(60)
@@ -1871,6 +1883,18 @@ func _basket_at_capacity() -> void:
 	_check(GameState.basket_ready() and actions.get_node("KeepKitten").disabled
 		and buttons.breed.get_node("Hint").text == "待安置" and not GameState.start_breeding(1, 2),
 		"Unplaced kitten remains visible and blocks a duplicate litter")
+	var previous_coins := GameState.coins
+	await _tap(actions.find_child("KittenCompareButton", true, false))
+	await _tap(actions.get_node("KittenCompareList/CompareCat1"))
+	_check(actions.has_node("KittenComparison") and not actions.get_node("KittenSwapButton").disabled,
+		"A full house can compare the kitten with the selected resident")
+	await _tap(actions.get_node("KittenSwapButton"))
+	_check(actions.get_node("KittenSwapConfirm").disabled and GameState.coins == previous_coins,
+		"Double taps cannot confirm a sale")
+	await _tap(actions.get_node("KittenSwapCancel"))
+	await _action("返回猫篮")
+	_check(GameState.basket_ready() and GameState.cats.size() == 4 and GameState.coins == previous_coins,
+		"Closing the comparison leaves every cat in place")
 	await _tap(actions.get_node("AdoptKitten"))
 	_check(main._page == "adoption" and actions.has_node("GoBreed"), "View adoption orders and return to the occupied basket")
 	await _close()
@@ -1948,6 +1972,11 @@ func _nursery() -> void:
 		and options.find_child("Discovery", true, false) != null, "See a vacancy, adoption offer and new coat at birth")
 	var baby := GameState.get_cat(GameState.last_kitten_id)
 	_check(baby.coat_variant == "星雾蓝" and baby.odd_eyes and baby.traits.has("好喂养"), "Both rolls can succeed alongside tag inheritance")
+	await _tap(options.find_child("KittenCompareButton", true, false))
+	await _tap(options.get_node("KittenCompareList/CompareCat1"))
+	_check(options.has_node("KittenComparison") and not options.has_node("KittenSwapButton"),
+		"A kitten already living at home can compare without a sale option")
+	await _action("返回出生记录")
 	await _action("查看小猫档案")
 	var profile: Control = main.cat_roster.get_node("Profile")
 	var note := profile.find_child("Keepsake0", true, false) as Label

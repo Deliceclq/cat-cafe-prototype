@@ -72,7 +72,7 @@ func _text(parent: Control, value: String, area: Rect2, size: int, color := Flat
 func _board() -> void:
 	_timers.clear()
 	var orders := GameState.adoption_board()
-	var intro := "今日完成 %d 单   ·   售价另加委托奖励\n普通 5 分钟补单  ·  进阶 30 分钟  ·  零点全部刷新" % int(GameState.adoptions.completed)
+	var intro := "今日完成 %d 单  ·  可选猫最高奖励，售价另计\n普通 5 分钟补单  ·  进阶 30 分钟  ·  零点全部刷新" % int(GameState.adoptions.completed)
 	_ui.panel_start("adoption", "领养委托", intro)
 	var now := int(Time.get_unix_time_from_system())
 	for i in orders.size():
@@ -80,10 +80,12 @@ func _board() -> void:
 		var complete: bool = not order.cat.is_empty()
 		var in_basket := GameState.basket_ready() and GameState.adoption_reason(order, GameState.pending_kitten).is_empty()
 		var count := int(in_basket)
+		var reward := Adoption.reward(order, GameState.pending_kitten) if in_basket else int(order.bonus)
 		if not complete:
 			for cat in GameState.cats:
 				if GameState.adoption_reason(order, cat).is_empty():
 					count += 1
+					reward = maxi(reward, Adoption.reward(order, cat))
 		var row := _card("Order%d" % i, 118, _candidates.bind(order.id, false),
 			"ddeee6" if complete else "fff0d3" if count > 0 else Flat.SOFT)
 		row.disabled = complete
@@ -97,8 +99,10 @@ func _board() -> void:
 		var caption: String = "%s 已到新家" % order.cat.name if complete else order.need
 		_text(row, caption, Rect2(118, 59, 293, 39), 22, Flat.MUTED, true)
 		_hud.image(row, Flat.icon("coin"), Rect2(417, 14, 39, 39))
-		var reward := int(order.paid) if complete else int(order.bonus)
-		_text(row, "+%d" % reward, Rect2(456, 12, 110, 43), 25, GREEN if complete else PEACH, true)
+		var amount := "+%d" % int(order.paid) if complete else "+%d" % reward
+		if not complete and not count and order.has("minute_rate"):
+			amount += "起"
+		_text(row, amount, Rect2(456, 12, 110, 43), 25, GREEN if complete else PEACH, true)
 		var badge := "零点刷新" if complete else "%d 只可选" % count if count else "查看要求"
 		if in_basket:
 			badge = "猫篮可选"
@@ -138,9 +142,9 @@ func _pair_tip(order: Dictionary) -> void:
 		elif order.has("tag"):
 			_ui.panel_line("暂时没有合适的组合。试试让带有「%s」%d★及以上的猫必传这个标签。" % [order.tag, order.stars])
 		elif order.has("breed"):
-			_ui.panel_line("父母中至少要有一只是%s。请选择两只健康、未上岗的猫咪。" % order.breed)
+			_ui.panel_line("父母中至少要有一只是%s。请选择两只健康的猫咪。" % order.breed)
 		else:
-			_ui.panel_line("需要两只健康、未上岗的猫咪，至少一只的品种已解锁。")
+			_ui.panel_line("需要两只健康的猫咪，至少一只的品种已解锁。")
 		_breed()
 		return
 	var a := GameState.get_cat(pair.ids[0])
@@ -156,6 +160,8 @@ func _pair_tip(order: Dictionary) -> void:
 	if GameState.free_cat_spaces() == 0:
 		action = "可暂住猫篮  ·  " + action
 	_text(card, action, Rect2(12, 96, 554, 46), 22, GREEN)
+	if pair.on_shift:
+		_ui.panel_line("有 %d 只猫在营业，确认繁育后会暂时离岗。" % pair.on_shift)
 
 func _preview(id: String, pair: Dictionary) -> void:
 	var order := _active_order(id)
@@ -173,7 +179,10 @@ func _candidates(id: String, show_all: bool) -> void:
 	var order := _active_order(id)
 	if order.is_empty():
 		return
-	_ui.panel_start("adoption", order.family, "%s   ·   额外奖励 +%d 金币" % [order.need, order.bonus])
+	var intro := "%s   ·   基础奖励 +%d 金币" % [order.need, order.bonus]
+	if order.has("minute_rate"):
+		intro += "\n自家繁育按基础时长和品阶加奖，加速不减奖"
+	_ui.panel_start("adoption", order.family, intro)
 	_back()
 	var tabs := _row(70)
 	_hud.plate(tabs, Rect2(0, 0, 578, 70), Flat.SOFT, 35)
@@ -196,7 +205,7 @@ func _candidates(id: String, show_all: bool) -> void:
 		_ui.panel_line("还没有符合要求的猫咪")
 	_pair_tip(order)
 	if GameState.adoptions.orders.find(order) >= 3:
-		_ui.panel_line("猫舍每升 1 级，进阶和稀有委托的奖励加成增加 10%。已收到的委托保留原价。")
+		_ui.panel_line("猫舍每升 1 级，进阶和稀有委托的基础奖励加成增加 10%。已收到的委托保留原价。")
 
 func _candidate(order: Dictionary, cat: Dictionary, show_all: bool) -> void:
 	var reason := GameState.adoption_reason(order, cat)
@@ -219,7 +228,7 @@ func _candidate(order: Dictionary, cat: Dictionary, show_all: bool) -> void:
 	elif look.is_empty():
 		look = "猫舍繁育" if not cat.get("parents", []).is_empty() else "%d 阶" % cat.tier
 	_text(row, look, Rect2(129, 83, 283, 37), 20, GREEN if allowed else Flat.MUTED, true)
-	var amount := Economy.sell_price(cat) + int(order.bonus)
+	var amount := Economy.sell_price(cat) + Adoption.reward(order, cat)
 	_text(row, "%d 金币" % amount if allowed else "不可送养", Rect2(413, 18, 152, 40), 23, PEACH if allowed else Flat.MUTED)
 	_hud.plate(row, Rect2(411, 62, 154, 48), Flat.YELLOW if allowed else Flat.PAPER, 24)
 	_text(row, "选择" if allowed else reason, Rect2(414, 62, 148, 48), 21, Flat.INK if allowed else PEACH)
@@ -249,17 +258,22 @@ func _confirm(id: String, cat_id: int, show_all: bool) -> void:
 		_ui.show_notice(reason)
 		return
 	var price := Economy.sell_price(cat)
-	var total := price + int(order.bonus)
+	var bonus := Adoption.reward(order, cat)
+	var total := price + bonus
 	_ui.panel_start("adoption", "确认送养", "新家  ·  %s     心愿  ·  %s" % [order.family, order.need])
 	_summary(cat, order)
-	var bill := _row(115)
-	_hud.plate(bill, Rect2(0, 0, 578, 115), "e1f1e9", 26)
+	var extra := bonus - int(order.bonus)
+	var offset := 40 if extra else 0
+	var bill := _row(115 + offset)
+	_hud.plate(bill, Rect2(0, 0, 578, 115 + offset), "e1f1e9", 26)
 	var refund := Economy.upgrade_refund(cat)
 	var line := "猫咪售价 %d   +   委托奖励 %d" % [price, order.bonus]
 	if refund > 0:
 		line = "基础售价 %d + 升级返还 %d + 委托奖励 %d" % [price - refund, refund, order.bonus]
 	_text(bill, line, Rect2(8, 8, 562, 44), 23, Flat.MUTED)
-	_text(bill, "合计  %d 金币" % total, Rect2(8, 51, 562, 55), 29, GREEN)
+	if extra:
+		_text(bill, "自家繁育加成  +%d 金币" % extra, Rect2(8, 51, 562, 40), 23, PEACH)
+	_text(bill, "合计  %d 金币" % total, Rect2(8, 51 + offset, 562, 55), 29, GREEN)
 	_ui.panel_line("送养后，猫咪将永久离开猫舍，无法撤销。").add_theme_color_override("font_color", Color(PEACH))
 	_ui.add_feature_button("取消，重新选择", _candidates.bind(id, show_all), false, "back").name = "CancelAdoption"
 	# A second tap on a candidate must not activate a newly drawn confirm button.
@@ -273,7 +287,7 @@ func _handover(id: String, cat_id: int, quoted: int, show_all: bool) -> void:
 		return
 	var cat := GameState.departure_cat(cat_id)
 	var reason := GameState.adoption_reason(order, cat)
-	if not reason.is_empty() or Economy.sell_price(cat) + int(order.bonus) != quoted:
+	if not reason.is_empty() or Economy.sell_price(cat) + Adoption.reward(order, cat) != quoted:
 		_candidates(id, show_all)
 		_ui.show_notice(reason if reason else "金额已变化，请重新选择")
 		return

@@ -3,6 +3,7 @@ extends RefCounted
 
 const State = preload("res://scripts/game_state.gd")
 const Breeding = preload("res://scripts/breeding.gd")
+const Economy = preload("res://scripts/cafe_economy.gd")
 const Nursery = preload("res://scripts/breeding_view.gd")
 const ReturnView = preload("res://scripts/return_view.gd")
 const Service = preload("res://scripts/cafe_service.gd")
@@ -23,6 +24,7 @@ static func run(check: Callable) -> void:
 	check.call(state.BREEDS.all(func(kind): return not Breeding.rare_name(kind).is_empty() and Breeding.rare_color(kind) != Color.WHITE),
 		"All thirty breeds have a named rare coat and colour")
 	_check_bonuses(state, check)
+	_check_potential(check)
 	_check_care(check)
 	_check_goals(check)
 	check.call(not state.start_breeding(1, 1) and not state.start_breeding(1, 2, {"parent": 1, "tag": "贪吃"})
@@ -78,6 +80,7 @@ static func run(check: Callable) -> void:
 		"Opening the basket consumes its announcement, not the stored discoveries")
 	check.call(state.get_cat(2).dispatching and state.sell_cat(2) == 0, "An active dispatch prevents a sale after the birth")
 	check.call(kitten.traits == expected.traits and kitten.quality == expected.quality and kitten.trait_ranks == expected.trait_ranks
+		and is_equal_approx(kitten.attraction_roll, expected.attraction_roll)
 		and kitten.odd_eyes and kitten.coat_variant == Breeding.rare_name("英短"), "Reload never rerolls breeding results")
 	check.call(kitten.parents.size() == 2 and kitten.parents[0].name == "橘宝" and kitten.parents[0].tag == "独立"
 		and kitten.parents[1].name == "奶糖" and kitten.parents[1].tag != "独立" and kitten.trait_ranks["独立"] == 2
@@ -146,6 +149,60 @@ static func run(check: Callable) -> void:
 		"Legacy jobs without a forecast take one snapshot and keep it after consuming a boost")
 	state.free()
 
+static func _check_potential(check: Callable) -> void:
+	var state := State.new()
+	state.house_level = 10
+	var a := state.make_cat(1, "奶糖", "英短", "普通", 1, "亲人")
+	var b := state.make_cat(2, "月亮", "金吉拉", "传说", 10, "安静")
+	a.attraction_roll = 1.04
+	b.attraction_roll = 1.095
+	var high := Breeding.forecast(state, a, b)
+	a.level = Economy.MAX_LEVEL
+	b.coat_variant = "月桂金"
+	b.odd_eyes = true
+	check.call(is_equal_approx(high.parent_potential, 0.75)
+		and is_equal_approx(Breeding.forecast(state, b, a).parent_potential, 0.75)
+		and is_equal_approx(Economy.potential({"tier": 10}), 0.5),
+		"Compare rolled attraction within each tier and quality, excluding training and special appearances")
+	# Mutating live parents must not overwrite the first forecast.
+	a.attraction_roll = 0.92
+	b.attraction_roll = 0.81
+	var low := Breeding.forecast(state, a, b)
+	var in_range := true
+	var high_quartile := 0
+	var low_quartile := 0
+	for roll in 128:
+		var child := Breeding.newborn(state, 3, [a, b], {"roll": roll, "odds": high})
+		var other := Breeding.newborn(state, 3, [a, b], {"roll": roll, "odds": low})
+		var bounds := Economy.attraction_range(child)
+		if Economy.initial_attraction(child) < bounds[0] - 0.001 or Economy.initial_attraction(child) > bounds[1] + 0.001:
+			in_range = false
+		high_quartile += int(Economy.potential(child) > 0.75)
+		low_quartile += int(Economy.potential(other) > 0.75)
+	check.call(in_range and high_quartile > low_quartile and low_quartile > 0 and high_quartile < 128,
+		"Better parents improve upper-quartile odds within the child's range and even low rolls can be surpassed")
+	var legacy := high.duplicate(true)
+	legacy.erase("parent_potential")
+	var old := Breeding.newborn(state, 3, [a, b], {"roll": 30, "odds": legacy})
+	var current := Breeding.newborn(state, 3, [a, b], {"roll": 30, "odds": high})
+	var original := state.make_cat(3, "小奶猫", old.breed, old.quality, old.tier, "亲人")
+	check.call(old.attraction_roll == original.attraction_roll and old.quality == current.quality and old.breed == current.breed
+		and old.traits == current.traits and old.coat_variant == current.coat_variant and old.odd_eyes == current.odd_eyes,
+		"Legacy litters keep their original attraction and inheritance never shifts other random rolls")
+	state.free()
+
+	var cat := {"quality": "传说", "tier": 10, "level": 2, "health": 49}
+	var base := (55 * 1.40 + 2) * 0.8
+	var price := Economy.sell_price(cat)
+	var fee := Economy.interaction_fee(cat)
+	for bonus in [0, 8, 12, 25]:
+		cat.coat_variant = "月桂金" if bonus in [8, 25] else ""
+		cat.odd_eyes = bonus in [12, 25]
+		check.call(Economy.appearance_bonus(cat) == bonus
+			and is_equal_approx(Economy.attraction(cat), snappedf(base * (1.0 + bonus / 100.0), 0.01))
+			and Economy.sell_price(cat) == price and Economy.interaction_fee(cat) == fee,
+			"Appearance applies %d%% once to final attraction only" % bonus)
+
 static func _check_goals(check: Callable) -> void:
 	var state := State.new()
 	state.house_level = 5
@@ -161,7 +218,13 @@ static func _check_goals(check: Callable) -> void:
 		"Recommend a same-breed pair for a missing guaranteed coat without starting it")
 	state.put_at_cafe(1, 0)
 	state.put_at_cafe(3, 1)
-	check.call(ReturnView.litter_goal(state).is_empty(), "Never recommend occupied parents")
+	check.call(ReturnView.litter_goal(state).get("ids") == [1, 3] and one.at_cafe and three.at_cafe
+		and state.breeding.is_empty(), "Suggest a guaranteed pairing without removing either host during preview")
+	one.sick = true
+	three.treatment = true
+	check.call(ReturnView.litter_goal(state).is_empty(), "Never recommend sick or recovering hosts")
+	one.sick = false
+	three.treatment = false
 	var cafe := Service.new(state)
 	var before := cafe.total_attraction()
 	var preview := cafe.staffing_preview(baby)

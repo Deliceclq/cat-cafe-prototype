@@ -19,6 +19,23 @@ const FAMILIES := [
 const TALENTS := ["擅长猫咖", "擅长派遣", "擅长繁育", "好喂养", "爱撒娇", "爱干净"]
 const BONUS_SCALE := [100, 120, 150, 200, 300, 450, 700, 1050, 1550, 2300]
 
+# Each new request locks the rate as well as the fixed family bonus.
+# An old request has no rate, so even a high-tier kitten keeps that quote.
+static func _minute_rate(slot: int) -> int:
+	return 150 if slot < 3 else (225 if slot < 5 else 300)
+
+static func reward(order: Dictionary, cat: Dictionary) -> int:
+	var base := int(order.bonus)
+	if not order.has("minute_rate") or cat.get("parents", []).is_empty():
+		return base
+	var tier := clampi(int(cat.get("tier", 1)), 1, Genetics.MINUTES_BY_TIER.size())
+	# Mixed litters take as long as their higher-tier parent. Old kittens
+	# without a saved duration use the minimum time for their own breed.
+	var minutes := clampi(int(cat.get("birth_minutes", Genetics.MINUTES_BY_TIER[tier - 1])),
+		1, Genetics.MINUTES_BY_TIER.back())
+	var weight := 0.5 + 0.5 * (tier - 1) / (Genetics.MINUTES_BY_TIER.size() - 1)
+	return base + roundi((minutes - 1) * int(order.minute_rate) * weight)
+
 static func _bonus(base: int, slot: int, level: int, difficulty: int) -> int:
 	# Advanced and rare families pay a premium for an established cattery.
 	# Keep repeatable, easy requests at their existing difficulty-based rate.
@@ -89,6 +106,7 @@ static func generate(store, day: String) -> Dictionary:
 		order.message = home[1]
 		order.glyph = home[2]
 		order.bonus = _bonus(order.bonus, i, level, level)
+		order.minute_rate = _minute_rate(i)
 		order.cat = {}
 	return {"day": day, "orders": orders, "completed": 0}
 
@@ -135,6 +153,7 @@ static func _refill(store, board: Dictionary, slot: int) -> Dictionary:
 			order.bonus = 194
 	# A one-minute kitten should not yield the top-tier bonus on repeat.
 	order.bonus = _bonus(order.bonus, slot, level, scale)
+	order.minute_rate = _minute_rate(slot)
 	return order
 
 static func matches(store, order: Dictionary, cat: Dictionary) -> bool:
@@ -158,17 +177,20 @@ static func matches(store, order: Dictionary, cat: Dictionary) -> bool:
 # active order are checked again by the adoption sheet before any handover.
 static func best_offer(store, orders: Array, cat: Dictionary) -> Dictionary:
 	var best := {}
+	var best_bonus := 0
 	var count := 0
 	for order in orders:
 		if not store.adoption_reason(order, cat).is_empty():
 			continue
 		count += 1
-		if best.is_empty() or int(order.bonus) > int(best.bonus):
+		var bonus := reward(order, cat)
+		if best.is_empty() or bonus > best_bonus:
 			best = order
+			best_bonus = bonus
 	if best.is_empty():
 		return {}
-	return {"count": count, "order": best.id, "family": best.family, "bonus": int(best.bonus),
-		"total": store.CafeEconomy.sell_price(cat) + int(best.bonus)}
+	return {"count": count, "order": best.id, "family": best.family, "bonus": best_bonus,
+		"total": store.CafeEconomy.sell_price(cat) + best_bonus}
 
 # A pinned tag is inherited, but its star count is capped at quality + 1.
 # Mirror Genetics.newborn's two quality rolls and never roll a kitten here.
@@ -207,20 +229,21 @@ static func _pair(store, order: Dictionary, a: Dictionary, b: Dictionary) -> Dic
 		chance *= float(odds.eyes) / 100.0
 	if chance <= 0:
 		return {}
-	return {"ids": [int(a.id), int(b.id)], "focus": focus, "chance": chance, "seconds": int(odds.seconds)}
+	return {"ids": [int(a.id), int(b.id)], "focus": focus, "chance": chance, "seconds": int(odds.seconds),
+		"on_shift": int(a.at_cafe) + int(b.at_cafe)}
 
 static func recommend(store, order: Dictionary) -> Dictionary:
 	if not store.breeding.is_empty() or store.birth_unread or not store.pending_kitten.is_empty() or not order.get("cat", {}).is_empty():
 		return {}
-	var available: Array = store.cats.filter(func(cat):
-		return not cat.at_cafe and store.cat_unavailable_reason(cat).is_empty())
+	var available: Array = store.cats.filter(func(cat): return store.cat_unavailable_reason(cat).is_empty())
 	var best := {}
 	for i in available.size():
 		for j in range(i + 1, available.size()):
 			var pair := _pair(store, order, available[i], available[j])
 			if pair.is_empty():
 				continue
-			if best.is_empty() or pair.chance > best.chance or (pair.chance == best.chance and pair.seconds < best.seconds):
+			if best.is_empty() or pair.chance > best.chance or (pair.chance == best.chance and (
+					pair.on_shift < best.on_shift or (pair.on_shift == best.on_shift and pair.seconds < best.seconds))):
 				best = pair
 	return best
 

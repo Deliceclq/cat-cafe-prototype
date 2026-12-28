@@ -141,7 +141,8 @@ func _active_route(line: int) -> Array:
 
 func _trip_bonus() -> String:
 	var percent := Progression.manager_bonus(GameState.manager_level())
-	return "店长加成  ·  派遣金币 +%d%%" % percent if percent > 0 else "店长 10 级后提升派遣金币"
+	var manager := "店长加成 +%d%%" % percent if percent > 0 else "店长 10 级后加成"
+	return "猫舍 %d 级定价  ·  %s" % [GameState.house_level, manager]
 
 func _dispatch() -> void:
 	_timers.clear()
@@ -156,7 +157,7 @@ func _dispatch() -> void:
 		var jobs := _active_route(line)
 		if jobs.is_empty():
 			var base := GameState.dispatch_quote({}, line)
-			var label := "%s   ·   选择时长与猫咪\n5 分钟基础   %s" % [route.name, Dispatch.reward_text([base])]
+			var label := "%s   ·   选择时长与猫咪\n每只 5 分钟   %s" % [route.name, Dispatch.reward_text([base])]
 			_ui.add_feature_button(label, _choose.bind(line, []), false,
 				TRIP_ICONS[line], TRIP_COLORS[line])
 			continue
@@ -207,13 +208,13 @@ func _history() -> void:
 			_ui.top_hud.text(row, "额外  " + result.extra, Rect2(336, 10, 226, 46), 21, "a4492d")
 	_ui.add_feature_button("返回路线列表", _dispatch, false, "back", Flat.MINT)
 
-func _trip_reward(line: int, selected: Array, minutes: int) -> String:
+func _trip_quotes(line: int, selected: Array, minutes: int) -> Array:
 	var jobs := []
 	for id in selected:
 		var cat := GameState.get_cat(int(id))
 		if not cat.is_empty():
 			jobs.append(GameState.dispatch_quote(cat, line, minutes))
-	return Dispatch.reward_text(jobs)
+	return jobs
 
 func _trip_slots(selected: Array) -> void:
 	var slots := Control.new()
@@ -245,7 +246,12 @@ func _duration_picker(line: int, selected: Array, current: int) -> void:
 			_set_duration.bind(line, selected, minutes))
 		_ui.top_hud.plate(action, Rect2(0, 0, 110, 91), Flat.MINT if active else Flat.SOFT, 26)
 		_ui.top_hud.text(action, Dispatch.duration_label(minutes), Rect2(0, 8, 110, 38), 23)
-		_ui.top_hud.text(action, "金币 ×%d" % Dispatch.DURATIONS[minutes].coins, Rect2(0, 45, 110, 34), 19,
+		var jobs := _trip_quotes(line, selected, minutes)
+		var pay := int(GameState.dispatch_quote({}, line, minutes).reward) if jobs.is_empty() else Dispatch.crew_coins(jobs)
+		var eligible := selected.all(func(id): return GameState.dispatch_unavailable_reason(
+			GameState.get_cat(int(id)), line, minutes).is_empty())
+		var caption := str(pay) + (" 金" if pay >= 100000 else " 金币") if eligible else "饱腹不足"
+		_ui.top_hud.text(action, caption, Rect2(0, 45, 110, 34), 18,
 			"205844" if active else Flat.MUTED)
 		x += 117
 
@@ -266,7 +272,7 @@ func _choose(line: int, selected: Array, minutes := Dispatch.DEFAULT_MINUTES) ->
 		selected.size(), Dispatch.LIMIT, Dispatch.duration_label(minutes), Dispatch.satiety_cost(line, minutes),
 		GameState.dispatch_extra_chance(minutes), bonus]
 	_ui.panel_start("dispatch", route.name, _trip_bonus() + "\n" + prompt)
-	var preview := _trip_reward(line, selected, minutes)
+	var preview := Dispatch.reward_text(_trip_quotes(line, selected, minutes))
 	var base := GameState.dispatch_quote({}, line, minutes)
 	_ui.add_feature_button("确认派遣\n" + preview if not selected.is_empty() else "请选择猫咪\n每只基础   " + Dispatch.reward_text([base]),
 		_send.bind(line, selected, preview, minutes), selected.is_empty(), "dispatch", Flat.YELLOW)
@@ -303,13 +309,13 @@ func _choose(line: int, selected: Array, minutes := Dispatch.DEFAULT_MINUTES) ->
 		var button: Button = _ui.add_feature_button(label, _choose.bind(line, updated, minutes), not chosen and not reason.is_empty(),
 			"", Flat.MINT if chosen else "f8ebce", Roster.coat_for(cat))
 		Roster.tint_button_icon(button, cat)
-	_ui.panel_line("品阶、等级、心情、亲密、擅长派遣和%s影响金币。" % route.tag)
+	_ui.panel_line("猫舍等级提高基础金币，出发后锁定。品阶、等级、心情、亲密、擅长派遣和%s影响金币。" % route.tag)
 	_ui.panel_line("店长金币加成最高 +50%。派遣至少 2 小时，店长等级还会提升额外道具概率。")
 	_ui.panel_line("队中最高等级达 4、7、10 级时，额外道具可带回 2、3、4 份。需分别派遣至少 2、4、8 小时。")
 	_ui.add_feature_button("返回路线列表", _dispatch, false, "back")
 
 func _send(line: int, selected: Array, preview: String, minutes: int) -> void:
-	if preview != _trip_reward(line, selected, minutes):
+	if preview != Dispatch.reward_text(_trip_quotes(line, selected, minutes)):
 		_set_duration(line, selected, minutes)
 		_ui.show_notice("猫咪状态变化，已更新预计奖励")
 		return

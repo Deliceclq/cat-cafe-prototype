@@ -118,12 +118,16 @@ func _settle(now: float, gradual: bool) -> Dictionary:
 	_roll_day()
 	_settlement = {"before": totals.duplicate(), "satisfaction": float(store.cafe_operation.satisfaction),
 		"now": now, "start": previous, "elapsed": raw_seconds, "credited": credited, "remaining": credited}
+	for slot in store.breeding.get("return_slots", []):
+		if int(slot) >= 0 and float(store.breeding.finish) <= previous + credited:
+			_settlement.return_at = maxf(previous, float(store.breeding.finish))
+			break
 	_away_hosts = {}
 	_away_letters = 0
 	_away_tips = 0
 	_sync_cats()
 	settling_offline = true
-	if gradual and credited > 300.0 and not cat_actors.is_empty():
+	if gradual and credited > 300.0 and (not cat_actors.is_empty() or _settlement.has("return_at")):
 		return {}
 	return advance_settlement()
 
@@ -137,10 +141,25 @@ func advance_settlement(budget_usec := 0) -> Dictionary:
 	while _settlement.remaining > 0.0:
 		# Per-cat meal and furniture clocks need identical update points
 		# regardless of whether this settlement spans multiple frames.
+		var elapsed := float(_settlement.credited) - float(_settlement.remaining)
+		var start := float(_settlement.start) + elapsed
 		var chunk := minf(_settlement.remaining, 60.0)
+		# A parent may be the only host. Split at birth even when the cafe
+		# clock was idle, and save the birth together with the final receipt.
+		if _settlement.has("return_at"):
+			var until_birth := float(_settlement.return_at) - start
+			if until_birth <= 0.00001:
+				store.process_breeding(float(_settlement.return_at), false)
+				_settlement.erase("return_at")
+				_sync_cats()
+			else:
+				chunk = minf(chunk, until_birth)
 		if not cat_actors.is_empty() and (store.cafe_operation.is_open or not customers.is_empty()):
 			tick(chunk)
-		store.offline_care(int(chunk))
+		else:
+			clock = start + chunk
+			accumulator = 0.0
+		store.offline_care(floori(elapsed + chunk) - floori(elapsed))
 		_settlement.remaining -= chunk
 		if budget_usec and _settlement.remaining > 0.0 and Time.get_ticks_usec() >= until:
 			return {}

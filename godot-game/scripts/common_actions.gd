@@ -396,7 +396,7 @@ func task_ready() -> bool:
 func _tasks(weekly: bool) -> void:
 	tick_day()
 	_weekly = weekly
-	var intro := "每天零点更新   ·   每项另得 5 经验和 1 声望"
+	var intro := "零点刷新  ·  猫舍 %d 级  ·  每项 +5 经验和 1 声望" % GameState.tasks.task_day_level
 	if weekly:
 		intro = "周一刷新  ·  猫舍 %d 级  ·  每项 +15 经验和 3 声望" % GameState.tasks.task_week_level
 		intro += "\n每窝 1～4 点，按基础时长计算，加速不减分"
@@ -433,7 +433,8 @@ func _task_row(key: String) -> void:
 	hud.image(row, Flat.icon(task.icon), Rect2(19, 23, 82, 82))
 	var title: Label = hud.text(row, task.name, Rect2(123, 7, 180, 39), 25)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-	var reward: Label = hud.text(row, Tasks.reward_text(key), Rect2(123, 46, 283, 35), 21, "8d4c2f")
+	var reward: Label = hud.text(row, Tasks.reward_text(key, GameState.tasks), Rect2(123, 46, 283, 35), 20, "8d4c2f")
+	reward.name = "Reward"
 	reward.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	var progress := ProgressBar.new()
 	progress.name = "Progress"
@@ -481,7 +482,7 @@ func _claim(key: String) -> void:
 		_tasks(_weekly)
 		_ui.show_notice("任务已刷新，请重新选择")
 	elif Tasks.claim(GameState, key):
-		_ui.show_notice("%s  ·  +%d 经验  ·  +%d 声望" % [Tasks.reward_text(key), Tasks.reputation(key) * 5, Tasks.reputation(key)])
+		_ui.show_notice("%s  ·  经验 +%d  声望 +%d" % [Tasks.reward_text(key, GameState.tasks), Tasks.reputation(key) * 5, Tasks.reputation(key)])
 	_ui.refresh_ui()
 	if not _ui.feature_actions.has_node("GuideNext"):
 		_ui.add_guide_link(["play", "event", "dispatch", "shift", "done"])

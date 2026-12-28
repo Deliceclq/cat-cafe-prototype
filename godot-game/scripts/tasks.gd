@@ -13,10 +13,10 @@ const DAILY := {
 	"daily_letter": {"name": "处理来信", "target": 1, "unit": "封", "icon": "event", "item": "treatment_boosts", "amount": 1}
 }
 const WEEKLY := {
-	"weekly_breed": {"name": "繁育小猫", "target": 10, "step": 1, "unit": "点", "icon": "breed", "item": "breed_boosts", "amount": 4},
-	"weekly_dispatch": {"name": "完成派遣", "target": 15, "step": 2, "unit": "队", "icon": "dispatch", "item": "premium_food", "amount": 8},
-	"weekly_serve": {"name": "接待客人", "target": 1500, "step": 500, "unit": "人", "icon": "cafe", "item": "premium_toys", "amount": 5},
-	"weekly_collect": {"name": "收取猫咖收益", "target": 40000, "step": 30000, "unit": "金币", "icon": "income", "item": "breed_boosts", "amount": 3}
+	"weekly_breed": {"name": "繁育小猫", "target": 10, "step": 1, "unit": "点", "icon": "breed", "item": "breed_boosts", "amount": 4, "bonus": 18000},
+	"weekly_dispatch": {"name": "完成派遣", "target": 15, "step": 2, "unit": "队", "icon": "dispatch", "item": "premium_food", "amount": 8, "bonus": 15000},
+	"weekly_serve": {"name": "接待客人", "target": 1500, "step": 500, "unit": "人", "icon": "cafe", "item": "premium_toys", "amount": 5, "bonus": 12000},
+	"weekly_collect": {"name": "收取猫咖收益", "target": 40000, "step": 30000, "unit": "金币", "icon": "income", "item": "breed_boosts", "amount": 3, "bonus": 20000}
 }
 const ITEMS := {
 	"coins": "金币", "food_stock": "猫粮", "toy_uses": "玩具次数", "premium_food": "高级猫粮",
@@ -58,7 +58,7 @@ static func roll(store, date := Time.get_date_dict_from_system()) -> bool:
 	var data: Dictionary = store.tasks
 	var day_changed: bool = store.last_daily_reset != today
 	var week_changed: bool = store.last_weekly_reset != monday
-	if not day_changed and not week_changed and data.has_all(["task_day", "task_week_level"]):
+	if not day_changed and not week_changed and data.has_all(["task_day", "task_day_level", "task_week_level"]):
 		return false
 	# Preserve same-period legacy counters and claimed flags. Other features
 	# also use this dictionary for their own calendar entries.
@@ -68,6 +68,8 @@ static func roll(store, date := Time.get_date_dict_from_system()) -> bool:
 		_reset(data, WEEKLY)
 	if day_changed or not data.has("task_day"):
 		data.task_day = _daily_keys(today)
+	if day_changed or not data.has("task_day_level"):
+		data.task_day_level = clampi(int(store.house_level), 1, 10)
 	if week_changed or not data.has("task_week_level"):
 		data.task_week_level = clampi(int(store.house_level), 1, 10)
 		# An existing board without a locked quote keeps its original target
@@ -125,9 +127,27 @@ static func ready(data: Dictionary, weekly: bool) -> bool:
 			return true
 	return false
 
-static func reward_text(key: String) -> String:
+static func reward(data: Dictionary, key: String) -> Dictionary:
+	# Daily and weekly snapshots are independent. Never use the live building
+	# level when displaying or paying a board already in progress.
 	var task := definition(key)
-	return "%s ×%d" % [ITEMS[task.item], task.amount]
+	var weekly := WEEKLY.has(key)
+	var level := int(data.get("task_week_level" if weekly else "task_day_level", 1))
+	var progress := clampf((level - 1) / 9.0, 0.0, 1.0)
+	if task.item == "coins":
+		return {"coins": roundi(lerpf(task.amount, 3000.0, progress * progress))}
+	var amount := roundi(task.amount * (1.0 + progress * (1.5 if weekly else 1.0)))
+	var result := {task.item: amount}
+	if weekly and progress > 0.0:
+		result.coins = roundi(task.bonus * progress * progress)
+	return result
+
+static func reward_text(key: String, data := {}) -> String:
+	var gains := reward(data, key)
+	var labels := PackedStringArray()
+	for item in gains:
+		labels.append("%d 金币" % gains[item] if item == "coins" else "%s ×%d" % [ITEMS[item], gains[item]])
+	return " + ".join(labels)
 
 static func reputation(key: String) -> int:
 	return 3 if WEEKLY.has(key) else 1
@@ -135,9 +155,10 @@ static func reputation(key: String) -> int:
 static func claim(store, key: String) -> bool:
 	if not claimable(store.tasks, key) or key not in available(store, WEEKLY.has(key)):
 		return false
-	var task := definition(key)
+	var gains := reward(store.tasks, key)
 	store.tasks[key + "_claimed"] = true
-	store.set(task.item, int(store.get(task.item)) + int(task.amount))
+	for item in gains:
+		store.set(item, int(store.get(item)) + int(gains[item]))
 	store.reputation += reputation(key)
 	store.manager_record("task", reputation(key))
 	store.save_game()

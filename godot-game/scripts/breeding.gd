@@ -3,6 +3,7 @@ extends RefCounted
 ## snapshot of the odds, so a reload cannot change its kind or appearance.
 
 const Bond := preload("res://scripts/bond.gd")
+const CafeEconomy := preload("res://scripts/cafe_economy.gd")
 const MINUTES_BY_TIER := [1, 3, 8, 15, 30, 60, 120, 180, 240, 360]
 const BOOST_PERCENT := 10
 const BOOST_LIMIT := 3
@@ -148,6 +149,7 @@ static func forecast(store, first: Dictionary, second: Dictionary) -> Dictionary
 	return {"outcomes": outcomes, "eyes": eye_rate, "qualities": qualities, "improve": improve,
 		"quality_bonus": quality_bonus, "coat_bonus": coat_bonus, "seconds": seconds, "base_minutes": minutes,
 		"faster": faster, "favor_shared": true,
+		"parent_potential": (CafeEconomy.potential(first) + CafeEconomy.potential(second)) * 0.5,
 		"favor_top": [int(first.get("bond", 0)) >= 60, int(second.get("bond", 0)) >= 60],
 		"parent_ranks": [first.get("trait_ranks", {}).duplicate(), second.get("trait_ranks", {}).duplicate()]}
 
@@ -215,4 +217,12 @@ static func newborn(store, id: int, parents: Array, job: Dictionary) -> Dictiona
 	store.ensure_traits(kitten)
 	kitten.coat_variant = rare_name(breed) if rng.randi_range(1, 100) <= int(chosen.rate) else ""
 	kitten.odd_eyes = rng.randi_range(1, 100) <= int(odds.eyes)
+	# Roll last to leave breed, tags and appearance unchanged. Jobs without
+	# a saved parental score keep the original make_cat roll.
+	if job.has("odds") and odds.has("parent_potential"):
+		var spread := float(CafeEconomy.ATTRACT_VARIANCE[kitten.tier])
+		var first := rng.randf_range(1.0 - spread, 1.0 + spread)
+		var second := rng.randf_range(1.0 - spread, 1.0 + spread)
+		var favor_high := rng.randf() < float(odds.parent_potential)
+		kitten.attraction_roll = snappedf(maxf(first, second) if favor_high else minf(first, second), 0.001)
 	return kitten

@@ -149,7 +149,8 @@ func _on_payment(_amount: int, _tip: int, _position: Vector2) -> void:
 func _prepare_return(report: Dictionary) -> void:
 	if report.is_empty():
 		return
-	var born := GameState.process_breeding()
+	# A returning host may have given birth during the offline simulation.
+	var born := GameState.process_breeding() or GameState.birth_unread
 	var cured := GameState.process_treatments()
 	var reward := GameState.process_dispatches()
 	var mail := GameState.deliver_adoption_mail()

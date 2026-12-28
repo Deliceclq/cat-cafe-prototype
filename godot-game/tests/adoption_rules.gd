@@ -121,6 +121,49 @@ static func run(check: Callable) -> void:
 		"Keep the last cat even when the family would otherwise match")
 	state.free()
 	_check_basket_adoption(check)
+	_check_timed_reward(check)
+
+static func _check_timed_reward(check: Callable) -> void:
+	var state := State.new()
+	state.house_level = 10
+	for id in range(1, 3):
+		state.cats.append(state.make_cat(id, "阿金", "金吉拉", "良好", 10, "亲人"))
+	var board := state.adoption_board()
+	var order: Dictionary = board[0]
+	state.breed_boosts = 1
+	check.call(state.start_breeding(1, 2) and state.accelerate_breeding(), "Start a six-hour litter and apply a booster")
+	state.breeding.finish = 0
+	state.process_breeding()
+	state.reveal_birth()
+	var kitten := state.get_cat(state.last_kitten_id)
+	var rate := Adoption.reward(order, kitten)
+	check.call(kitten.birth_minutes == 360 and rate == 2208 + 359 * 150
+		and Adoption.reward(board[3], kitten) == 8478 + 359 * 225
+		and Adoption.reward(board[5], kitten) == int(board[5].bonus) + 359 * 300,
+		"New family premiums use the original time and distinguish ordinary, advanced and rare requests")
+	var old_order := order.duplicate()
+	old_order.erase("minute_rate")
+	var old_cat := kitten.duplicate()
+	old_cat.erase("birth_minutes")
+	check.call(Adoption.reward(old_order, kitten) == old_order.bonus and Adoption.reward(order, old_cat) == rate
+		and Adoption.reward(order, state.get_cat(1)) == order.bonus, "Old orders keep their quote and market cats receive no breeding premium")
+	var mixed := kitten.duplicate()
+	mixed.tier = 1
+	check.call(Adoption.reward(order, mixed) == 2208 + 359 * 75, "A low-tier mixed litter still receives time credit")
+	var other := order.duplicate()
+	other.id = "small-order"
+	other.bonus = int(order.bonus) + 100
+	other.erase("minute_rate")
+	var offer := Adoption.best_offer(state, [other, order], kitten)
+	var total := Economy.sell_price(kitten) + rate
+	check.call(offer.order == order.id and offer.total == total and offer.bonus == rate,
+		"The basket and return report rank eligible offers by the full quoted bonus")
+	var before := state.coins
+	state.save_game()
+	check.call(state.load_game() and state.complete_adoption(order.id, kitten.id) == total
+		and state.coins == before + total and state.adoptions.orders[0].paid == total
+		and state.complete_adoption(order.id, kitten.id) == 0, "Reload and hand over at exactly the displayed price once")
+	state.free()
 
 static func _check_basket_adoption(check: Callable) -> void:
 	var state := State.new()
@@ -157,6 +200,8 @@ static func _check_pairs(state, check: Callable) -> void:
 	var pick := Adoption.recommend(state, friendly)
 	check.call(pick.get("ids") == [1, 3] and pick.focus == {"parent": 1, "tag": "亲人"} and pick.chance == 100,
 		"Recommend free parents and pin the requested personality without starting a litter")
+	var host: Dictionary = state.get_cat(2)
+	host.treatment = true
 	parent.dispatching = true
 	parent.odd_eyes = true
 	var eyes := Adoption.recommend(state, {"breed": "橘猫", "eyes": true})
@@ -168,7 +213,10 @@ static func _check_pairs(state, check: Callable) -> void:
 		"Recommendations use the existing rare coat guarantee")
 	state.coat_misses.clear()
 	parent.sick = true
-	check.call(Adoption.recommend(state, friendly).is_empty(), "Exclude sick and working parents from pairing")
+	check.call(Adoption.recommend(state, friendly).is_empty(), "Exclude sick and recovering parents from pairing")
+	host.treatment = false
+	check.call(Adoption.recommend(state, friendly).get("on_shift") == 1 and host.at_cafe,
+		"Suggest a working parent if needed, but leave the shift untouched until confirmation")
 	parent.sick = false
 	parent.dispatching = false
 	parent.erase("odd_eyes")
@@ -223,7 +271,7 @@ static func _check_refills(state, kitten_id: int, previous_id: String, check: Ca
 	board[0].cat = {"name": "测试"}
 	Adoption.complete(state, board[0], current)
 	Adoption.refresh(state, current + 300)
-	check.call(board[0].bonus == 96 and int(board[0].round) == 3,
+	check.call(Adoption.reward(board[0], {"tier": 1, "birth_minutes": 1, "parents": [{}, {}]}) == 96 and int(board[0].round) == 3,
 		"Easy repeat requests do not scale to a ten-tier payout for one-minute kittens")
 	var high := Adoption.generate(state, "2027-01-01")
 	var rare := 2916 if high.orders[5].has("eyes") else 1416

@@ -531,7 +531,7 @@ func start_breeding(first_id: int, second_id: int, focus: Dictionary = {}) -> bo
 		return false
 	var first := get_cat(first_id)
 	var second := get_cat(second_id)
-	if not cat_unavailable_reason(first).is_empty() or not cat_unavailable_reason(second).is_empty() or bool(first.at_cafe) or bool(second.at_cafe):
+	if not cat_unavailable_reason(first).is_empty() or not cat_unavailable_reason(second).is_empty():
 		return false
 	var odds := Breeding.forecast(self, first, second)
 	if odds.outcomes.is_empty():
@@ -540,10 +540,14 @@ func start_breeding(first_id: int, second_id: int, focus: Dictionary = {}) -> bo
 		var side := int(focus.get("parent", -1))
 		if side not in [0, 1] or not [first, second][side].traits.has(focus.get("tag", "")):
 			return false
+	# Only leave the shift after every check succeeds. Keep the two indices
+	# with this litter, including -1 for a parent who was already at home.
+	var slots := [cafe_slots.find(first_id), cafe_slots.find(second_id)]
 	first.breeding = true
 	second.breeding = true
+	reconcile_cafe_slots()
 	breeding = {"first": first_id, "second": second_id, "finish": Time.get_unix_time_from_system() + int(odds.seconds),
-		"focus": focus.duplicate(), "odds": odds, "roll": randi()}
+		"return_slots": slots, "focus": focus.duplicate(), "odds": odds, "roll": randi()}
 	_save_now()
 	return true
 
@@ -562,34 +566,48 @@ func accelerate_breeding() -> bool:
 func cancel_breeding() -> bool:
 	if breeding.is_empty():
 		return false
-	for id in [breeding.first, breeding.second]:
-		var parent := get_cat(int(id))
-		if not parent.is_empty():
-			parent.breeding = false
-	breeding.clear()
+	_release_parents()
 	_save_now()
 	return true
 
-func process_breeding() -> bool:
-	if breeding.is_empty() or not pending_kitten.is_empty() or Time.get_unix_time_from_system() < float(breeding.finish):
+func _release_parents() -> void:
+	var slots: Array = breeding.get("return_slots", [])
+	var ids := [breeding.first, breeding.second]
+	for i in ids.size():
+		var id := int(ids[i])
+		var parent := get_cat(id)
+		if parent.is_empty():
+			continue
+		parent.breeding = false
+		var slot := int(slots[i]) if i < slots.size() else -1
+		if slot >= 0 and slot < cafe_slots.size() and cafe_slots[slot] == -1 \
+				and not cafe_slots.has(id) and cat_unavailable_reason(parent).is_empty():
+			cafe_slots[slot] = id
+	breeding.clear()
+	reconcile_cafe_slots()
+
+func process_breeding(now := Time.get_unix_time_from_system(), persist := true) -> bool:
+	if breeding.is_empty() or not pending_kitten.is_empty() or now < float(breeding.finish):
 		return false
 	var first := get_cat(int(breeding.first))
 	var second := get_cat(int(breeding.second))
 	if first.is_empty() or second.is_empty():
-		cancel_breeding()
+		_release_parents()
+		if persist:
+			_save_now()
 		return false
 	# Generate and persist once. The roster, album, floor and adoption board
 	# only see the new kitten when the player opens its basket.
 	pending_kitten = Breeding.newborn(self, next_cat_id(), [first, second], breeding)
 	last_kitten_id = int(pending_kitten.id)
 	_next_cat_id = last_kitten_id + 1
-	first.breeding = false
-	second.breeding = false
 	birth_unread = true
 	var minutes := int(breeding.get("odds", {}).get("base_minutes", Breeding.base_minutes(self, first, second)))
-	breeding.clear()
+	pending_kitten.birth_minutes = minutes
+	_release_parents()
 	Tasks.count_birth(tasks, minutes)
-	_save_now()
+	if persist:
+		_save_now()
 	return true
 
 func reveal_birth() -> bool:
@@ -608,7 +626,7 @@ func reveal_birth() -> bool:
 	return true
 
 # A revealed kitten stays outside the roster while waiting for a home.
-# Only the handover and sale flows may resolve its ID before it moves in.
+# Only the basket, handover and sale flows may resolve its ID before it moves in.
 func basket_ready() -> bool:
 	return not birth_unread and not pending_kitten.is_empty()
 
@@ -621,6 +639,36 @@ func keep_kitten(cat_id: int) -> bool:
 	if not basket_ready() or int(pending_kitten.id) != cat_id or cats.size() >= house_capacity():
 		return false
 	_move_in_kitten()
+	_save_now()
+	return true
+
+func kitten_swap_reason(kitten_id: int, old_id: int) -> String:
+	if not basket_ready() or int(pending_kitten.id) != kitten_id or not get_cat(kitten_id).is_empty():
+		return "猫篮里的小猫已变更"
+	if cats.size() < house_capacity():
+		return "已有空位，可直接留养"
+	if cats.size() > house_capacity():
+		return "请先腾出更多猫位"
+	var reason := cat_unavailable_reason(pending_kitten)
+	if not reason.is_empty():
+		return reason
+	return departure_reason(get_cat(old_id))
+
+func swap_kitten(kitten_id: int, old_id: int, expected_price: int) -> bool:
+	# Recheck the confirmation and commit the sale, move and shift only once.
+	if not kitten_swap_reason(kitten_id, old_id).is_empty():
+		return false
+	var old := get_cat(old_id)
+	var price := CafeEconomy.sell_price(old)
+	if price != expected_price:
+		return false
+	var slot := cafe_slots.find(old_id)
+	_release_cat(old)
+	coins += price
+	_move_in_kitten()
+	if slot >= 0:
+		cafe_slots[slot] = kitten_id
+		reconcile_cafe_slots()
 	_save_now()
 	return true
 
@@ -703,7 +751,7 @@ func complete_adoption(order_id: String, cat_id: int) -> int:
 			continue
 		if not adoption_reason(order, cat).is_empty():
 			return 0
-		var amount := CafeEconomy.sell_price(cat) + int(order.bonus)
+		var amount := CafeEconomy.sell_price(cat) + Adoption.reward(order, cat)
 		order.cat = Adoption.keepsake(cat)
 		order.paid = amount
 		Adoption.complete(self, order)
@@ -910,8 +958,8 @@ func dispatch_quote(cat: Dictionary, line: int, minutes := Dispatch.DEFAULT_MINU
 	var bonus := Progression.manager_bonus(manager_level())
 	# Empty selection shows the same per-cat price before individual bonuses.
 	if cat.is_empty():
-		return Dispatch.base_reward(line, minutes, bonus)
-	return Dispatch.quote(cat, line, minutes, bonus)
+		return Dispatch.base_reward(line, minutes, bonus, 0, house_level)
+	return Dispatch.quote(cat, line, minutes, bonus, house_level)
 
 func dispatch_extra_chance(minutes: int) -> int:
 	return Dispatch.extra_chance(minutes, Progression.manager_bonus(manager_level()))

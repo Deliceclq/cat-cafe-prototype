@@ -130,7 +130,7 @@ static func litter_goal(store) -> Dictionary:
 	var best := {}
 	var checked := {}
 	for cat in store.cats:
-		if cat.at_cafe or not store.cat_unavailable_reason(cat).is_empty():
+		if not store.cat_unavailable_reason(cat).is_empty():
 			continue
 		var kind: String = store.canonical_breed(cat.breed)
 		if checked.has(kind):

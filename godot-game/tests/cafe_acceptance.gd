@@ -67,10 +67,13 @@ func _run() -> void:
 		preload("res://tests/regular_rules.gd").run(check)
 		preload("res://tests/visitor_rules.gd").run(check)
 		preload("res://tests/tasks_rules.gd").run(check)
+		preload("res://tests/dispatch_rules.gd").run(check)
 		preload("res://tests/market_rules.gd").run(check)
 		preload("res://tests/care_rules.gd").run(check)
 		preload("res://tests/manager_rules.gd").run(check)
 		_roster_rules()
+		_parent_shift_rules()
+		_kitten_swap_rules()
 		_economy_rules()
 		_expansion_rules()
 		_preference_rules()
@@ -145,6 +148,73 @@ func _roster_rules() -> void:
 		job.finish = 0
 	check(state.process_dispatches() > 0 and state.cafe_cat_at(1).id == 2 and state.sell_cat(2) > 0,
 		"a completed trip unlocks selling without clearing the shift")
+
+func _parent_shift_rules() -> void:
+	var state := fresh()
+	state.cats.append(state.make_cat(3, "替班", "橘猫", "普通", 1, "好喂养"))
+	var xp := int(state.manager_xp())
+	check(not state.start_breeding(1, 2, {"parent": 0, "tag": "invalid"}) and state.cafe_slots == [1, 2, -1],
+		"A rejected pair leaves both shifts in place")
+	check(state.start_breeding(2, 1) and state.cafe_slots == [-1, -1, -1]
+		and not state.get_cat(1).at_cafe and not state.put_at_cafe(1, 0) and state.start_dispatch(1, 0),
+		"Both hosts can become parents and dispatch independently")
+	check(state.put_at_cafe(3, 1, false) and state.load_game() and state.cancel_breeding()
+		and state.cafe_slots == [1, 3, -1] and state.get_cat(1).dispatching and not state.get_cat(2).at_cafe
+		and state.manager_xp() == xp, "Reload and cancel restore the original free shift without moving a substitute or earning XP")
+	check(state.start_breeding(1, 3), "Start a second litter after cancellation")
+	state.get_cat(3).sick = true
+	state.breeding.finish = 0
+	check(state.process_breeding() and state.cafe_slots == [1, -1, -1] and not state.get_cat(3).breeding
+		and not state.get_cat(3).at_cafe and state.pending_kitten.birth_minutes == 1, "Only eligible hosts return at birth")
+	var old := fresh(false)
+	old.start_breeding(1, 2)
+	old.breeding.erase("return_slots")
+	check(old.load_game() and old.cancel_breeding() and old.cafe_slots == [-1, -1, -1],
+		"A legacy breeding job has no automatic shift")
+	var away := fresh()
+	away.start_breeding(1, 2)
+	away.cafe_operation.last_settled_at = 100000.0
+	away.breeding.finish = 100120.5
+	var service := Service.new(away)
+	service.start(100720.5, true)
+	check(service.settling_offline and service.active_cats().is_empty(), "An empty cafe can reopen while the player is away")
+	var report := {}
+	while service.settling_offline:
+		report = service.advance_settlement(1500)
+	check(away.cafe_slots == [1, 2, -1] and away.birth_unread and report.income > 0
+		and is_equal_approx(float(away.cafe_operation.open_seconds), 600.0),
+		"Only time after the exact birth instant earns income when both parents return")
+	var pending := int(away.cafe_pending)
+	check(away.load_game() and not away.process_breeding() and away.birth_unread
+		and Service.new(away).start(100720.5).is_empty() and away.cafe_pending == pending,
+		"Resuming a second time cannot repeat the birth or replay the receipt")
+
+func _kitten_swap_rules() -> void:
+	var state := fresh()
+	state.cats.append(state.make_cat(3, "留守", "三花", "普通", 1, "亲人"))
+	state.cats.append(state.make_cat(4, "橘橘", "橘猫", "普通", 1, "好喂养"))
+	state.upgrade_cat(1, 1)
+	state.start_breeding(1, 3)
+	state.breeding.finish = 0
+	state.process_breeding()
+	var id := int(state.last_kitten_id)
+	var price := Economy.sell_price(state.get_cat(1))
+	var before := int(state.coins)
+	check(not state.swap_kitten(id, 1, price) and state.reveal_birth() and state.basket_ready(),
+		"Unrevealed kittens cannot replace anyone")
+	state.start_dispatch(2, 0)
+	check(not state.swap_kitten(id, 2, Economy.sell_price(state.get_cat(2)))
+		and not state.swap_kitten(id + 1, 1, price) and not state.swap_kitten(id, 1, price - 1)
+		and state.coins == before and state.cafe_slots == [1, 2, -1] and state.basket_ready(),
+		"Dispatch, stale IDs and price changes block the entire sale")
+	state.house_level = 3
+	check(not state.swap_kitten(id, 1, price), "Opening a new space never triggers an unnecessary sale")
+	state.house_level = 1
+	check(state.load_game() and state.swap_kitten(id, 1, price) and state.get_cat(1).is_empty()
+		and state.cafe_slots == [id, 2, -1] and state.get_cat(id).at_cafe and state.cats.size() == 4
+		and state.coins == before + price and price == 206, "An upgraded host's sale pays the refund and its replacement takes that shift")
+	check(state.load_game() and not state.swap_kitten(id, 1, price) and state.coins == before + price
+		and not state.basket_ready() and state.cafe_slots == [id, 2, -1], "Replacement is persisted and paid only once")
 
 func _economy_rules() -> void:
 	var state := fresh(false)

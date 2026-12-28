@@ -5,6 +5,16 @@ const Economy = preload("res://scripts/cafe_economy.gd")
 const Bond := preload("res://scripts/bond.gd")
 const Tasks = preload("res://scripts/tasks.gd")
 const LIMIT := 3
+# Gross pay for a neutral three-cat crew at cattery level ten. The original
+# five-minute prices and duration multipliers remain the level-one endpoint.
+const LEVEL_TEN_CREW := {
+	5: [1500, 2500, 4000],
+	30: [7500, 12500, 20000],
+	120: [24000, 40000, 64000],
+	240: [42000, 70000, 112000],
+	480: [72000, 120000, 192000]
+}
+const REWARD_UNITS := LIMIT * 100 * 100
 const GENERAL_PER_STAR := 5
 const SPECIALTY_PER_STAR := 3
 const BOND_BONUS := 5
@@ -57,14 +67,25 @@ static func tag_rank(cat: Dictionary, tag: String) -> int:
 		return 0
 	return clampi(int(cat.get("trait_ranks", {}).get(tag, 1)), 1, 5)
 
-static func base_reward(line: int, minutes: int, manager_bonus := 0, cat_bonus := 0) -> Dictionary:
+static func base_crew(line: int, minutes: int, house_level: int) -> int:
+	var start := int(ROUTES[line].reward) * int(DURATIONS[minutes].coins) * LIMIT
+	var target := int(LEVEL_TEN_CREW[minutes][line])
+	var progress := clampf((house_level - 1) / 9.0, 0.0, 1.0)
+	return roundi(start * pow(float(target) / start, progress))
+
+static func base_reward(line: int, minutes: int, manager_bonus := 0, cat_bonus := 0, house_level := 1) -> Dictionary:
 	var route: Dictionary = ROUTES[line]
 	var time: Dictionary = DURATIONS[minutes]
-	# Round once per cat, only after applying both independent multipliers.
-	var coins := roundi(route.reward * time.coins * (100 + manager_bonus) * (100 + cat_bonus) / 10000.0)
-	return {"food": route.food * time.items, "toys": route.toys * time.items, "reward": coins}
+	var units := base_crew(line, minutes, house_level) * (100 + manager_bonus) * (100 + cat_bonus)
+	var coins := roundi(units / float(REWARD_UNITS))
+	var job := {"food": route.food * time.items, "toys": route.toys * time.items, "reward": coins}
+	# Preserve fractions as integers across saves. Level one retains its old
+	# per-cat rounding. Invitation fees added to reward stay unscaled.
+	if house_level > 1:
+		job.round_delta = units - coins * REWARD_UNITS
+	return job
 
-static func quote(cat: Dictionary, line: int, minutes := DEFAULT_MINUTES, manager_bonus := 0) -> Dictionary:
+static func quote(cat: Dictionary, line: int, minutes := DEFAULT_MINUTES, manager_bonus := 0, house_level := 1) -> Dictionary:
 	var route: Dictionary = ROUTES[line]
 	var mood := int(cat.get("mood", 72))
 	var bonus := 10 if mood >= 80 else (-10 if mood < 60 else 0)
@@ -74,36 +95,40 @@ static func quote(cat: Dictionary, line: int, minutes := DEFAULT_MINUTES, manage
 	bonus += Bond.skill(cat, Bond.DISPATCH) + Bond.specialty(cat, Bond.DISPATCH)
 	if int(cat.get("bond", 0)) >= 20:
 		bonus += BOND_BONUS
-	var job := base_reward(line, minutes, manager_bonus, bonus)
+	var job := base_reward(line, minutes, manager_bonus, bonus, house_level)
 	job.cat_id = int(cat.id)
 	job.line = line
 	job.minutes = minutes
 	return job
 
+static func crew_coins(jobs: Array) -> int:
+	var total := 0
+	for job in jobs:
+		total += int(job.reward) * REWARD_UNITS + int(job.get("round_delta", 0))
+	return roundi(total / float(REWARD_UNITS))
+
 # The first job in each crew holds one sealed bonus. A reload cannot reroll it.
 static func crew_result(jobs: Array, names: PackedStringArray) -> Dictionary:
 	var first: Dictionary = jobs.front()
 	var result := {"line": int(first.line), "minutes": int(first.get("minutes", 0)),
-		"names": "、".join(names), "reward": 0, "food": 0, "toys": 0, "extra": "", "extra_key": "", "extra_amount": 0}
+		"names": "、".join(names), "reward": crew_coins(jobs), "food": 0, "toys": 0, "extra": "", "extra_key": "", "extra_amount": 0}
 	for job in jobs:
 		var key: String = job.get("extra", "")
 		if key in EXTRAS[result.line]:
 			result.extra_key = key
 			result.extra_amount = int(job.get("extra_amount", 1))
 			result.extra = "%s ×%d" % [Tasks.ITEMS[key], result.extra_amount]
-		for field in ["reward", "food", "toys"]:
+		for field in ["food", "toys"]:
 			result[field] += int(job.get(field, 0))
 	return result
 
 static func reward_text(jobs: Array) -> String:
-	var coins := 0
 	var food := 0
 	var toys := 0
 	for job in jobs:
-		coins += int(job.reward)
 		food += int(job.get("food", 0))
 		toys += int(job.get("toys", 0))
-	var result := "%d 金币" % coins
+	var result := "%d 金币" % crew_coins(jobs)
 	if food > 0:
 		result += " · 猫粮 ×%d" % food
 	if toys > 0:

@@ -44,7 +44,7 @@ func open(main, capacity_hint: String, pair: Array = [], focus: Dictionary = {})
 		if pair.size() == 2 and pair[0] != pair[1]:
 			var a := GameState.get_cat(int(pair[0]))
 			var b := GameState.get_cat(int(pair[1]))
-			if GameState.cat_unavailable_reason(a).is_empty() and GameState.cat_unavailable_reason(b).is_empty() and not a.at_cafe and not b.at_cafe:
+			if GameState.cat_unavailable_reason(a).is_empty() and GameState.cat_unavailable_reason(b).is_empty():
 				_selected = [int(a.id), int(b.id)]
 				var side := int(focus.get("parent", -1))
 				if side in [0, 1] and [a, b][side].traits.has(focus.get("tag", "")):
@@ -113,11 +113,11 @@ func _pick() -> void:
 	for cat in GameState.cats:
 		var id := int(cat.id)
 		var reason := GameState.cat_unavailable_reason(cat)
-		if cat.at_cafe:
-			reason = "猫咖营业中"
 		if _selected.has(id):
 			reason = "已选 · 点此取消"
 		var disabled := not reason.is_empty() and not _selected.has(id)
+		if cat.at_cafe and reason.is_empty():
+			reason = "在岗 · 可选"
 		var look := Genetics.appearance(cat)
 		var hint := "%d 阶 · %s" % [int(cat.tier), cat.quality]
 		if not look.is_empty():
@@ -183,7 +183,10 @@ func _pair_art(locked: bool, compact: bool) -> void:
 		var y := 11 if locked else portrait_size + 3
 		var inset := 86 if locked else 10
 		_text(card, "%s  ·  %s" % [cat.name, cat.breed], Rect2(inset, y, 270 - inset, 40), 24)
-		_text(card, "%d 阶  ·  %s  ·  Lv.%d" % [cat.tier, cat.quality, Economy.level(cat)],
+		var info := "%d 阶  ·  %s  ·  Lv.%d" % [cat.tier, cat.quality, Economy.level(cat)]
+		if not compact and not locked:
+			info = "%d阶 · %s · 初始吸引力 %s" % [cat.tier, cat.quality, String.num(Economy.initial_attraction(cat), 2)]
+		_text(card, info,
 			Rect2(inset, y + 37, 270 - inset, 33), 20, Flat.MUTED)
 		if compact:
 			continue
@@ -224,6 +227,18 @@ func _compare(waiting: bool) -> void:
 		_ui.add_guide_link(["care", "house", "clinic", "decor", "dispatch"])
 		_care_panel()
 	_forecast(odds)
+	var slots: Array = GameState.breeding.get("return_slots", []) if waiting else [GameState.cafe_slots.find(int(a.id)), GameState.cafe_slots.find(int(b.id))]
+	var shifts := PackedStringArray()
+	for slot in slots:
+		if int(slot) >= 0:
+			shifts.append(str(int(slot) + 1))
+	if not shifts.is_empty():
+		var warning := "%s 号位暂离" % "、".join(shifts)
+		if not waiting and shifts.size() == GameState.cafe_slots.size() - GameState.cafe_slots.count(-1):
+			warning = "确认后暂无猫接客"
+		var bar := _row(49)
+		_hud.plate(bar, Rect2(0, 0, 578, 49), "ffe6d4", 22)
+		_text(bar, warning + " · 出生或取消后，健康且原位空闲才回岗", Rect2(8, 0, 562, 49), 20, PEACH).name = "ShiftWarning"
 	if waiting:
 		_clock = _ui.feature_body
 		_boost = _ui.add_feature_button("", _speed_up, false, "shine", Flat.YELLOW)
@@ -317,7 +332,10 @@ func _forecast(odds: Dictionary) -> void:
 	var row := _row(height)
 	_hud.plate(row, Rect2(0, 0, 578, height), "f4eddf", 30)
 	_hud.image(row, Flat.icon("shine"), Rect2(21, 9, 39, 39))
-	_text(row, "先确定品种，再抽限定色", Rect2(74, 7, 430, 39), 24)
+	var headline := "先确定品种，再抽限定色"
+	if odds.has("parent_potential"):
+		headline = "初始吸引力落在上半区的概率约 %d%%" % roundi(25 + 50 * float(odds.parent_potential))
+	_text(row, headline, Rect2(64, 7, 490, 39), 23).name = "PotentialForecast"
 	var y := 46
 	for index in outcomes.size():
 		var result: Dictionary = outcomes[index]
@@ -347,6 +365,9 @@ func _forecast(odds: Dictionary) -> void:
 func _rules() -> void:
 	_ui.panel_start("breed", "遗传规则", "每只小猫保留父母的特点，也有自己的个性。")
 	_ui.add_feature_button("返回配对", _compare.bind(false), false, "back", Flat.MINT)
+	_ui.panel_line("在岗猫确认繁育时自动离岗。出生或取消后，健康且原岗位空闲的猫自动回岗，替班猫继续工作。")
+	_ui.panel_line("初始吸引力看双亲在各自品阶和品质范围中的位置。小猫在自己的范围里随机抽两次数值，按双亲位置的平均百分比取较高值，否则取较低值。小猫仍有机会超过双亲，金币升级不遗传。")
+	_ui.panel_line("限定色使最终吸引力提高 8%，异瞳提高 12%，两者兼有时共提高 25%。")
 	_ui.panel_line("繁育时间由较高的品阶决定。双方饱腹都达到 90 用时减少 10%，亲密都达到 40 再减少 5%。确认后这些加成保持不变，父母在小猫出生前不能上岗。")
 	_ui.panel_line("每窝最多使用 %d 份繁育加速，每份缩短确认时长的 %d%%。免费整理猫窝不占次数。" % [Genetics.BOOST_LIMIT, Genetics.BOOST_PERCENT])
 	_ui.panel_line("等待期间有 1 至 3 次可选照护，出生前都能补做。整理猫窝可免费缩短本次用时的 5%，每次最多 5 分钟。也可用普通玩具 1 次，限定色概率增加 2 个百分点。所有品种都保底时，改为异瞳概率增加 1 个百分点。跳过照护不影响原有概率和出生时间。")
@@ -392,10 +413,12 @@ func _speed_up() -> void:
 		_ui.refresh_ui()
 
 func _cancel() -> void:
+	var pair := _selected.duplicate()
 	if GameState.cancel_breeding():
 		open(_ui, _capacity)
 		_ui.refresh_ui()
-		_ui.show_notice("已取消繁育，父母可重新上岗")
+		var count := pair.filter(func(id): return GameState.cafe_slots.has(id)).size()
+		_ui.show_notice("已取消繁育，%d 只猫已回岗" % count if count else "已取消繁育，猫咪留在猫舍")
 
 func _basket() -> void:
 	var kitten := GameState.pending_kitten if not GameState.pending_kitten.is_empty() else GameState.get_cat(GameState.last_kitten_id)
@@ -468,7 +491,13 @@ func _birth() -> void:
 		portrait.create_tween().tween_property(portrait, "scale", Vector2.ONE, .52).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 		if look:
 			_celebrate(row)
-	_text(row, look if look else "小奶猫", Rect2(156, 186, 266, 46), 24, "68486d" if look else GREEN).add_theme_stylebox_override("normal", Flat.box("f4e6f6" if look else "dbeee6", 23))
+	var appearance := "%s  ·  吸引力 +%d%%" % [look, Economy.appearance_bonus(kitten)] if look else "小奶猫"
+	_text(row, appearance, Rect2(156, 186, 266, 46), 24, "68486d" if look else GREEN).add_theme_stylebox_override("normal", Flat.box("f4e6f6" if look else "dbeee6", 23))
+	if GameState.cats.any(func(cat): return cat.id != kitten.id):
+		var compare: Button = _hud.button(row, "KittenCompareButton", Rect2(428, 149, 147, 77), _comparison_list.bind(int(kitten.id)))
+		compare.mouse_filter = Control.MOUSE_FILTER_PASS
+		compare.text = "对比换猫" if _basket_full() else "对比猫咪"
+		Flat.skin(compare, Flat.MINT, 23, 31)
 	var family := _row(156)
 	_hud.plate(family, Rect2(0, 0, 578, 156), "f4eddf", 32)
 	for i in kitten.parents.size():
@@ -536,10 +565,127 @@ func _view_offer(id: int) -> void:
 	var offer := GameState.Adoption.best_offer(GameState, GameState.adoption_board(), kitten)
 	_ui.open_action("adoption", offer)
 
+func _basket_full() -> bool:
+	return GameState.basket_ready() and GameState.cats.size() >= GameState.house_capacity()
+
+func _comparison_list(id: int) -> void:
+	var kitten := GameState.departure_cat(id)
+	if kitten.is_empty() or id != GameState.last_kitten_id:
+		open(_ui, _capacity)
+		return
+	var full := _basket_full()
+	_ui.panel_start("breed", "选择对比猫咪", "点一只猫和%s对比，%s" % [
+		kitten.name, "确认出售后才能替换。" if full else "不会改变猫舍成员。"])
+	_ui.add_feature_button("返回猫篮" if GameState.basket_ready() else "返回出生记录", _birth, false, "back")
+	var candidates := GameState.cats.filter(func(cat): return int(cat.id) != id)
+	var list := _row(106 * candidates.size())
+	list.name = "KittenCompareList"
+	var y := 0
+	for cat in candidates:
+		var old_id := int(cat.id)
+		var button: Button = _hud.button(list, "CompareCat%d" % old_id, Rect2(0, y, 578, 96), _compare_kitten.bind(id, old_id))
+		button.mouse_filter = Control.MOUSE_FILTER_PASS
+		_hud.plate(button, Rect2(0, 0, 578, 96), Flat.SOFT, 28)
+		_portrait(button, cat, Rect2(6, 2, 92, 92))
+		_text(button, "%s  ·  %s" % [cat.name, cat.breed], Rect2(101, 7, 254, 40), 23).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		Flat.cat_badges(button, cat, Rect2(101, 51, 152, 34), 20)
+		_text(button, "吸引力  " + Economy.attraction_text(cat), Rect2(361, 7, 173, 40), 21, GREEN)
+		var reason := GameState.kitten_swap_reason(id, old_id) if full else GameState.cat_unavailable_reason(cat)
+		if not full and cat.get("dispatching", false):
+			reason = "派遣中"
+		var status := reason if reason else ("猫咖上岗中" if cat.at_cafe else "在猫舍")
+		_text(button, status, Rect2(262, 48, 268, 38), 20, PEACH if reason else Flat.MUTED).horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		_text(button, "›", Rect2(535, 0, 38, 96), 33, GREEN)
+		y += 106
+
+func _compare_kitten(id: int, old_id: int) -> void:
+	var kitten := GameState.departure_cat(id)
+	var old := GameState.get_cat(old_id)
+	if kitten.is_empty() or id != GameState.last_kitten_id or old.is_empty() or id == old_id:
+		_comparison_list(id)
+		return
+	_ui.panel_start("breed", "猫咪对比", "满级预估按双方 Lv.%d、健康和亲密均为 100 计算，保留各自的标签与专精。" % Economy.MAX_LEVEL)
+	var table := _row(490)
+	table.name = "KittenComparison"
+	_hud.plate(table, Rect2(0, 0, 578, 490), Flat.SOFT, 30)
+	_hud.image(table, Flat.icon("paw"), Rect2(251, 55, 76, 76))
+	var labels := ["初始吸引力", "当前吸引力", "满级预估", "五星标签", "特殊外观"]
+	for i in labels.size():
+		var y := 243 + i * 48
+		if i % 2 == 0:
+			_hud.plate(table, Rect2(9, y, 560, 46), "fffaf0cd", 22)
+		_text(table, labels[i], Rect2(213, y, 152, 46), 21, Flat.MUTED)
+	_comparison_column(table, kitten, 9, "小猫")
+	_comparison_column(table, old, 367, "在养")
+	if _basket_full():
+		var reason := GameState.kitten_swap_reason(id, old_id)
+		var action := "替换  %s  ·  查看出售详情" % old.name if reason.is_empty() else "不可替换  ·  " + reason
+		_ui.add_feature_button(action, _ask_swap.bind(id, old_id), not reason.is_empty(), "paw", Flat.YELLOW).name = "KittenSwapButton"
+	_ui.add_feature_button("换一只对比", _comparison_list.bind(id), false, "cats", Flat.MINT)
+	_ui.add_feature_button("返回猫篮" if GameState.basket_ready() else "返回出生记录", _birth, false, "back")
+
+func _comparison_header(table: Control, cat: Dictionary, x: int, role: String) -> void:
+	var selling := role == "出售"
+	var fill := "ffe0d3" if selling else ("d9efe3" if role in ["小猫", "留养"] else "ffebd8")
+	var col: Panel = _hud.plate(table, Rect2(x, 7, 202, 229), fill, 24)
+	_portrait(col, cat, Rect2(37, 0, 128, 128))
+	_text(col, role, Rect2(3, 2, 55, 35), 18, PEACH if selling else GREEN)
+	_text(col, cat.name, Rect2(7, 115, 188, 36), 23)
+	_text(col, "%s  Lv.%d" % [cat.breed, Economy.level(cat)], Rect2(5, 148, 192, 34), 19, Flat.MUTED)
+	Flat.cat_badges(col, cat, Rect2(22, 185, 158, 35), 20)
+
+func _comparison_column(table: Control, cat: Dictionary, x: int, role: String) -> void:
+	_comparison_header(table, cat, x, role)
+	var projected := cat.duplicate()
+	projected.health = 100
+	projected.bond = 100
+	var stars := 0
+	for tag in cat.traits:
+		if int(cat.trait_ranks.get(tag, 1)) == 5:
+			stars += 1
+	var look := Genetics.appearance(cat)
+	var values := ["%.2f" % Economy.initial_attraction(cat), Economy.attraction_text(cat),
+		Economy.attraction_text(projected, Economy.MAX_LEVEL - Economy.level(cat)), "%d / %d" % [stars, cat.traits.size()],
+		"%s +%d%%" % [look, Economy.appearance_bonus(cat)] if look else "无"]
+	for i in values.size():
+		_text(table, values[i], Rect2(x, 243 + i * 48, 202, 46), 25 if i == 2 else 22, GREEN if i == 2 else Flat.INK)
+
+func _ask_swap(id: int, old_id: int) -> void:
+	var reason := GameState.kitten_swap_reason(id, old_id)
+	if reason:
+		_compare_kitten(id, old_id)
+		_ui.show_notice(reason)
+		return
+	var old := GameState.get_cat(old_id)
+	var price := Economy.sell_price(old)
+	var refund := Economy.upgrade_refund(old)
+	_ui.panel_start("breed", "确认替换", "将永久出售「%s」，无法撤销。" % old.name)
+	var row := _row(236)
+	# Keep both portraits on the same side as in the comparison.
+	_comparison_header(row, GameState.pending_kitten, 9, "留养")
+	_comparison_header(row, old, 367, "出售")
+	_hud.image(row, Flat.icon("paw"), Rect2(251, 73, 76, 76))
+	var slot := GameState.cafe_slots.find(old_id)
+	_ui.panel_line("小猫将接替猫咖的第 %d 个岗位。" % (slot + 1) if slot >= 0 else "小猫将入住猫舍，猫咖阵容不变。")
+	_ui.panel_line("出售 %d 金币  +  升级返还 %d 金币" % [price - refund, refund])
+	_ui.add_feature_button("取消  ·  返回对比", _compare_kitten.bind(id, old_id), false, "back").name = "KittenSwapCancel"
+	var confirm: Button = _ui.add_feature_button("确认出售并留养  ·  到账 %d 金币" % price, _swap.bind(id, old_id, price, slot), true, "coin", "ffe0d3")
+	confirm.name = "KittenSwapConfirm"
+	confirm.get_tree().create_timer(.35).timeout.connect(confirm.set_disabled.bind(false))
+
+func _swap(id: int, old_id: int, price: int, slot: int) -> void:
+	if slot != GameState.cafe_slots.find(old_id) or not GameState.swap_kitten(id, old_id, price):
+		_compare_kitten(id, old_id)
+		_ui.show_notice("猫咪状态或价格有变化，请重新确认")
+		return
+	_ui.refresh_ui()
+	_birth()
+	_ui.show_notice("小猫已%s，收到 %d 金币" % ["接替上岗" if slot >= 0 else "入住猫舍", price])
+
 func _basket_choices(kitten: Dictionary) -> void:
 	var full := GameState.cats.size() >= GameState.house_capacity()
 	var id := int(kitten.id)
-	var keep := "留养   ·   请先腾出 1 个猫位" if full else "留养   ·   接回猫舍"
+	var keep := "猫舍已满  ·  可点上方「对比换猫」" if full else "留养   ·   接回猫舍"
 	_ui.add_feature_button(keep, _keep.bind(id), full, "paw", Flat.YELLOW).name = "KeepKitten"
 	if GameState.unlocked("adoption"):
 		_ui.add_feature_button("送养   ·   查看领养委托", _ui.open_action.bind("adoption"), false, "heart_note", "d9efe3").name = "AdoptKitten"

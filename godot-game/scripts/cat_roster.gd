@@ -671,8 +671,10 @@ func _draw_selected(cat: Dictionary, states: Array, wish: Dictionary) -> void:
 	var title := str(cat.name)
 	var appearance := Genetics.appearance(cat)
 	if not appearance.is_empty():
+		if viewing:
+			appearance += " · 吸引力 +%d%%" % CafeEconomy.appearance_bonus(cat)
 		var mark := Rect2(225, 423 - CONTENT_Y, 270, 43) if viewing else Rect2(26, 608 - CONTENT_Y, 168, 54)
-		var detail := _text(_stats, appearance, mark, 20 if not viewing else 22, "704377")
+		var detail := _text(_stats, appearance, mark, 20 if not viewing else 17, "704377")
 		detail.name = "SpecialAppearance"
 		detail.add_theme_stylebox_override("normal", UI.box("efe1f4", 24))
 	if viewing:
@@ -749,10 +751,14 @@ func _draw_meta(cat: Dictionary, states: Array) -> void:
 		attraction.add_theme_stylebox_override("normal", UI.box("d9efe5", 21))
 		attraction.name = "CafeAttraction"
 		attraction.mouse_filter = Control.MOUSE_FILTER_STOP
-		attraction.tooltip_text = "初始吸引力范围：%s" % CafeEconomy.attraction_range_text(cat)
+		var details := "初始 %s（%s）" % [String.num(CafeEconomy.initial_attraction(cat), 2), CafeEconomy.attraction_range_text(cat)]
+		var bonus := CafeEconomy.appearance_bonus(cat)
+		if bonus:
+			details += " · 特殊外观 +%d%%" % bonus
+		attraction.tooltip_text = details
 		attraction.gui_input.connect(func(event: InputEvent) -> void:
 			if (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT) or (event is InputEventScreenTouch and event.pressed):
-				_tell("同品质同品阶初始范围：%s" % CafeEconomy.attraction_range_text(cat)))
+				_tell(details, 2.8))
 	else:
 		for state in states:
 			var width := str(state[1]).length() * 23 + 5
