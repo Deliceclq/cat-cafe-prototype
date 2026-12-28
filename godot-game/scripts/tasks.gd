@@ -23,6 +23,19 @@ const ITEMS := {
 	"premium_toys": "高级玩具", "breed_boosts": "繁育加速", "treatment_boosts": "治疗加速"
 }
 
+const REQUIRES := {"daily_breed": "breed", "weekly_breed": "breed",
+	"daily_dispatch": "dispatch", "weekly_dispatch": "dispatch", "daily_letter": "event",
+	"daily_adopt": "adoption", "daily_promo": "promo"}
+
+# Keep today's roll and earned progress stable as new features open.
+static func available(store, weekly: bool) -> Array:
+	if not store.unlocked("task"):
+		return []
+	return keys(store.tasks, weekly).filter(func(key): return store.unlocked(REQUIRES.get(key, "task")))
+
+static func available_reward(store, weekly: bool) -> bool:
+	return available(store, weekly).any(func(key): return claimable(store.tasks, key))
+
 static func _daily_keys(day: int) -> Array:
 	# Keep one approachable care goal, then sample four without replacement.
 	var rng := RandomNumberGenerator.new()
@@ -120,11 +133,12 @@ static func reputation(key: String) -> int:
 	return 3 if WEEKLY.has(key) else 1
 
 static func claim(store, key: String) -> bool:
-	if not claimable(store.tasks, key):
+	if not claimable(store.tasks, key) or key not in available(store, WEEKLY.has(key)):
 		return false
 	var task := definition(key)
 	store.tasks[key + "_claimed"] = true
 	store.set(task.item, int(store.get(task.item)) + int(task.amount))
 	store.reputation += reputation(key)
+	store.manager_record("task", reputation(key))
 	store.save_game()
 	return true

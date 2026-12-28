@@ -41,11 +41,19 @@ func open(main, category: String, names: Dictionary, effect: Callable) -> void:
 	_catalog(category)
 
 func _products() -> Array:
-	if _category in Layout.ROOMS:
-		return Layout.ROOMS[_category]
+	var products: Array
 	if _category == "all":
-		return ["food", "premium", "toy"] + Layout.ROOMS.house + GameState.BOOST_PRICES.keys()
-	return GOODS.keys().filter(func(key): return GOODS[key].group == _category)
+		products = ["food", "premium", "toy"] + Layout.ROOMS.house + GameState.BOOST_PRICES.keys()
+	elif _category in Layout.ROOMS:
+		products = Layout.ROOMS[_category]
+	else:
+		products = GOODS.keys().filter(func(key): return GOODS[key].group == _category)
+	return products.filter(_available)
+
+func _available(key: String) -> bool:
+	if key == "breed":
+		return GameState.unlocked("breed")
+	return GOODS.has(key) or (Layout.FOOTPRINT.has(key) and GameState.unlocked("decor"))
 
 func _price(key: String) -> int:
 	match key:
@@ -79,6 +87,9 @@ func _row(key: String, height: int) -> Control:
 	return row
 
 func _catalog(category: String, offset := 0) -> void:
+	var decor := GameState.unlocked("decor")
+	if not decor and category in Layout.ROOMS:
+		category = "all"
 	_category = category
 	_selected = ""
 	var cafe := category == "cafe"
@@ -89,7 +100,11 @@ func _catalog(category: String, offset := 0) -> void:
 	tabs.name = "ShopRooms"
 	hud.place(_ui.feature_tabs, tabs, Rect2(0, 0, 578, 78))
 	hud.plate(tabs, Rect2(0, 0, 578, 78), Flat.SOFT, 39)
-	for i in 2:
+	if not decor:
+		hud.image(tabs, Flat.icon("to_house"), Rect2(25, 10, 58, 58))
+		hud.text(tabs, "猫舍用品", Rect2(86, 0, 130, 78), 26)
+		hud.text(tabs, "店长 %d 级可购买家具" % GameState.Manager.required("decor"), Rect2(244, 0, 310, 78), 22, Flat.MUTED)
+	for i in (2 if decor else 0):
 		var target := "all" if i == 0 else "cafe"
 		var tab: Button = hud.button(tabs, "Shop_" + target, Rect2(i * 289, 0, 289, 78), _catalog.bind(target))
 		tab.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -101,9 +116,12 @@ func _catalog(category: String, offset := 0) -> void:
 		var filters := Control.new()
 		filters.name = "ShopFilters"
 		hud.place(_ui.feature_tabs, filters, Rect2(0, 92, 578, 63))
+		var step := 117 if decor else 146
 		var i := 0
 		for key in FILTERS:
-			var tab: Button = hud.button(filters, "Filter_" + key, Rect2(i * 117, 0, 110, 63), _catalog.bind(key))
+			if not decor and key == "house":
+				continue
+			var tab: Button = hud.button(filters, "Filter_" + key, Rect2(i * step, 0, step - 7, 63), _catalog.bind(key))
 			tab.mouse_filter = Control.MOUSE_FILTER_PASS
 			Flat.skin(tab, Flat.YELLOW if key == category else Flat.SOFT, 23, 31)
 			tab.text = FILTERS[key]
@@ -122,7 +140,7 @@ func _catalog(category: String, offset := 0) -> void:
 	_ui.feature_actions.add_child(grid)
 	for key in _products():
 		_card(grid, key)
-	if category == "toy":
+	if category == "toy" and GameState.unlocked("task"):
 		_ui.panel_line("高级玩具可通过任务或猫咪展会获得")
 	if not _origin.is_empty():
 		_ui.add_feature_button("返回" + _ui.top_hud.LABELS[_origin], _ui.open_action.bind(_origin), false, "back").name = "ShopReturn"
@@ -161,6 +179,8 @@ func _card(grid: GridContainer, key: String) -> void:
 		button.mouse_filter = Control.MOUSE_FILTER_PASS
 
 func _preview(key: String) -> void:
+	if not _available(key):
+		return
 	_offset = _ui._scroll.scroll_vertical
 	_selected = key
 	_detail(key, 1)
@@ -204,7 +224,7 @@ func back() -> void:
 	_catalog(_category, _offset)
 
 func _confirm(key: String, count: int, unit_price: int) -> void:
-	if _selected != key or _ui._page != "shop" or not _ui.feature_panel.visible:
+	if _selected != key or not _available(key) or _ui._page != "shop" or not _ui.feature_panel.visible:
 		return
 	if _price(key) != unit_price:
 		_detail(key, 1)

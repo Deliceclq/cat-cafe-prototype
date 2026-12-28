@@ -69,6 +69,7 @@ func _run() -> void:
 		preload("res://tests/tasks_rules.gd").run(check)
 		preload("res://tests/market_rules.gd").run(check)
 		preload("res://tests/care_rules.gd").run(check)
+		preload("res://tests/manager_rules.gd").run(check)
 		_roster_rules()
 		_economy_rules()
 		_expansion_rules()
@@ -90,6 +91,8 @@ func _roster_rules() -> void:
 	first_day.tick(2)
 	check(first_day.cat_actors.has(2) and first_day.customers.size() == 1, "new games show a working cat and the first guest within two seconds")
 	main.logged_in = true
+	check(initial.manager_xp() == 0 and not initial.unlocked("breed") and initial.feed(1) and initial.feed(3)
+		and initial.manager_level() == 2, "Two first meals unlock breeding while the first guest is visiting")
 	main.refresh_ui()
 	main.open_action("breed")
 	check(initial.breeding.is_empty() and main._page == "breed", "the breeding shortcut does not automatically pair cats")
@@ -727,11 +730,19 @@ func _seed_restart() -> void:
 	var file := FileAccess.open(state.SAVE_PATH, FileAccess.READ)
 	var payload: Dictionary = JSON.parse_string(file.get_as_text())
 	check(not payload.has("customers"), "runtime customer objects never enter the save file")
+	# Exercise the actual pre-manager save format through a fresh Godot process.
+	file.close()
+	payload.erase("manager")
+	file = FileAccess.open(state.SAVE_PATH, FileAccess.WRITE)
+	file.store_string(JSON.stringify(payload))
+	file.close()
 	print("RESTART_FIXTURE_READY")
 
 func _restart_and_ui() -> void:
 	var state: Node = get_node("/root/GameState")
 	check(state.coins == 777 and state.cafe_pending == 17, "a new Godot process restores coins and pending money")
+	check(state.manager_level() >= 10 and not state.guide_active() and state.unlocked("adoption"),
+		"Existing players keep their full set of features without a new-player prompt")
 	check(String(state.cafe_operation["menu"]) == "dessert", "menu selection survives a real process restart")
 	var main = load("res://main.tscn").instantiate()
 	get_tree().root.add_child(main)

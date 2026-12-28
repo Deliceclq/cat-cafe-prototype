@@ -134,6 +134,8 @@ static func paid(store: Node, cat: Dictionary, guest: Dictionary, clock: float, 
 	return bonus
 
 static func outing_blocked(store: Node, cat: Dictionary) -> String:
+	if not store.unlocked("dispatch"):
+		return "店长 6 级解锁派遣"
 	if store.dispatches.any(func(job): return int(job.line) == STREET):
 		return "街区散步已有队伍"
 	return store.dispatch_unavailable_reason(cat, STREET)
@@ -178,6 +180,7 @@ static func resolve(store: Node, item: Dictionary, first: bool) -> bool:
 	cat.bond = mini(100, int(cat.get("bond", 0)) + bond)
 	record.pending = false
 	preload("res://scripts/tasks.gd").count(store.tasks, "letter")
+	store.manager_record("event")
 	if step == 0 and not first:
 		# Declining one invitation should never lock a cat out of future stories.
 		record.name = _name(store, cat)

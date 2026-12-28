@@ -444,6 +444,8 @@ func estimated_income() -> int:
 	return roundi(expected)
 
 func _can_write() -> bool:
+	if not store.unlocked("event"):
+		return false
 	return _away_letters < AWAY_LETTER_LIMIT if settling_offline else stories_enabled
 
 func _spawn() -> void:

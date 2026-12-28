@@ -43,6 +43,7 @@ static func run(check: Callable) -> void:
 		and state.coins == cash and Visits.advance(state) == 0, "Generic accept never bypasses choices or queues a backlog")
 	state.events.clear()
 	var photo := _offer(state, "photo")
+	var manager_xp := state.manager_xp()
 	state.cats[0].odd_eyes = true
 	state.cats[0].sick = true
 	check.call(not Visits.finish(state, photo, [1]), "Recheck availability at confirmation")
@@ -50,6 +51,7 @@ static func run(check: Callable) -> void:
 	check.call(Visits.finish(state, photo, [1]) and state.coins == cash + 105, "Odd eyes earn the photo bonus")
 	check.call(state.load_game() and not Visits.finish(state, photo, [1]) and state.coins == cash + 105,
 		"Reopening a completed photo cannot pay twice")
+	check.call(state.manager_xp() == manager_xp + 5, "Only a successful photo pays manager experience once")
 	cash = state.coins
 	var birthday := _offer(state, "birthday")
 	check.call(not Visits.finish(state, birthday, [1, 1]) and not Visits.finish(state, birthday, [2])

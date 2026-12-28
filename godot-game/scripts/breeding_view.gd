@@ -106,7 +106,7 @@ func _pick() -> void:
 		prompt = "再选一只猫，就能预览遗传结果"
 	_ui.panel_start("breed", "猫咪繁育", prompt)
 	_pair_art(false, true)
-	if full:
+	if full and GameState.unlocked("adoption"):
 		_ui.add_feature_button("领养委托  ·  为猫咪寻找新家", _ui.open_action.bind("adoption"), false, "heart_note", "d9efe3")
 	if _has_kitten():
 		_ui.add_feature_button("查看上次出生记录", _birth, false, "note", "ffedbc")
@@ -130,9 +130,11 @@ func _pick() -> void:
 		button.name = "Parent%d" % id
 		Roster.tint_button_icon(button, cat)
 	if GameState.cats.size() < 2:
-		_ui.panel_line("还需要一只猫咪，去猫舍的宠物市场看看吧。")
-	_ui.add_feature_button("繁育限定图鉴   ·   %d / %d" % [GameState.collected_coats.size(), GameState.BREEDS.size()],
-		_ui.common_actions.rare_album.bind(_ui), false, "album", "dfece8")
+		var market := "去猫舍的宠物市场看看吧。" if GameState.unlocked("market") else "店长 %d 级开放宠物市场。" % GameState.Manager.required("market")
+		_ui.panel_line("还需要一只猫咪，" + market)
+	if GameState.unlocked("album"):
+		_ui.add_feature_button("繁育限定图鉴   ·   %d / %d" % [GameState.collected_coats.size(), GameState.BREEDS.size()],
+			_ui.common_actions.rare_album.bind(_ui), false, "album", "dfece8")
 
 func _select(id: int) -> void:
 	var slot := _selected.find(id)
@@ -230,15 +232,17 @@ func _compare(waiting: bool) -> void:
 	else:
 		var full := GameState.free_cat_spaces() == 0
 		var action := "确认繁育    ·    免费    ·    " + Genetics.duration_text(int(odds.seconds))
-		if not GameState.tasks.get("weekly_breed_claimed", false):
+		if GameState.unlocked("task") and not GameState.tasks.get("weekly_breed_claimed", false):
 			action += "   ·   周任务 +%d" % GameState.Tasks.birth_points(odds.base_minutes)
 		if full:
 			action += "\n满员时小猫暂住猫篮"
 		var confirm: Button = _ui.add_feature_button(action, _confirm.bind(odds), false, "breed", Flat.YELLOW)
 		confirm.name = "ConfirmBreeding"
 		if full:
-			_ui.panel_line("猫篮只住 1 只小猫。腾出位置留养、送养或出售后，才能再次繁育。")
-			_ui.add_feature_button("查看领养委托", _ui.open_action.bind("adoption"), false, "heart_note", "d9efe3")
+			var choices := "留养、送养或出售" if GameState.unlocked("adoption") else "留养或出售"
+			_ui.panel_line("猫篮只住 1 只小猫。%s后，才能再次繁育。" % choices)
+			if GameState.unlocked("adoption"):
+				_ui.add_feature_button("查看领养委托", _ui.open_action.bind("adoption"), false, "heart_note", "d9efe3")
 		_ui.add_feature_button("查看遗传规则", _rules, false, "note")
 
 func _care_panel() -> void:
@@ -475,25 +479,29 @@ func _birth() -> void:
 		_text(family, "%s  %d★" % [origin.tag, kitten.trait_ranks[origin.tag]], Rect2(358, y, 192, 41), 22, GREEN)
 	var extra := "、".join(kitten.traits.slice(2))
 	_text(family, "自己的个性  ·  " + extra, Rect2(12, 102, 554, 44), 21, PEACH)
-	_choice = _row(112)
+	var adoption := GameState.unlocked("adoption")
+	var height := 112 if adoption else 61
+	_choice = _row(height)
 	_choice.name = "KittenChoice"
-	_hud.plate(_choice, Rect2(0, 0, 578, 112), "e1f0e8", 28)
+	_hud.plate(_choice, Rect2(0, 0, 578, height), "e1f0e8", 28)
 	_hud.image(_choice, Flat.icon("cafe"), Rect2(15, 8, 45, 45))
-	_hud.image(_choice, Flat.icon("heart_note"), Rect2(15, 58, 45, 45))
-	for i in 2:
+	for i in (2 if adoption else 1):
 		var label: Label = _hud.text(_choice, "", Rect2(68, 6 + i * 50, 494, 49), 22, GREEN if i == 0 else Flat.INK)
 		label.name = "Attraction" if i == 0 else "AdoptionValue"
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	_hud.text(_choice, "›", Rect2(530, 56, 42, 47), 29, GREEN)
-	var offer_link: Button = _hud.button(_choice, "ViewOffer", Rect2(0, 53, 578, 59), _view_offer.bind(int(kitten.id)))
-	offer_link.mouse_filter = Control.MOUSE_FILTER_PASS
+	if adoption:
+		_hud.image(_choice, Flat.icon("heart_note"), Rect2(15, 58, 45, 45))
+		_hud.text(_choice, "›", Rect2(530, 56, 42, 47), 29, GREEN)
+		var offer_link: Button = _hud.button(_choice, "ViewOffer", Rect2(0, 53, 578, 59), _view_offer.bind(int(kitten.id)))
+		offer_link.mouse_filter = Control.MOUSE_FILTER_PASS
 	_refresh_choice(kitten)
 	if GameState.basket_ready():
 		_basket_choices(kitten)
 		return
 	_ui.add_feature_button("查看小猫档案", _ui.open_cat_profile.bind(int(kitten.id)), false, "note", Flat.YELLOW)
-	_ui.add_feature_button("查看领养委托", _ui.open_action.bind("adoption"), false, "heart_note", "d9efe3")
+	if adoption:
+		_ui.add_feature_button("查看领养委托", _ui.open_action.bind("adoption"), false, "heart_note", "d9efe3")
 	_ui.add_feature_button("返回繁育室", _pick, false, "back")
 
 func _refresh_choice(kitten: Dictionary) -> void:
@@ -503,11 +511,14 @@ func _refresh_choice(kitten: Dictionary) -> void:
 		var action := "补上空位" if forecast.replaced.is_empty() else "替换 " + str(forecast.replaced.name).left(7)
 		var prefix := "留养后" if GameState.basket_ready() else ""
 		shift = "%s%s   ·   总吸引力 %+.2f" % [prefix, action, forecast.delta]
-	var offer := GameState.Adoption.best_offer(GameState, GameState.adoption_board(), kitten)
-	var adoption := "暂无可送养的委托"
-	if not offer.is_empty():
-		adoption = "%d 份委托  ·  最高 %d 金币（含奖励 %d）" % [offer.count, offer.total, offer.bonus]
-	for line in [[_choice.get_node("Attraction"), shift], [_choice.get_node("AdoptionValue"), adoption]]:
+	var lines := [[_choice.get_node("Attraction"), shift]]
+	if _choice.has_node("AdoptionValue") and GameState.unlocked("adoption"):
+		var offer := GameState.Adoption.best_offer(GameState, GameState.adoption_board(), kitten)
+		var adoption := "暂无可送养的委托"
+		if not offer.is_empty():
+			adoption = "%d 份委托  ·  最高 %d 金币（含奖励 %d）" % [offer.count, offer.total, offer.bonus]
+		lines.append([_choice.get_node("AdoptionValue"), adoption])
+	for line in lines:
 		var label: Label = line[0]
 		if label.text == line[1]:
 			continue
@@ -527,7 +538,8 @@ func _basket_choices(kitten: Dictionary) -> void:
 	var id := int(kitten.id)
 	var keep := "留养   ·   请先腾出 1 个猫位" if full else "留养   ·   接回猫舍"
 	_ui.add_feature_button(keep, _keep.bind(id), full, "paw", Flat.YELLOW).name = "KeepKitten"
-	_ui.add_feature_button("送养   ·   查看领养委托", _ui.open_action.bind("adoption"), false, "heart_note", "d9efe3").name = "AdoptKitten"
+	if GameState.unlocked("adoption"):
+		_ui.add_feature_button("送养   ·   查看领养委托", _ui.open_action.bind("adoption"), false, "heart_note", "d9efe3").name = "AdoptKitten"
 	_ui.add_feature_button("出售   ·   %d 金币" % Economy.sell_price(kitten), _ask_sale.bind(id), false, "coin").name = "SellKitten"
 	if full:
 		_ui.panel_line("猫舍 %d / %d 只   ·   %s" % [GameState.cats.size(), GameState.house_capacity(), _capacity])

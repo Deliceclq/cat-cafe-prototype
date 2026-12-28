@@ -22,6 +22,8 @@ var _shown_cleanliness := -1
 var _shown_wish := {}
 
 func open(key: String, main, context: Dictionary = {}) -> void:
+	if not GameState.unlocked(key):
+		return
 	_ui = main
 	_timers.clear()
 	match key:
@@ -439,18 +441,22 @@ func _management_links() -> void:
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_ui.feature_actions.add_child(row)
 	var placed: int = GameState.room_layouts.house.size()
+	var width := 282 if GameState.unlocked("decor") else 578
 	for i in hud.MANAGEMENT.house.size():
 		var key: String = hud.MANAGEMENT.house[i]
+		if not GameState.unlocked(key):
+			continue
 		var cleaning := key == "clean"
-		var card: Button = hud.button(row, key, Rect2(296 * i, 0, 282, 120), _ui.open_action.bind(key))
-		hud.plate(card, Rect2(0, 0, 282, 120), "d9efe5" if cleaning else "fee9c0", 26)
-		hud.image(card, Flat.icon(key), Rect2(12, 18, 84, 84))
-		hud.text(card, "清洁房间" if cleaning else "家具布局", Rect2(92, 16, 174, 45), 25)
+		var card: Button = hud.button(row, key, Rect2(296 * i, 0, width, 120), _ui.open_action.bind(key))
+		hud.plate(card, Rect2(0, 0, width, 120), "d9efe5" if cleaning else "fee9c0", 26)
+		var offset := (width - 282) / 2
+		hud.image(card, Flat.icon(key), Rect2(offset + 12, 18, 84, 84))
+		hud.text(card, "清洁房间" if cleaning else "家具布局", Rect2(offset + 92, 16, 174, 45), 25)
 		var caption := "清洁度 %d / 100" % _shown_cleanliness if cleaning else "已摆放 %d 件" % placed
 		var dirty := cleaning and _shown_cleanliness < 20
-		hud.text(card, caption, Rect2(92, 61, 174, 40), 20, "a13c26" if dirty else Flat.MUTED)
+		hud.text(card, caption, Rect2(offset + 92, 61, 174, 40), 20, "a13c26" if dirty else Flat.MUTED)
 		if dirty and GameState.settings.badges:
-			hud.plate(card, Rect2(249, 10, 21, 21), Flat.CORAL, 11).name = "NeedsCleaning"
+			hud.plate(card, Rect2(width - 33, 10, 21, 21), Flat.CORAL, 11).name = "NeedsCleaning"
 
 func _house() -> void:
 	_shown_cleanliness = GameState.room_cleanliness
@@ -477,7 +483,7 @@ func _house() -> void:
 		var details := "升至 %d 级   ·   吸引力加成 %d%% → %d%%\n%s" % [next, Progression.house_bonus(level), Progression.house_bonus(next), hint]
 		if not names.is_empty():
 			details += "\n%d 阶   ·   %s" % [next, names]
-		if GameState.market_quality_limit(next) > GameState.market_quality_limit():
+		if GameState.unlocked("market") and GameState.market_quality_limit(next) > GameState.market_quality_limit():
 			details += "\n市场新增%s品质" % GameState.quality_name(GameState.market_quality_limit(next))
 		_ui.panel_line(details)
 		_ui.meter("扩建资金   %d / %d" % [mini(cost, GameState.coins), cost], mini(cost, GameState.coins), cost, "coin")

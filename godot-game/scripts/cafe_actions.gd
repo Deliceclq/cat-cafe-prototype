@@ -19,7 +19,7 @@ var _slot := -1
 var _ui
 
 func open(key: String, main) -> void:
-	if main.scene_mode != "cafe":
+	if main.scene_mode != "cafe" or not GameState.unlocked(key):
 		return
 	_ui = main
 	_page = key
@@ -69,10 +69,12 @@ func tick(main = _ui) -> void:
 				_manage(main)
 			else:
 				main.feature_body.text = _management_summary(main.cafe_service)
-				_preference_link.text = _preference_action(main.cafe_service)
+				if is_instance_valid(_preference_link):
+					_preference_link.text = _preference_action(main.cafe_service)
 
 func _roster() -> Array:
-	var data := [GameState.cafe_slots.duplicate(), GameState.room_cleanliness < 20]
+	var data := [GameState.cafe_slots.duplicate(), GameState.room_cleanliness < 20,
+		GameState.unlocked("menu"), GameState.unlocked("promo")]
 	for cat in GameState.cats:
 		data.append([cat.id, cat.name, GameState.cat_unavailable_reason(cat), int(cat.satiety) < 15,
 			Economy.level(cat), Economy.attraction(cat), Economy.interaction_fee(cat), Preferences.matches(_group, cat)])
@@ -141,7 +143,7 @@ func _shift(main, slot := -1) -> void:
 		var cost := GameState.cleaning_cost()
 		main.add_feature_button("清洁房间  ·  %d 金币" % cost, _clean.bind(main),
 			GameState.coins < cost, "clean", Flat.MINT).name = "CafeClean"
-	if _group.has("menu"):
+	if _group.has("menu") and GameState.unlocked("menu"):
 		main.add_feature_button("调整菜单  ·  " + _group.target + Preferences.bonus_label(_group),
 			open.bind("menu", main), false, "menu", "ffedb8")
 	main.panel_line("饱腹影响互动收入，心情影响小费。\n点猫咪档案的状态圆环查看加成。")
@@ -277,14 +279,19 @@ func _management_links(main) -> void:
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	main.feature_actions.add_child(row)
 	var hud = main.top_hud
+	var visible_pages: Array = hud.MANAGEMENT.cafe.filter(func(key): return GameState.unlocked(key))
+	var width := (578.0 - 10 * (visible_pages.size() - 1)) / visible_pages.size()
 	for i in hud.MANAGEMENT.cafe.size():
 		var key: String = hud.MANAGEMENT.cafe[i]
-		var card: Button = hud.button(row, key, Rect2(196 * i, 0, 186, 120), main.open_action.bind(key))
-		hud.plate(card, Rect2(0, 0, 186, 120), ["fee9c0", "ffdcd2", "d9efe5"][i], 26)
-		hud.image(card, Flat.icon(key), Rect2(58, 3, 70, 70))
-		hud.text(card, ["菜单管理", "宣传活动", "营业报告"][i], Rect2(0, 71, 186, 40), 23)
+		var slot := visible_pages.find(key)
+		if slot < 0:
+			continue
+		var card: Button = hud.button(row, key, Rect2((width + 10) * slot, 0, width, 120), main.open_action.bind(key))
+		hud.plate(card, Rect2(0, 0, width, 120), ["fee9c0", "ffdcd2", "d9efe5"][i], 26)
+		hud.image(card, Flat.icon(key), Rect2((width - 70) / 2, 3, 70, 70))
+		hud.text(card, ["菜单管理", "宣传活动", "营业报告"][i], Rect2(0, 71, width, 40), 23)
 		if key == "report" and GameState.settings.badges and GameState.cafe_operation.get("report_unread", false):
-			hud.plate(card, Rect2(148, 12, 21, 21), Flat.CORAL, 11).name = "UnreadReport"
+			hud.plate(card, Rect2(width - 38, 12, 21, 21), Flat.CORAL, 11).name = "UnreadReport"
 
 func _manage(main) -> void:
 	var service = main.cafe_service
@@ -307,8 +314,10 @@ func _manage(main) -> void:
 			quick_shift.name = "CafeQuickShift"
 			Roster.tint_button_icon(quick_shift, cat)
 	var page: String = service.preference_page()
-	_preference_link = main.add_feature_button(_preference_action(service), open.bind(page, main), false, page, "ffedb8")
-	_preference_link.name = "CafePreference"
+	_preference_link = null
+	if GameState.unlocked(page):
+		_preference_link = main.add_feature_button(_preference_action(service), open.bind(page, main), false, page, "ffedb8")
+		_preference_link.name = "CafePreference"
 	var level := GameState.cafe_level
 	var cost: int = service.expansion_cost()
 	main.panel_line("猫舍吸引力 +%d%%   ·   猫咖客流 +%d%%" % [Progression.house_bonus(GameState.house_level), Progression.cafe_bonus(level)])

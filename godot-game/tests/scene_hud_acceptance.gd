@@ -94,6 +94,13 @@ func _room_ids() -> Array:
 func _room(room: String) -> void:
 	var cafe := room == "cafe"
 	_check(main.scene_mode == room and main.top_hud.is_visible_in_tree(), "Enter " + room)
+	var building := "猫咖" if cafe else "猫舍"
+	var level := GameState.cafe_level if cafe else GameState.house_level
+	var cost: int = main.cafe_service.expansion_cost() if cafe else GameState.house_upgrade_cost()
+	_check(buttons.manager.get_node("RoomLevel").text == "%s Lv.%d" % [building, level] and
+		buttons.manager.tooltip_text.ends_with("%s扩建资金  %d / %d" % [building, GameState.coins, cost]) and
+		is_equal_approx(main.top_hud._xp.size.x, 125 * minf(1.0, float(GameState.coins) / cost)),
+		"Show the current building level and expansion funds in " + room)
 	_room_bounds(room)
 	var preference: Control = main.top_hud.get_node("GuestGroup")
 	_check(preference.visible == cafe and not preference.get_global_rect().intersects(buttons.manager.get_global_rect())
@@ -180,15 +187,25 @@ func _room(room: String) -> void:
 func _folds() -> void:
 	var left := main.top_hud.find_child("fold_left", true, false) as Button
 	var right := main.top_hud.find_child("fold_right", true, false) as Button
+	var left_arrow: TextureRect = main.top_hud._folds.left
+	var right_arrow: TextureRect = main.top_hud._folds.right
+	_check(is_equal_approx(left_arrow.rotation_degrees, 90.0) and is_equal_approx(right_arrow.rotation_degrees, 90.0),
+		"Both expanded menus point up")
 	await _tap(left)
+	_check(is_equal_approx(left_arrow.rotation_degrees, -90.0) and is_equal_approx(right_arrow.rotation_degrees, 90.0),
+		"Collapsing the left menu points only its arrow down")
 	_check(not buttons.event.visible and buttons.shift.visible and buttons.decor.visible, "Collapse only the left shortcuts")
 	await _tap(right)
 	_check(not buttons.shift.visible and not buttons.decor.visible and buttons.switch.visible and
 		buttons.income.visible and buttons.shop.visible, "Keep quick actions when folded")
 	await _tap(buttons.switch)
+	_check(is_equal_approx(left_arrow.rotation_degrees, -90.0) and is_equal_approx(right_arrow.rotation_degrees, -90.0),
+		"Both collapsed menus still point down after a room switch")
 	_check(main.scene_mode == "house" and not buttons.clinic.visible and not buttons.event.visible and not buttons.decor.visible,
 		"Retain folded sides on entering the cattery")
 	await _tap(right)
+	_check(is_equal_approx(left_arrow.rotation_degrees, -90.0) and is_equal_approx(right_arrow.rotation_degrees, 90.0),
+		"Reopening the right menu points only its arrow up")
 	_check(buttons.clinic.visible and buttons.house.visible and not buttons.decor.visible
 		and not buttons.shift.visible and not buttons.event.visible, "Expand only the cattery shortcuts on the right")
 	await _tap(left)
@@ -1205,7 +1222,174 @@ func _invitation() -> void:
 	GameState.coins = coins
 	await _close()
 
+func _first_steps() -> void:
+	var card := main.top_hud.get_node_or_null("FirstSteps") as BaseButton
+	var level := buttons.manager.get_node_or_null("ManagerLevel") as Label
+	if not _check(card != null and card.is_visible_in_tree() and level != null and level.is_visible_in_tree()
+			and GameState.guide_active() and GameState.manager_xp() == 0 and "1" in level.text,
+			"A new player sees one actionable guide and a level-one manager"):
+		return
+	_check(get_viewport().get_visible_rect().encloses(card.get_global_rect()) and
+		not card.get_global_rect().intersects(buttons.switch.get_global_rect()) and
+		not card.get_global_rect().intersects(buttons.income.get_global_rect()),
+		"First steps leave the room switch and collection targets clear")
+	var locked_tabs := [buttons.breed, buttons.task]
+	_check(not buttons.bag.visible and not buttons.shift.visible, "New accounts begin with both shortcut rails folded")
+	await _tap(main.top_hud.get_node("fold_left"))
+	await _tap(main.top_hud.get_node("fold_right"))
+	_check(buttons.bag.visible and buttons.shift.visible, "Starter shortcuts can be opened at any time")
+	_check(locked_tabs.all(func(tab): return tab.is_visible_in_tree() and tab.disabled)
+		and not buttons.shop.disabled and not buttons.cats.disabled, "Keep navigation positions while locking later tabs")
+	await _tap(card.get_node("Skip"))
+	_check(not GameState.guide_active() and not card.visible and not GameState.unlocked("breed"),
+		"Skipping dismisses the guide without bypassing feature gates")
+	main.open_action("breed")
+	_check(main._page != "breed" and GameState.breeding.is_empty(), "A direct shortcut cannot bypass a locked tab")
+	if main.feature_panel.visible:
+		await _close()
+	# Test pending rewards too. An empty account could mask a leaked badge.
+	GameState.tasks.daily_feed = 3
+	GameState.add_event("第一封来信", "测试来信")
+	main.refresh_ui()
+	_check(not buttons.task.get_node("Hint").is_visible_in_tree() and not buttons.event.get_node("Hint").is_visible_in_tree(),
+		"Ready rewards for unavailable features do not create actionable alerts")
+	main._welcome.open(main, {"away_seconds": 600, "income": 20, "served": 1, "fees": 5, "tips": 1,
+		"capped": false, "trips": [], "letters": 1, "refills": 2, "photos": 0, "cured": 0})
+	_check(main.feature_actions.has_node("WelcomeCollect") and not ["Market", "Letters", "Task", "Orders", "Dispatch"].any(
+		func(key): return main.feature_actions.has_node("Welcome" + key)),
+		"Returning players can collect without seeing shortcuts to locked activities")
+	main._close_page()
+	GameState.tasks.daily_feed = 0
+	GameState.events.clear()
+	await _tap(buttons.manager)
+	await _tap(main.feature_actions.get_node_or_null("ToggleGuide"))
+	if main.feature_panel.visible:
+		await _close()
+	_check(GameState.guide_active() and card.is_visible_in_tree(), "Reopen the first unfinished step in settings")
+	for key in ["album", "event", "adoption", "decor"]:
+		_check(not buttons[key].is_visible_in_tree(), "Hide advanced cafe shortcut " + key)
+	main.open_action("cafe")
+	_check(main.feature_actions.has_node("ManagementLinks/report") and not main.feature_actions.has_node("ManagementLinks/menu")
+		and not main.feature_actions.has_node("ManagementLinks/promo"),
+		"Reports are available without access to menu controls or promotions")
+	main._close_page()
+	await _tap(buttons.switch)
+	_check(buttons.care.is_visible_in_tree() and not buttons.market.is_visible_in_tree()
+		and not buttons.market.get_node("Hint").is_visible_in_tree() and not buttons.dispatch.is_visible_in_tree(),
+		"The cattery offers care before advertising market and dispatch rewards")
+	main.open_action("market")
+	_check(main._page != "market" and GameState.market_cats.is_empty(), "A locked market does not generate stock")
+	if main.feature_panel.visible:
+		await _close()
+	await _tap(buttons.switch)
+	await _tap(buttons.shop)
+	_check(main.feature_actions.has_node("ShopGrid/Item_food") and main.feature_actions.has_node("ShopGrid/Item_clinic")
+		and not main.feature_actions.has_node("ShopGrid/Item_breed") and not main.feature_actions.has_node("ShopGrid/Item_bed"),
+		"Offer food and medicine immediately, then enable boosters and furniture with their features")
+	await _close()
+
+	var stock := GameState.food_stock
+	await _tap(card)
+	if not _check(is_instance_valid(main.cat_roster) and main.cat_roster.is_visible_in_tree()
+			and GameState.food_stock == stock, "The guide opens care without spending food"):
+		return
+	var roster: Control = main.cat_roster
+	await _tap(roster.find_child("FeedCat", true, false))
+	_check(GameState.manager_xp() == 5 and GameState.get_cat(1).satiety == 90 and buttons.breed.disabled,
+		"The first meal teaches care and advances the meter")
+	if roster.get_node("Profile").visible:
+		await _tap(roster.get_node("Profile/BackToList"))
+	await _tap(roster.find_child("CatRow3", true, false))
+	await _tap(roster.find_child("FeedCat", true, false))
+	await _tap(roster.find_child("CloseRoster", true, false))
+	_check(GameState.manager_level() == 2 and not buttons.breed.disabled and buttons.task.disabled
+		and GameState.food_stock == stock - 2 and "2" in level.text, "Two different meals unlock only the first new tab")
+	await _tap(buttons.breed)
+	_check(main._page == "breed" and GameState.breeding.is_empty(), "Unlocked breeding still requires player confirmation")
+	await _close()
+	GameState.cafe_pending = 20
+	main.refresh_ui()
+	await _tap(buttons.income)
+	_check(GameState.manager_level() == 3 and not buttons.task.disabled and buttons.album.is_visible_in_tree(),
+		"First collection reveals tasks and album without restarting the cafe")
+	for rank in range(4, 11):
+		GameState.manager.xp = GameState.Manager.threshold(rank)
+		main.switch_scene("house" if rank in [6, 7] else "cafe")
+		var key: String = ["decor", "event", "dispatch", "market", "menu", "promo", "adoption"][rank - 4]
+		if rank in [8, 9]:
+			main.open_action("cafe")
+			_check(main.feature_actions.has_node("ManagementLinks/menu")
+				and main.feature_actions.has_node("ManagementLinks/promo") == (rank == 9),
+				"Show only available management actions at level %d" % rank)
+			main._close_page()
+		else:
+			_check(buttons[key].is_visible_in_tree() and not buttons[key].disabled,
+				"Expose the %s shortcut as soon as its level is reached" % key)
+
+
+func _reset_progress() -> void:
+	# The real game reloads main.tscn. Keep the test runner outside that
+	# scene so we can also test the new login and the first autosave.
+	var tree := get_tree()
+	var runner := tree.current_scene
+	tree.current_scene = main
+	GameState.coins = 1320
+	GameState.cafe_level = 4
+	GameState.house_level = 3
+	GameState.cafe_pending = 87
+	main.cafe_service.totals.income = 409
+	GameState.save_game()
+	main.switch_scene("house")
+	await _open("manager")
+	await _tap(main.feature_actions.get_node("DeleteSave"))
+	_check(main.feature_actions.get_node("ConfirmDeleteSave").disabled and
+		not main.feature_actions.has_node("DeleteSave"), "Prevent double tapping to delete")
+	await _tap(main.feature_actions.get_node("CancelDeleteSave"))
+	_check(main.feature_actions.has_node("DeleteSave") and GameState.coins == 1320
+		and FileAccess.file_exists(GameState.SAVE_PATH), "Cancel keeps the original save")
+	await _tap(main.feature_actions.get_node("DeleteSave"))
+	await tree.create_timer(0.5).timeout
+	await _tap(main.feature_actions.get_node("ConfirmDeleteSave"))
+	main = tree.current_scene
+	tree.current_scene = runner
+	main.set_process(false)
+	buttons = main.top_hud.buttons
+	_check(main.login_panel.visible and not main.logged_in and GameState.manager_level() == 1
+		and GameState.cafe_level == 1 and GameState.house_level == 1 and GameState.coins == 320,
+		"Reset from the cattery opens a new login without the former balance or levels")
+	await _tap(main._enter)
+	_check(main.scene_mode == "cafe" and main.top_hud.get_node("FirstSteps").visible and
+		not buttons.shift.visible and not buttons.bag.visible and buttons.breed.disabled,
+		"After deletion the guide and collapsed menus match the first login")
+	_check(main.cafe_service.totals.income == 0 and GameState.cafe_pending == 0
+		and GameState.cats.size() == 3 and GameState.cafe_slots == [2, -1, -1],
+		"New service has its own totals and starter shift")
+	main.cafe_service.tick(5.1)
+	_check(GameState.load_game() and GameState.coins == 320 and GameState.manager_xp() == 0
+		and GameState.guide_active() and GameState.cafe_operation.totals.income == 0,
+		"Autosave cannot resurrect the deleted game")
+
+
 func _run() -> void:
+	# Run the new-player flow against a genuine first login. Recreate the room
+	# afterwards so its receipts, guide state and meals cannot affect the rest.
+	GameState.save_game()
+	var baseline := FileAccess.get_file_as_string(GameState.SAVE_PATH)
+	await get_tree().process_frame
+	main = load("res://main.tscn").instantiate()
+	get_tree().root.add_child(main)
+	main.set_process(false)
+	buttons = main.top_hud.buttons
+	await _settle()
+	await _tap(main.login_panel.find_children("*", "Button", true, false)[0])
+	await _first_steps()
+	await _reset_progress()
+	main.free()
+	var file := FileAccess.open(GameState.SAVE_PATH, FileAccess.WRITE)
+	file.store_string(baseline)
+	file.close()
+	_check(GameState.load_game(), "Restore the untouched starter roster for the full feature fixture")
+	GameState.manager = GameState.Manager.legacy()
 	GameState.settings = {"left": true, "right": true, "badges": true}
 	GameState.room_layouts.house = {"litter_box": [12, 4]}
 	main = load("res://main.tscn").instantiate()
@@ -1235,6 +1419,7 @@ func _run() -> void:
 	await _action("扩张猫咖")
 	_check(GameState.coins == coins - 650 and GameState.cafe_level == 2 and GameState.cafe_slots.size() == 4
 		and main.cafe_service.seat_capacity() == 3, "Pay for one new shift slot and one seat")
+	_check(buttons.manager.get_node("RoomLevel").text == "猫咖 Lv.2", "Show the new cafe level immediately")
 	await _close()
 	_room_navigation()
 	_cat_stride()
@@ -1248,6 +1433,8 @@ func _run() -> void:
 	main.cafe_service.refresh_configuration()
 	main.switch_scene("cafe")
 	main.refresh_ui()
+	_check(buttons.manager.get_node("RoomLevel").text == "猫咖 Lv.10" and main.top_hud._xp.size.x == 125
+		and buttons.manager.tooltip_text.ends_with("猫咖已满级"), "Show the max cafe level in the cafe")
 	await _settle()
 	var seats: Array = main.room_cats._pairs
 	var booked := []
@@ -1306,9 +1493,12 @@ func _adoptions() -> void:
 	_check(GameState.events.front().status == "已完成", "Read the family photo in the event list")
 	await _close()
 	GameState.house_level = 10
+	var previous_room: String = main.scene_mode
+	main.switch_scene("house")
 	main.refresh_ui()
-	_check(buttons.manager.get_node("HouseLevel").text == "猫舍 Lv.10" and main.top_hud._xp.size.x == 125,
-		"Show the max house level instead of reputation in the main HUD")
+	_check(buttons.manager.get_node("RoomLevel").text == "猫舍 Lv.10" and main.top_hud._xp.size.x == 125
+		and buttons.manager.tooltip_text.ends_with("猫舍已满级"), "Show the max house level in the cattery")
+	main.switch_scene(previous_room)
 
 
 func _basket_at_capacity() -> void:

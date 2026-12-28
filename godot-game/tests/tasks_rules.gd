@@ -5,6 +5,7 @@ const State = preload("res://scripts/game_state.gd")
 const Tasks = preload("res://scripts/tasks.gd")
 
 static func run(check: Callable) -> void:
+	_unlocks(check)
 	var store := State.new()
 	var sunday := {"year": 2026, "month": 12, "day": 27, "weekday": Time.WEEKDAY_SUNDAY}
 	var monday := {"year": 2026, "month": 12, "day": 28, "weekday": Time.WEEKDAY_MONDAY}
@@ -83,4 +84,27 @@ static func run(check: Callable) -> void:
 		and restored.tasks.weekly_breed_claimed and Tasks.target(restored.tasks, "weekly_breed") == 13,
 		"The new calendar year is not a weekly reset until Monday")
 	restored.free()
+	store.free()
+
+static func _unlocks(check: Callable) -> void:
+	var store := State.new()
+	store.manager = State.Manager.fresh()
+	var board := ["daily_feed", "daily_dispatch", "daily_letter", "daily_promo", "daily_adopt"]
+	store.tasks = {"task_day": board.duplicate(), "daily_feed": 3, "daily_dispatch": 2, "weekly_dispatch": 15}
+	check.call(not Tasks.available_reward(store, false) and not Tasks.claim(store, "daily_feed"),
+		"Earned progress stays pending while tasks are locked")
+	store.manager.xp = State.Manager.threshold(3)
+	check.call(Tasks.available(store, false) == ["daily_feed"] and Tasks.available_reward(store, false)
+		and not Tasks.available_reward(store, true) and not Tasks.claim(store, "daily_dispatch"),
+		"Level three offers only accessible daily and weekly rewards")
+	var xp := store.manager_xp()
+	check.call(Tasks.claim(store, "daily_feed") and not Tasks.claim(store, "daily_feed")
+		and store.manager_xp() == xp + 5 and not Tasks.available_reward(store, false),
+		"An accessible daily pays manager experience once, with no badge for a locked reward")
+	store.manager.xp = State.Manager.threshold(6)
+	xp = store.manager_xp()
+	check.call(Tasks.available(store, false) == board.slice(0, 3) and Tasks.available_reward(store, true)
+		and Tasks.claim(store, "weekly_dispatch") and not Tasks.claim(store, "weekly_dispatch")
+		and store.manager_xp() == xp + 15 and store.tasks.daily_feed_claimed and store.tasks.task_day == board,
+		"Newly available tasks retain their progress without rerolling or duplicating weekly experience")
 	store.free()

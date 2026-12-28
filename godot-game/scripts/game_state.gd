@@ -6,6 +6,7 @@ const Breeding = preload("res://scripts/breeding.gd")
 const Adoption = preload("res://scripts/adoption.gd")
 const Visits = preload("res://scripts/visitor_events.gd")
 const Tasks = preload("res://scripts/tasks.gd")
+const Manager = preload("res://scripts/manager_progress.gd")
 const BOOST_PRICES := {"breed": 450, "clinic": 120}
 const FOOD_PRICE := 30
 const PREMIUM_FOOD_PRICE := 80
@@ -50,6 +51,7 @@ const QUALITY_RANKS := {"普通": 1, "良好": 2, "稀有": 3, "臻品": 4, "传
 
 var coins: int = 320
 var reputation: int = 0
+var manager: Dictionary = Manager.legacy()
 var house_level: int = 1
 var _legacy_house_spaces := 0
 var cafe_level: int = 1
@@ -96,13 +98,88 @@ var room_clean_cost: int = 20
 
 func _ready() -> void:
 	if not load_game():
-		cats = [
-			make_cat(1, "奶糖", "英短", "普通", 1, "好喂养"),
-			make_cat(2, "团子", "布偶", "良好", 2, "擅长猫咖"),
-			make_cat(3, "橘宝", "橘猫", "普通", 1, "亲人")
-		]
-		# Only a new game starts staffed. An empty saved roster is intentional.
-		put_at_cafe(2, 0)
+		reset_for_new_game()
+		_save_now()
+
+func manager_xp() -> int:
+	return int(manager.xp)
+
+func manager_level() -> int:
+	return Manager.level_for(manager_xp())
+
+func unlocked(key: String) -> bool:
+	return manager.legacy or manager_level() >= Manager.required(key)
+
+func guide_active() -> bool:
+	return manager.guide
+
+func set_guide(active: bool) -> void:
+	if manager.guide != active:
+		manager.guide = active
+		_save_now()
+
+func delete_save() -> bool:
+	if not FileAccess.file_exists(SAVE_PATH):
+		return false
+	return DirAccess.remove_absolute(ProjectSettings.globalize_path(SAVE_PATH)) == OK
+
+func reset_for_new_game() -> void:
+	manager = Manager.fresh()
+	coins = 320
+	reputation = 0
+	house_level = 1
+	_legacy_house_spaces = 0
+	cafe_level = 1
+	food_stock = 12
+	toy_uses = 5
+	premium_food = 0
+	premium_toys = 0
+	breed_boosts = 0
+	treatment_boosts = 2
+	needs_tick = 0.0
+	_cleaning_ticks = 0
+	cats = [make_cat(1, "奶糖", "英短", "普通", 1, "好喂养"),
+		make_cat(2, "团子", "布偶", "良好", 2, "擅长猫咖"),
+		make_cat(3, "橘宝", "橘猫", "普通", 1, "亲人")]
+	collected_breeds.clear()
+	collected_coats.clear()
+	collected_eyes.clear()
+	coat_misses.clear()
+	last_kitten_id = -1
+	birth_unread = false
+	pending_kitten = {}
+	_next_cat_id = 4
+	# Only a new game starts staffed. This assignment grants no manager XP.
+	cafe_slots = [2, -1, -1]
+	reconcile_cafe_slots()
+	record_owned_breeds()
+	cafe_pending = 0
+	cafe_operation = {}
+	breeding = {}
+	last_saved_at = 0
+	market_refreshes = 0
+	market_cats.clear()
+	events.clear()
+	adoptions.clear()
+	adoption_mail.clear()
+	dispatches.clear()
+	last_dispatch_results.clear()
+	last_dispatch_reward = ""
+	dispatch_history.clear()
+	furniture = {"litter_box": 1, "cat_tree": 0, "bed": 0, "coffee_table": 1, "window": 1, "plant": 0}
+	furniture_counts = furniture.duplicate()
+	treatment_slots.clear()
+	clinic_beds = 3
+	room_layouts = {"cafe": {"coffee_table": [8, 6], "window": [11, 5]}, "house": {"litter_box": [11, 3]}}
+	settings = {"left": false, "right": false, "badges": true}
+	tasks = {"daily_feed": 0, "daily_play": 0, "weekly_collect": 0}
+	last_daily_reset = 0
+	last_weekly_reset = 0
+	room_cleanliness = 100
+	room_clean_cost = 20
+
+func manager_record(key: String, amount := 1) -> void:
+	Manager.record(manager, key, amount)
 
 func add_cafe_pending(amount: int) -> void:
 	if amount <= 0:
@@ -306,6 +383,7 @@ func feed(cat_id: int, amount: int = 20, premium := false) -> bool:
 	cat.health = mini(100, int(cat.health) + 2)
 	cat.mood = mini(100, int(cat.mood) + 3)
 	tasks.daily_feed = int(tasks.get("daily_feed", 0)) + 1
+	manager_record("feed", cat_id)
 	_save_now()
 	return true
 
@@ -327,6 +405,7 @@ func _play_once(cat: Dictionary, premium: bool) -> bool:
 	Care.reward_care(tasks, cat, "play")
 	cat.mood = mini(100, int(cat.mood) + (24 if premium else 12))
 	tasks.daily_play = int(tasks.get("daily_play", 0)) + 1
+	manager_record("play")
 	return true
 
 func play_needs() -> Array:
@@ -368,7 +447,13 @@ func cat_unavailable_reason(cat: Dictionary) -> String:
 func departure_reason(cat: Dictionary) -> String:
 	if cat.get("dispatching", false):
 		return "派遣中"
-	return cat_unavailable_reason(cat)
+	var reason := cat_unavailable_reason(cat)
+	if not reason.is_empty():
+		return reason
+	# Keep enough cats for a pair and a host. An extra kitten in a full basket can leave.
+	if not unlocked("market") and cats.size() <= 3 and cats.has(cat):
+		return "市场开放前需保留三只猫"
+	return ""
 
 func reconcile_cafe_slots() -> void:
 	# Slots are authoritative. Derive the house flag from unique, eligible IDs.
@@ -394,7 +479,7 @@ func cafe_cat_at(slot: int) -> Dictionary:
 		return {}
 	return cat
 
-func put_at_cafe(cat_id: int, slot: int) -> bool:
+func put_at_cafe(cat_id: int, slot: int, manual := true) -> bool:
 	if slot < 0 or slot >= cafe_slots.size() or cafe_slots[slot] != -1:
 		return false
 	var cat := get_cat(cat_id)
@@ -402,6 +487,8 @@ func put_at_cafe(cat_id: int, slot: int) -> bool:
 		return false
 	cafe_slots[slot] = cat_id
 	cat.at_cafe = true
+	if manual:
+		manager_record("shift")
 	_save_now()
 	return true
 
@@ -516,6 +603,7 @@ func reveal_birth() -> bool:
 		if cats.size() < house_capacity():
 			_move_in_kitten()
 	birth_unread = false
+	manager_record("birth")
 	_save_now()
 	return true
 
@@ -648,6 +736,7 @@ func collect_income(_minutes: int = 1) -> int:
 		return 0
 	coins += amount
 	tasks.weekly_collect = int(tasks.get("weekly_collect", 0)) + amount
+	manager_record("collect", amount)
 	_save_now()
 	return amount
 
@@ -892,6 +981,7 @@ func process_dispatches() -> int:
 			"premium_toys": premium_toys += result.extra_amount
 	coins += reward
 	Tasks.count(tasks, "dispatch", last_dispatch_results.size())
+	manager_record("dispatch", last_dispatch_results.size())
 	last_dispatch_reward = Dispatch.reward_text(last_dispatch_results)
 	var drops := 0
 	for result in last_dispatch_results:
@@ -1031,6 +1121,7 @@ func resolve_event(event_id: int, accept: bool = true) -> bool:
 				return preload("res://scripts/cafe_regulars.gd").resolve(self, event, accept)
 			event.status = "已完成" if accept else "已拒绝"
 			Tasks.count(tasks, "letter")
+			manager_record("event")
 			if accept: coins += int(event.get("reward", 0))
 			_save_now()
 			return true
@@ -1132,6 +1223,7 @@ func _save_now() -> void:
 	payload["clinic_beds"] = clinic_beds
 	payload["room_layouts"] = room_layouts
 	payload["settings"] = settings
+	payload["manager"] = manager
 	payload["room_cleanliness"] = room_cleanliness
 	payload["last_daily_reset"] = last_daily_reset
 	payload["last_weekly_reset"] = last_weekly_reset
@@ -1152,6 +1244,7 @@ func load_game() -> bool:
 		return false
 	coins = int(data.get("coins", coins))
 	reputation = int(data.get("reputation", reputation))
+	manager = Manager.restore(data.get("manager"), reputation)
 	house_level = clampi(int(data.get("house_level", house_level)), 1, Progression.RELEASE_LEVEL)
 	# The previous Lv.10 expansion included a ninth space, even if unoccupied.
 	_legacy_house_spaces = 9 if house_level >= 10 and int(data.get("legacy_house_spaces", 9)) == 9 else 0

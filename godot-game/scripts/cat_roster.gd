@@ -2,6 +2,8 @@ extends Control
 ## A window portrait with a scrollable shelf of owned cats and a separate record card.
 
 signal care_changed
+signal guide_chosen(step: Dictionary)
+const Guide = preload("res://scripts/first_steps.gd")
 
 const SHEET := preload("res://assets/ui/cat_roster/roster.png")
 const WebArt := preload("res://scripts/web_art.gd")
@@ -135,6 +137,9 @@ var _feedback: Label
 var _tip: Button
 var _message_timer: Timer
 var _snapshot: Array = []
+var _guide: Button
+var _guide_step := {}
+var _guided := false
 
 static func interface_font() -> Font:
 	return UI.font()
@@ -156,6 +161,11 @@ func _ready() -> void:
 	_build_header()
 	_build_list()
 	_build_detail()
+	_guide = _button(_list, "CareGuide", Rect2(151, 153, 418, 66), _guide_pressed)
+	_plate(_guide, Rect2(0, 0, 418, 66), "fffaf0fa", 33)
+	_icon(_guide, "paw", 35, 33, 44)
+	_text(_guide, "", Rect2(61, 5, 346, 56), 23, "276454").name = "Prompt"
+	_guide.hide()
 	_tip = _button(self, "CloseTraitTip", Rect2(Vector2.ZERO, VIEW), _hide_tip)
 	_tip.hide()
 	_feedback = _text(self, "", Rect2(60, 111, 600, 56), 22, UI.PAPER)
@@ -320,12 +330,46 @@ func _build_detail() -> void:
 	_put(_profile, _extra, Rect2(0, 588, 720, 590))
 
 func show_list() -> void:
+	_guided = false
 	var first := -1 if GameState.cats.is_empty() else int(GameState.cats[0].id)
 	_current = int(GameState.care_wish().get("id", first))
 	show()
 	_show_page(false)
 	_slide_shelf(0)
 	_reveal_selected()
+
+func follow_guide(id: int) -> void:
+	_guided = true
+	_select_cat(id)
+
+func _guide_pressed() -> void:
+	if _guide_step.is_empty():
+		return
+	if _guide_step.action in ["feed", "play"]:
+		if _current != _guide_step.id:
+			_select_cat(_guide_step.id)
+		else:
+			_tell("点下方黄色的「喂食」" if _guide_step.action == "feed" else "点下方绿色的「陪玩」")
+		return
+	var step := _guide_step
+	hide()
+	guide_chosen.emit(step)
+
+func _update_guide() -> void:
+	_guide.visible = _guided and GameState.guide_active() and _list.visible
+	if not _guide.visible:
+		return
+	_guide_step = Guide.next("cafe")
+	if _guide_step.is_empty():
+		_guide.hide()
+		return
+	var line := str(_guide_step.title) + "  ›"
+	if _guide_step.action in ["feed", "play"]:
+		if _current == _guide_step.id:
+			line = "点下方「喂食」  ·  +5 经验" if _guide_step.action == "feed" else "点下方「陪玩」  ·  +5 经验"
+		else:
+			line = "下一只  ·  " + str(GameState.get_cat(_guide_step.id).name).left(6) + "  ›"
+	_guide.get_node("Prompt").text = line
 
 func _show_page(viewing: bool) -> void:
 	_hide_tip()
@@ -559,6 +603,7 @@ func _build_rows(cats: Array) -> void:
 func refresh() -> void:
 	if not visible:
 		return
+	_update_guide()
 	var cats := GameState.cats
 	var count := cats.size()
 	_capacity.text = "%d / %d" % [count, GameState.house_capacity()]
@@ -605,7 +650,7 @@ func refresh() -> void:
 				cat.get("upgrade_spent", 0), _profile.visible, GameState.food_stock, GameState.toy_uses,
 				GameState.premium_food, GameState.premium_toys, CafeEconomy.level(cat)]
 			if _profile.visible:
-				details.append_array([GameState.coins, Regulars.profile(cat)])
+				details.append_array([GameState.coins, Regulars.profile(cat), GameState.unlocked("market"), count])
 			if _detail.get_meta("fields", []) != details:
 				_draw_selected(cat, states, wish)
 				_detail.set_meta("fields", details)
@@ -994,6 +1039,7 @@ func _draw_upgrade(cat: Dictionary) -> void:
 	var level := CafeEconomy.level(cat)
 	var cost := CafeEconomy.upgrade_cost(cat)
 	if _sell_label:
+		_sell_button.visible = GameState.unlocked("market") or GameState.cats.size() > 3
 		_sell_button.disabled = bool(cat.dispatching)
 		_sell_button.get_child(0).add_theme_stylebox_override("panel", UI.box("e7dfcf" if cat.dispatching else "f3c7b6", 29))
 		_sell_label.text = "派遣中禁售" if cat.dispatching else "出售  %d" % CafeEconomy.sell_price(cat)

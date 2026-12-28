@@ -72,7 +72,7 @@ func open(main, report: Dictionary) -> void:
 		button.add_theme_font_size_override("font_size", 21)
 		_goals.append(button)
 	_refresh_goals()
-	if not report.trips.is_empty():
+	if GameState.unlocked("dispatch") and not report.trips.is_empty():
 		var trips: Array = report.trips
 		var bonus := PackedStringArray()
 		for trip in trips:
@@ -91,7 +91,7 @@ func open(main, report: Dictionary) -> void:
 		mail.append("常客来信 %d 封" % report.letters)
 	if report.photos:
 		mail.append("新家照片 %d 张" % report.photos)
-	if not mail.is_empty():
+	if GameState.unlocked("event") and not mail.is_empty():
 		main.add_feature_button("    ·    ".join(mail) + "    ›", main.open_action.bind("event"),
 			false, "event", "f3e9dc").name = "WelcomeLetters"
 	if report.cured:
@@ -100,7 +100,7 @@ func open(main, report: Dictionary) -> void:
 	if care > 0:
 		main.add_feature_button("%d 只猫咪需要照护    ›" % care, main.open_house_action.bind("care"),
 			false, "care", Flat.MINT).name = "WelcomeCare"
-	if GameState.market_unseen():
+	if GameState.unlocked("market") and GameState.market_unseen():
 		main.add_feature_button("宠物市场已上新    ·    看今日推荐", main.open_house_action.bind("market"),
 			false, "market", "f8ebd1").name = "WelcomeMarket"
 	_update_income()
@@ -164,6 +164,8 @@ static func bond_goal(store) -> Dictionary:
 		# An increased percentage can round to the same coin amount.
 		var perk: String = {20: "提高派遣收益", 40: "解锁配对减时", 60: "增强高星遗传",
 			80: "培养标签", 100: "选择专精"}[target]
+		if (target == 20 and not store.unlocked("dispatch")) or (target in [40, 60] and not store.unlocked("breed")):
+			perk = "提高互动收入加成"
 		var hint := ready if not ready.is_empty() else "再加 %d 亲密可%s" % [gap, perk]
 		best = {"key": "Bond", "icon": "bond", "id": cat.id, "gap": gap, "text": "%s  ·  %s" % [str(cat.name).left(7), hint]}
 	var wish: Dictionary = store.care_wish()
@@ -199,26 +201,26 @@ func _expansion_goal() -> Dictionary:
 
 func _refresh_goals() -> void:
 	var rows := []
-	var nursery := litter_goal(GameState)
+	var nursery := litter_goal(GameState) if GameState.unlocked("breed") else {}
 	if not nursery.is_empty():
 		rows.append(nursery)
 	var bond := bond_goal(GameState)
-	var request := order_goal(GameState, GameState.adoptions.get("orders", []))
+	var request := order_goal(GameState, GameState.adoptions.get("orders", [])) if GameState.unlocked("adoption") else {}
 	# Never ask the player to both train and give away the same cat.
 	if request.get("id", -1) == bond.get("id", -2):
 		if int(bond.get("gap", 0)) > 4:
 			bond = {}
 		else:
 			request = {}
-	if request.is_empty() and _refills > 0:
+	if request.is_empty() and _refills > 0 and GameState.unlocked("adoption"):
 		request = {"key": "Orders", "icon": "heart_note", "text": "领养委托更新 %d 单" % _refills}
 	var choices := [request, bond] if int(bond.get("gap", 0)) > 4 else [bond, request]
 	for goal in choices:
 		if not goal.is_empty():
 			rows.append(goal)
-	if GameState.Tasks.ready(GameState.tasks, false) or GameState.Tasks.ready(GameState.tasks, true):
+	if GameState.Tasks.available_reward(GameState, false) or GameState.Tasks.available_reward(GameState, true):
 		rows.append({"key": "Task", "icon": "task", "text": "店长任务已完成，去领取奖励"})
-	if rows.size() < 2 and GameState.dispatches.is_empty() and GameState.cats.any(func(cat): return GameState.dispatch_unavailable_reason(cat, 0).is_empty()):
+	if rows.size() < 2 and GameState.unlocked("dispatch") and GameState.dispatches.is_empty() and GameState.cats.any(func(cat): return GameState.dispatch_unavailable_reason(cat, 0).is_empty()):
 		rows.append({"key": "Dispatch", "icon": "dispatch", "text": "派遣路线空闲，选一队猫咪出发"})
 	var expansion := _expansion_goal()
 	if not expansion.is_empty():

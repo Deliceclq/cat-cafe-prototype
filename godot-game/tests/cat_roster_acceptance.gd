@@ -279,6 +279,8 @@ func _check_wish(main, roster, nav: BaseButton) -> void:
 
 
 func _run() -> void:
+	# This fixture exercises the full market and album with a returning player's roster.
+	GameState.manager = GameState.Manager.legacy()
 	# Use non-sequential IDs and names that don't appear in the sample artwork.
 	GameState.cats.assign([
 		GameState.make_cat(17, "米糕", "英短", "普通", 1, "好喂养"),

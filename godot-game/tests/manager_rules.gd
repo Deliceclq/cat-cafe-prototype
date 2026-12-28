@@ -1,0 +1,101 @@
+extends RefCounted
+## Run via the acceptance runner, whose user:// points at a private folder.
+
+const State = preload("res://scripts/game_state.gd")
+const Manager = preload("res://scripts/manager_progress.gd")
+
+static func run(check: Callable) -> void:
+	var store := State.new()
+	store.manager = Manager.fresh()
+	store.cats.assign([
+		store.make_cat(1, "奶糖", "英短", "普通", 1, "好喂养"),
+		store.make_cat(2, "团子", "布偶", "良好", 2, "擅长猫咖"),
+		store.make_cat(3, "橘宝", "橘猫", "普通", 1, "亲人")
+	])
+	check.call(store.put_at_cafe(2, 0, false) and store.manager_xp() == 0 and store.manager_level() == 1
+		and store.guide_active() and store.manager.shift == 0, "The starter shift grants no experience")
+	for key in ["cats", "shop", "shift", "income", "care", "clinic", "clean", "house", "cafe", "bag", "report"]:
+		check.call(store.unlocked(key), "Starter feature available: " + key)
+	for key in Manager.UNLOCKS:
+		var level := Manager.required(key)
+		store.manager.xp = Manager.threshold(level) - 1
+		check.call(not store.unlocked(key), "One XP below unlock: " + key)
+		store.manager.xp += 1
+		check.call(store.unlocked(key) and store.manager_level() == level, "Unlock at the threshold: " + key)
+	store.manager = Manager.fresh()
+	check.call(not store.feed(99) and store.feed(1) and store.feed(1) and store.manager_xp() == 5
+		and store.manager.feed == ["1"] and not store.unlocked("breed"), "Count distinct cats, not meal taps")
+	check.call(store.feed(3) and store.manager_xp() == 10 and store.unlocked("breed"),
+		"Feeding both first parents unlocks breeding")
+	store.set_guide(false)
+	check.call(not store.guide_active() and not store.unlocked("task"), "Skipping the guide does not bypass levels")
+	store.cafe_pending = 19
+	check.call(store.collect_income() == 19 and store.collect_income() == 0 and store.manager_xp() == 20
+		and store.unlocked("task"), "The first nonzero receipt grants its bonus once")
+	var restored := State.new()
+	check.call(restored.load_game() and restored.manager == store.manager and not restored.guide_active(),
+		"New save restores its progress, guide preference and experience remainder")
+	restored.cafe_pending = 21
+	check.call(restored.collect_income() == 21 and restored.manager.collect == 40 and restored.manager_xp() == 22,
+		"Split receipts carry their remainder across restarts")
+	check.call(restored.start_breeding(1, 3), "First pair can start at the required level")
+	restored.breeding.finish = 0
+	check.call(restored.process_breeding() and restored.manager_xp() == 22 and restored.reveal_birth()
+		and not restored.reveal_birth() and restored.manager_xp() == 37, "Award birth XP only on the first reveal")
+	check.call(restored.put_at_cafe(1, 1) and not restored.put_at_cafe(1, 1) and restored.put_at_cafe(3, 2)
+		and restored.manager.shift == 2 and restored.manager_xp() == 47, "Only the first manual assignment pays")
+	check.call(restored.feed(2) and restored.feed(restored.last_kitten_id) and restored.manager_xp() == 52,
+		"Only the first three distinct fed cats earn starter credit")
+	for cat in restored.cats:
+		cat.mood = 40
+	restored.play_all()
+	check.call(restored.manager.play == 4 and restored.manager_xp() == 62,
+		"Batch play respects the same first-two reward limit")
+	check.call(restored.start_dispatch_team([1, 2], 0) and restored.start_dispatch(3, 1),
+		"Form two independent dispatch teams")
+	for job in restored.dispatches:
+		job.finish = 0
+	check.call(restored.process_dispatches() > 0 and restored.process_dispatches() == 0 and restored.manager_xp() == 72,
+		"Credit each completed team once regardless of size")
+	restored.add_event("回信", "测试")
+	var event_id := int(restored.events.front().id)
+	check.call(restored.resolve_event(event_id) and not restored.resolve_event(event_id) and restored.manager_xp() == 77,
+		"An event cannot be credited twice")
+	restored.manager_record("task", 1)
+	restored.manager_record("task", 3)
+	for i in 3:
+		restored.manager_record("birth")
+	check.call(restored.manager_xp() == 131 and restored.reputation == 0,
+		"Daily, weekly and repeat birth credit do not directly change reputation")
+	var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(State.SAVE_PATH))
+	data.erase("manager")
+	var file := FileAccess.open(State.SAVE_PATH, FileAccess.WRITE)
+	file.store_string(JSON.stringify(data))
+	file.close()
+	check.call(restored.load_game() and restored.manager.legacy and restored.manager_level() == 10
+		and not restored.guide_active() and restored.unlocked("adoption") and restored.cats.size() == 4,
+		"Existing saves retain all features, cats and no startup guide")
+	restored.save_game()
+	check.call(store.load_game() and store.manager.legacy and store.manager_level() == 10 and store.reputation == 0,
+		"Persist legacy access without granting reputation")
+	store.manager = Manager.restore(null, 300)
+	check.call(store.manager_level() == 13 and Manager.threshold(14) == store.manager_xp() + 200,
+		"Legacy levels above ten remain available and continue to gain XP")
+	store.manager = Manager.fresh()
+	store.cats.resize(1)
+	check.call(store.sell_cat(1) == 0 and store.cats.size() == 1,
+		"The last earner cannot leave before the market opens")
+	store.manager.xp = Manager.threshold(Manager.required("market"))
+	check.call(store.sell_cat(1) > 0, "The starter sale restriction ends at the market unlock")
+	# Delete only the isolated test snapshot before restoring the starter state.
+	store.save_game()
+	check.call(FileAccess.file_exists(State.SAVE_PATH), "Save probe writes a local snapshot")
+	check.call(store.delete_save(), "Delete-save removes an existing local snapshot")
+	check.call(not FileAccess.file_exists(State.SAVE_PATH), "Deleted snapshot is no longer readable")
+	store.reset_for_new_game()
+	check.call(store.coins == 320 and store.cats.size() == 3 and store.manager_level() == 1
+		and store.guide_active() and store.cafe_slots[0] == 2,
+		"Reset restores the three starter cats, coins and first-run guide")
+	check.call(not store.delete_save(), "Deleting again reports that no snapshot exists")
+	restored.free()
+	store.free()

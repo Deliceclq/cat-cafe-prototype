@@ -14,6 +14,7 @@ const NAMES := {
 }
 const ROOM_NAMES := {"cafe": "猫咖", "house": "猫舍"}
 const Tasks = preload("res://scripts/tasks.gd")
+const Guide = preload("res://scripts/first_steps.gd")
 
 var _ui
 var _visitors := preload("res://scripts/visitor_view.gd").new()
@@ -21,23 +22,74 @@ var _shop := preload("res://scripts/shop_view.gd").new()
 var _weekly := false
 
 func open(key: String, main) -> void:
+	if not GameState.unlocked(key):
+		return
 	_ui = main
 	match key:
 		"manager": _manager()
 		"bag": _bag()
 		"album": _album()
 		"event": _events()
-		"task": _tasks(Tasks.ready(GameState.tasks, true) and not Tasks.ready(GameState.tasks, false))
+		"task": _tasks(Tasks.available_reward(GameState, true) and not Tasks.available_reward(GameState, false))
 		"shop": open_shop(main)
 		"decor": _decor()
 
 func _manager() -> void:
-	_ui.panel_start("manager", "店长设置", "店长 %d 级    ·    声望 %d    ·    距升级还差 %d\n猫咖 %d 级    ·    猫舍 %d 级" % [
-		1 + floori(GameState.reputation / 25.0), GameState.reputation, 25 - GameState.reputation % 25,
-		GameState.cafe_level, GameState.house_level])
-	_ui.panel_line("当前使用本机存档。返回登录页会自动保存进度。")
+	var rank := GameState.manager_level()
+	var base := GameState.Manager.threshold(rank)
+	var need := GameState.Manager.threshold(rank+1) - base
+	var earned := GameState.manager_xp() - base
+	_ui.panel_start("manager", "店长设置", "声望 %d    ·    猫咖 %d 级    ·    猫舍 %d 级" % [
+		GameState.reputation, GameState.cafe_level, GameState.house_level])
+	_ui.meter("店长 Lv.%d     ·     经验  %d / %d" % [rank, earned, need], earned, need, "star")
+	if rank < Guide.FEATURES.size() - 1:
+		_ui.panel_line("再得 %d 经验，解锁%s" % [need-earned, Guide.FEATURES[rank+1]])
+	_ui.add_feature_button("查看解锁等级和经验来源", _milestones, false, "shine", Flat.YELLOW).name = "Milestones"
+	_ui.add_feature_button("跳过新手引导" if GameState.guide_active() else "开启新手引导", _toggle_guide, false, "paw", Flat.MINT).name = "ToggleGuide"
 	_ui.add_feature_button("关闭角标提醒" if GameState.settings.badges else "开启角标提醒", _toggle_badges, false, "event", Flat.MINT)
-	_ui.add_feature_button("保存并返回登录页", _ui.logout, false, "back")
+	_ui.add_feature_button("保存到本机并返回登录页", _ui.logout, false, "back")
+	_ui.add_feature_button("删除本机存档", _delete_save, false, "close", "f3c7b6").name = "DeleteSave"
+
+func _toggle_guide() -> void:
+	GameState.set_guide(not GameState.guide_active())
+	_ui._close_page()
+
+func _delete_save() -> void:
+	_ui.panel_start("manager", "删除本机存档", "当前存档的猫咪、金币和经营进度都会清除。\n删除后无法恢复，确定要重新开始吗？")
+	_ui.add_feature_button("取消，保留存档", _manager, false, "back", Flat.MINT).name = "CancelDeleteSave"
+	var confirm: Button = _ui.add_feature_button("确认删除并重新开始", _confirm_delete, true, "close", "eaa18c")
+	confirm.name = "ConfirmDeleteSave"
+	confirm.get_tree().create_timer(0.4).timeout.connect(confirm.set_disabled.bind(false))
+
+func _confirm_delete() -> void:
+	if not GameState.delete_save():
+		_ui.show_notice("未能删除本机存档，当前进度已保留")
+		return
+	# GameState is an autoload. Replace its data and restart the scene so no
+	# active customer, old receipt or cached UI can carry over to the new game.
+	GameState.reset_for_new_game()
+	_ui.get_tree().reload_current_scene()
+
+func _milestones() -> void:
+	var rank := GameState.manager_level()
+	_ui.panel_start("manager", "店长成长", "店长 Lv.%d    ·    累计 %d 经验\n收款每 20 金币 +1 经验，花金币不扣经验" % [rank, GameState.manager_xp()])
+	_ui.add_feature_button("返回店长设置", _manager, false, "back", Flat.MINT)
+	var hud = _ui.top_hud
+	var icons := ["", "cats", "breed", "task", "decor", "event", "dispatch", "market", "menu", "promo", "heart_note"]
+	for i in range(1, Guide.FEATURES.size()):
+		var row := Control.new()
+		row.custom_minimum_size = Vector2(578, 73)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_ui.feature_actions.add_child(row)
+		hud.plate(row, Rect2(0, 0, 578, 73), "ffecb6" if i == rank+1 else ("e2f2e9" if i <= rank else Flat.SOFT), 24)
+		hud.image(row, Flat.icon(icons[i]), Rect2(13, 6, 61, 61))
+		hud.text(row, "Lv.%d" % i, Rect2(81, 11, 88, 50), 23, "387362")
+		var label: Label = hud.text(row, Guide.FEATURES[i], Rect2(186, 10, 230, 52), 25)
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var status := "已解锁" if i <= rank else "%d 经验" % GameState.Manager.threshold(i)
+		hud.text(row, status, Rect2(405, 12, 157, 50), 22, "387362" if i <= rank else "805238")
+	_ui.panel_line("首次收款、首次手动排班各 +10 经验\n首次喂食不同的猫，前 3 只各 +5，前 2 次陪玩各 +5\n揭晓小猫前 3 窝各 +15，以后每窝 +4")
+	_ui.panel_line("完成派遣或处理事件各 +5 经验\n领取每日任务 +5，每周任务 +15\n店长经验和声望分开计算，声望会吸引更多客人")
 
 func _toggle_badges() -> void:
 	GameState.settings.badges = not GameState.settings.badges
@@ -47,8 +99,13 @@ func _toggle_badges() -> void:
 
 func _bag() -> void:
 	_ui.panel_start("bag", "我的物品", "猫粮 %d 份    ·    玩具剩余 %d 次" % [GameState.food_stock, GameState.toy_uses])
-	_ui.panel_line("高级猫粮 ×%d   ·   高级玩具 ×%d\n繁育加速 ×%d   ·   治疗加速 ×%d" % [
-		GameState.premium_food, GameState.premium_toys, GameState.breed_boosts, GameState.treatment_boosts])
+	var supplies := "高级猫粮 ×%d   ·   高级玩具 ×%d\n" % [GameState.premium_food, GameState.premium_toys]
+	if GameState.unlocked("breed"):
+		supplies += "繁育加速 ×%d   ·   " % GameState.breed_boosts
+	_ui.panel_line(supplies + "治疗加速 ×%d" % GameState.treatment_boosts)
+	if not GameState.unlocked("decor"):
+		_ui.empty_note("店长 4 级开放家具和装饰", "decor")
+		return
 	for room in ROOM_NAMES:
 		var owned: Array = ROOMS[room].filter(func(k): return GameState.furniture.get(k, 0) > 0)
 		var heading: Label = _ui.panel_line(ROOM_NAMES[room] + "家具")
@@ -91,7 +148,7 @@ func _album() -> void:
 		heading.add_theme_stylebox_override("normal", band)
 		heading.custom_minimum_size = Vector2(0, 52)
 		_ui.feature_actions.add_child(heading)
-		var hint := "市场已开放" if available else "猫舍 %d 级开放" % tier
+		var hint := ("市场已开放" if GameState.unlocked("market") else "品阶已开放") if available else "猫舍 %d 级开放" % tier
 		var status: Label = _ui.top_hud.text(heading, hint, Rect2(0, 0, 250, 52), 20, Flat.MUTED)
 		status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		status.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT, Control.PRESET_MODE_KEEP_SIZE)
@@ -121,6 +178,8 @@ func _album_card(grid: GridContainer, breed: String, total: int) -> void:
 	_ui.top_hud.text(card, status, Rect2(0, 155, 182, 31), 19, Flat.MUTED)
 
 func rare_album(main) -> void:
+	if not GameState.unlocked("album"):
+		return
 	_ui = main
 	GameState.record_owned_breeds()
 	_ui.panel_start("album", "繁育限定图鉴", "限定色  %d / %d    ·    异瞳  %d / %d\n同品种连续 5 只未出限定色，第 6 只必出" % [
@@ -319,16 +378,18 @@ func tick_day() -> void:
 		GameState.save_game()
 
 func task_ready() -> bool:
+	if not GameState.unlocked("task"):
+		return false
 	if is_instance_valid(_ui) and _ui._page == "task" and _ui.feature_panel.visible:
 		_refresh_tasks()
-	return Tasks.ready(GameState.tasks, false) or Tasks.ready(GameState.tasks, true)
+	return Tasks.available_reward(GameState, false) or Tasks.available_reward(GameState, true)
 
 func _tasks(weekly: bool) -> void:
 	tick_day()
 	_weekly = weekly
-	var intro := "每天零点更新   ·   每项另得 1 声望"
+	var intro := "每天零点更新   ·   每项另得 5 经验和 1 声望"
 	if weekly:
-		intro = "周一刷新  ·  猫舍 %d 级  ·  每项 +3 声望" % GameState.tasks.task_week_level
+		intro = "周一刷新  ·  猫舍 %d 级  ·  每项 +15 经验和 3 声望" % GameState.tasks.task_week_level
 		intro += "\n每窝 1～4 点，按基础时长计算，加速不减分"
 	_ui.panel_start("task", "店长任务", intro)
 	var hud = _ui.top_hud
@@ -345,7 +406,7 @@ func _tasks(weekly: bool) -> void:
 			hud.plate(tab, Rect2(4, 4, 281, 66), Flat.MINT, 33)
 		hud.text(tab, "", Rect2(0, 0, 289, 74), 24).name = "Caption"
 		hud.plate(tab, Rect2(253, 14, 16, 16), Flat.CORAL, 8).name = "Ready"
-	for key in Tasks.keys(GameState.tasks, weekly):
+	for key in Tasks.available(GameState, weekly):
 		_task_row(key)
 	_refresh_tasks()
 
@@ -385,14 +446,17 @@ func _refresh_tasks() -> void:
 	var content: Control = _ui.feature_actions
 	for i in 2:
 		var tab := content.get_node("TaskTabs/TaskWeekly" if i else "TaskTabs/TaskDaily")
-		var keys := Tasks.keys(data, i == 1)
+		var keys := Tasks.available(GameState, i == 1)
 		var done := 0
 		for key in keys:
 			if data.get(key + "_claimed", false):
 				done += 1
 		tab.get_node("Caption").text = "%s   %d / %d" % ["每周任务" if i else "每日任务", done, keys.size()]
-		tab.get_node("Ready").visible = Tasks.ready(data, i == 1)
-	for key in Tasks.keys(data, _weekly):
+		tab.get_node("Ready").visible = Tasks.available_reward(GameState, i == 1)
+	for key in Tasks.available(GameState, _weekly):
+		if not content.has_node(key):
+			_tasks(_weekly)
+			return
 		var row := content.get_node(key)
 		var target := Tasks.target(data, key)
 		var count := mini(target, int(data.get(key, 0)))
@@ -408,7 +472,7 @@ func _claim(key: String) -> void:
 		_tasks(_weekly)
 		_ui.show_notice("任务已刷新，请重新选择")
 	elif Tasks.claim(GameState, key):
-		_ui.show_notice("获得 %s 和 %d 声望" % [Tasks.reward_text(key), Tasks.reputation(key)])
+		_ui.show_notice("%s  ·  +%d 经验  ·  +%d 声望" % [Tasks.reward_text(key), Tasks.reputation(key) * 5, Tasks.reputation(key)])
 	_ui.refresh_ui()
 
 func _stock_text(key: String, room: String) -> String:
@@ -516,6 +580,8 @@ func open_shop(main, category := "all") -> void:
 	_shop.open(main, category, NAMES, _effect_text)
 
 func _decor() -> void:
+	if not GameState.unlocked("decor"):
+		return
 	var room: String = _ui.scene_mode
 	_ui.panel_start("decor", "%s装饰" % ROOM_NAMES[room], "选择已拥有的家具，拖动到合适的位置，保存后生效。")
 	_ui.add_feature_button("开始装饰", _ui.begin_decor, false, "decor", Flat.YELLOW)

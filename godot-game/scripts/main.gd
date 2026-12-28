@@ -39,6 +39,7 @@ var _page := ""
 var _notices := {"breed": false, "dispatch": false}
 var notice_label: Label
 var _notice_timer := Timer.new()
+var _last_rank := 0
 var _seconds := 0.0
 var _welcome := preload("res://scripts/return_view.gd").new()
 var _return_report := {}
@@ -75,6 +76,7 @@ func _ready() -> void:
 	hud.add_child(top_hud)
 	bottom_nav = top_hud.bottom_nav
 	top_hud.chosen.connect(open_action)
+	top_hud.guide_chosen.connect(_follow_guide)
 	build_art_scene()
 	art_scene.add_child(editor)
 	room_cats.service = cafe_service
@@ -131,7 +133,7 @@ func _advance_return() -> void:
 	_show_return()
 
 func _on_letter(cat_name: String) -> void:
-	if not logged_in:
+	if not logged_in or not GameState.unlocked("event"):
 		return
 	if _page == "event" and not feature_actions.has_node("VisitBack"):
 		common_actions.open("event", self)
@@ -150,7 +152,7 @@ func _prepare_return(report: Dictionary) -> void:
 	var cured := GameState.process_treatments()
 	var reward := GameState.process_dispatches()
 	var mail := GameState.deliver_adoption_mail()
-	report.visits = GameState.Visits.advance(GameState)
+	report.visits = GameState.Visits.advance(GameState) if GameState.unlocked("event") else 0
 	var new_board: bool = GameState.adoptions.get("day", "") != Time.get_date_string_from_system()
 	report.refills = _refresh_orders()
 	report.trips = GameState.last_dispatch_results.duplicate(true) if reward > 0 else []
@@ -179,7 +181,7 @@ func _prepare_return(report: Dictionary) -> void:
 
 func _refresh_orders() -> int:
 	var board := GameState.adoptions
-	if board.is_empty():
+	if board.is_empty() or not GameState.unlocked("adoption"):
 		return 0
 	var before: Array = board.get("orders", []).map(func(o): return o.id)
 	var orders := GameState.adoption_board()
@@ -234,7 +236,7 @@ func _process(delta: float) -> void:
 	var cured := GameState.process_treatments()
 	var reward := GameState.process_dispatches()
 	var letters := GameState.deliver_adoption_mail()
-	var visits := GameState.Visits.advance(GameState) if logged_in else 0
+	var visits := GameState.Visits.advance(GameState) if logged_in and GameState.unlocked("event") else 0
 	var refills := _refresh_orders() if logged_in else 0
 	if visits > 0 and not feature_panel.visible and not _editing:
 		show_notice("有新邀请，去「事件」看看吧")
@@ -267,7 +269,7 @@ func _process(delta: float) -> void:
 func show_notice(value: String) -> void:
 	if not logged_in:
 		return
-	notice_label.position.y = 24 if feature_panel.visible or _editing else 140
+	notice_label.position.y = 24 if feature_panel.visible or _editing else (238 if GameState.guide_active() else 140)
 	notice_label.position.x = 124 if not feature_panel.visible and not _editing else 58
 	notice_label.size.x = PORTRAIT_VIEWPORT.x - 2 * notice_label.position.x
 	notice_label.text = value
@@ -306,6 +308,8 @@ func _on_panorama(result: int, code: int, _headers: PackedStringArray, bytes: Pa
 		_enter.text = "重新进入"
 
 func open_house_action(key: String) -> void:
+	if not _can_open(key):
+		return
 	if scene_mode == "house":
 		open_action(key)
 	else:
@@ -362,11 +366,53 @@ func refresh_ui() -> void:
 	if not _editing:
 		room_cats.refresh(scene_mode, editor.furnishings())
 	var total_attraction := cafe_service.total_attraction() if scene_mode == "cafe" else 0.0
+	var expansion_cost := cafe_service.expansion_cost() if scene_mode == "cafe" else GameState.house_upgrade_cost()
 	_notices.breed = GameState.birth_unread or GameState.basket_ready()
 	top_hud.set_preference(cafe_service.preference(), cafe_service.clock, scene_mode)
-	top_hud.refresh(scene_mode, house_actions.care_count(), house_actions.market_free(), common_actions.task_ready(), _notices, total_attraction)
+	top_hud.refresh(scene_mode, house_actions.care_count(), house_actions.market_free(), common_actions.task_ready(),
+		_notices, total_attraction, expansion_cost)
 	if is_instance_valid(cat_roster) and cat_roster.visible:
 		cat_roster.refresh()
+	var rank := GameState.manager_level()
+	if _last_rank == 0:
+		_last_rank = rank
+	if rank > _last_rank and not _editing and not feature_panel.visible and not (is_instance_valid(cat_roster) and cat_roster.visible):
+		var unlocks := PackedStringArray()
+		for i in range(_last_rank + 1, mini(rank + 1, SceneHUD.Guide.FEATURES.size())):
+			unlocks.append(SceneHUD.Guide.FEATURES[i])
+		var note := "店长升到 %d 级" % rank
+		if not unlocks.is_empty():
+			note += "  ·  " + ("解锁 " + "、".join(unlocks) if unlocks.size() <= 2 else "已解锁 %d 组功能" % unlocks.size())
+		_last_rank = rank
+		show_notice(note)
+
+func _can_open(key: String) -> bool:
+	if GameState.unlocked(key):
+		return true
+	show_notice("店长 %d 级解锁%s" % [GameState.Manager.required(key), SceneHUD.LABELS.get(key, "")])
+	return false
+
+func _follow_guide(step: Dictionary) -> void:
+	if not logged_in or _editing or feature_panel.visible:
+		return
+	match step.action:
+		"skip":
+			show_notice("已跳过引导，可点左上角店长头像重新开启")
+		"done":
+			GameState.set_guide(false)
+			open_action("manager")
+		"feed", "play":
+			_open_cat_menu()
+			cat_roster.follow_guide(int(step.id))
+		"clinic":
+			open_house_action("clinic")
+		"income", "shift", "cafe":
+			if scene_mode != "cafe":
+				_go_to_room("cafe", step.action)
+			else:
+				open_action(step.action)
+		_:
+			open_action(step.action, step)
 
 func _cancel_room_switch() -> void:
 	_pending_room = ""
@@ -381,6 +427,8 @@ func logout() -> void:
 
 func open_action(key: String, context: Dictionary = {}) -> void:
 	if not logged_in or _editing or (is_instance_valid(cat_roster) and cat_roster.visible):
+		return
+	if not _can_open(key):
 		return
 	# Opening another action cancels a pending switch, never the download.
 	_cancel_room_switch()
@@ -422,6 +470,8 @@ func _open_cat_menu() -> void:
 	if not is_instance_valid(cat_roster):
 		cat_roster = CatRosterScript.new()
 		hud.add_child(cat_roster)
+		cat_roster.hidden.connect(refresh_ui.call_deferred)
+		cat_roster.guide_chosen.connect(_follow_guide)
 		cat_roster.care_changed.connect(refresh_ui)
 		cat_roster.care_changed.connect(func():
 			if _page == "care":
@@ -634,6 +684,8 @@ func _build_toolbar() -> void:
 	tray.mouse_filter = Control.MOUSE_FILTER_STOP
 
 func begin_decor() -> void:
+	if not _can_open("decor"):
+		return
 	_close_page()
 	_reset_input()
 	_editing = true

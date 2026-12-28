@@ -41,8 +41,10 @@ static func run(check: Callable) -> void:
 	state.save_game()
 	state.load_game()
 	cat = state.get_cat(2)
+	var manager_xp := state.manager_xp()
 	check.call(state.resolve_event(id) and not state.resolve_event(id) and cat.bond == 4 and Regulars.profile(cat).contains(item.guest),
 		"accepting after reload preserves the visitor and grants bond exactly once")
+	check.call(state.manager_xp() == manager_xp + 5, "A regular letter credits the manager once")
 	service = Service.new(state)
 	service.start(state.cafe_operation.last_settled_at)
 	var old_tips := int(service.totals.tips)

@@ -37,6 +37,8 @@ static func _next(store, blocked: Array) -> String:
 	for key in OFFERS:
 		if key in blocked:
 			continue
+		if (key == "show" and not store.unlocked("dispatch")) or (key == "dessert" and not store.unlocked("menu")):
+			continue
 		match key:
 			"show":
 				if not store.cats.any(func(c): return reason(store, "show", c).is_empty()):
@@ -183,6 +185,7 @@ static func finish(store, id: int, ids: Array, decline := false, option := 0) ->
 			store.coins += amount
 			event.status = "已完成"
 		Tasks.count(store.tasks, "letter")
+		store.manager_record("event")
 		store.save_game()
 		return true
 	return false
