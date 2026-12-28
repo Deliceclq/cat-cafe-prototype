@@ -240,11 +240,14 @@ func _draw_cat(pos: Vector2, actor: Dictionary) -> void:
 	var motion: Dictionary = cat_motion.get("cat-%d" % int(actor.id),
 		{"action": "sit", "phase": 0.0, "facing": actor.facing})
 	var zoom := _cat_scale()
-	var coat := Roster.coat_for(cat)
+	var coat := int(Roster.coat_for(cat))
+	if motion.get("coat", -1) != coat:
+		motion.coat = coat
+		motion.sheet = Cat.local_sheet(coat)
 	_ellipse(Rect2(pos - Vector2(33, 6), Vector2(66, 13)), Color("53271522"))
 	Cat.paint(self, origin + pos * scene_scale,
-		coat, motion.action, motion.facing, motion.phase, zoom * scene_scale,
-		Roster.tint_for(cat), Roster.variant_for(cat), Roster.eye_layer_for(cat))
+		motion.sheet, coat, motion.action, motion.facing, motion.phase, zoom * scene_scale,
+		Roster.variant_for(cat), Roster.eye_layer_for(cat))
 	_world_transform()
 	_caption(String(cat.get("name", "猫咪")), pos, "34685c")
 	if motion.action == "pet":

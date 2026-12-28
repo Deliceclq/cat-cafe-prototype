@@ -17,10 +17,13 @@ ROOT = Path(__file__).resolve().parents[1] / "godot-game"
 ENGINE_DIR = Path(__file__).resolve().parent / "godot-web"
 TEMPLATE = ENGINE_DIR / "cat-cafe-4.8-web.zip"
 ROOMS = {"cafe": "cafe.png", "house": "cattery.png"}
-MOTION = {f"m{i}": f"cat_roster/movement-{i}.png" for i in range(7)}
-PREVIEWS = {"roster": "cat_roster/roster.png", **{
+MOTION = {f"m{i}": f"cat_roster/poses/pose-{i}.png" for i in range(30 * 5)}
+POSE_SIZE = (1760, 1648)
+PROFILES = {f"p{i}": f"cat_roster/profiles/profile-{i}.png" for i in range(10)}
+PROFILE_SIZE = (1920, 2688)
+FURNITURE = {
     key: f"room_furniture/{key}.png" for key in ("bed", "litter_box", "cat_tree")
-}}
+}
 
 
 def configure_export(project):
@@ -58,23 +61,29 @@ def write_webp(site, stem, webp):
 
 def stage_previews(project, site):
     # The bag, market and return report need instant thumbnails in either room.
-    # Keep a quarter-size copy in the temporary PCK and serve the originals on demand.
+    # Shrink only the scratch project. Serve each full tier on demand.
     from PIL import Image
     ui = project / "assets/ui"
     files = {}
-    for key, image in PREVIEWS.items():
+    for key, image in (PROFILES | FURNITURE).items():
         path = ui / image
+        profile = key in PROFILES
         with Image.open(path) as original:
+            if profile and (original.size != PROFILE_SIZE or original.mode != "RGBA"):
+                raise ValueError(f"{image}: expected an RGBA profile sheet of size {PROFILE_SIZE}")
             full = original.convert("RGBA")
         output = io.BytesIO()
-        full.save(output, "WEBP", lossless=True, exact=True, method=6, quality=100)
+        full.save(output, "WEBP", lossless=True, exact=True, method=3 if profile else 6, quality=100)
         data = output.getvalue()
+        if len(data) > 2 * 1024 * 1024:
+            raise ValueError(f"{image}: exceeds the WebArt download limit")
         with Image.open(io.BytesIO(data)) as decoded:
             if (data[12:16] != b"VP8L" or decoded.size != full.size or
                     decoded.convert("RGBA").tobytes() != full.tobytes()):
                 raise ValueError(f"Lossless preview source mismatch: {image}")
-        files[key] = write_webp(site, key, data)
-        full.resize((full.width // 4, full.height // 4), Image.Resampling.LANCZOS).save(path)
+        files[key] = write_webp(site, path.stem, data)
+        divisor = 6 if profile else 4
+        full.resize((full.width // divisor, full.height // divisor), Image.Resampling.LANCZOS).save(path)
     # This tiny poster can paint before the engine script arrives. The actual
     # login screen keeps its full 792 x 1408 texture and native Godot controls.
     with Image.open(ui / "main_menu.png") as cover:
@@ -146,8 +155,9 @@ def imported_texture(project, source):
 
 def compact_atlases(project):
     ui = project / "assets/ui"
-    saved = 0
-    for folder in ("cat_roster", "flat_hud", "cafe_guests", "room_furniture"):
+    # The external pose sheets are already lossless single-level WebPs.
+    saved = sum(compact_texture(imported_texture(project, ui / path)) for path in PROFILES.values())
+    for folder in ("flat_hud", "cafe_guests", "room_furniture"):
         for source in sorted((ui / folder).glob("*.png")):
             saved += compact_texture(imported_texture(project, source))
     print(f"Lossless texture compression saved {saved} bytes", flush=True)
@@ -159,11 +169,17 @@ def copy_sheet(project, site, image, mobile_art=False):
     source = project / "assets/ui" / image
     raw = imported_texture(project, source).read_bytes()
     if (raw[:4] != b"GST2" or raw[56:60] != b"RIFF" or raw[64:72] != b"WEBPVP8L"
-            or struct.unpack_from("<I", raw, 52)[0] != len(raw) - 56):
+            or struct.unpack_from("<I", raw, 52)[0] != len(raw) - 56
+            or struct.unpack_from("<I", raw, 60)[0] != len(raw) - 64):
         raise ValueError(f"{image}: expected one lossless WebP in Godot 4.8 CTEX")
-    if image in ROOMS.values() and struct.unpack_from("<II", raw, 8) != (2816, 1584):
-        raise ValueError(f"{image}: expected full-size panorama")
+    room = image in ROOMS.values()
+    expected = (2816, 1584) if room else POSE_SIZE
+    if (struct.unpack_from("<II", raw, 8) != expected or
+            struct.unpack_from("<HHI", raw, 40) != (*expected, 0)):
+        raise ValueError(f"{image}: expected a single level of size {expected}")
     webp = raw[56:]
+    if not room and len(webp) > 2 * 1024 * 1024:
+        raise ValueError(f"{image}: exceeds the scene motion download limit")
     if mobile_art:
         from PIL import Image
         # Keep the original 16:9 composition and the 1280px viewport height.
@@ -199,10 +215,10 @@ def finalize(project, site, game, archive=None, mobile_login=False, mobile_art=F
         (site / (game + suffix)).replace(site / (engine + suffix))
     cfg["executable"] = engine
     cfg["mainPack"] = game + ".pck"
-    cfg["motionFiles"] = motion
+    cfg["motionFiles"] = motion.copy()
     if previews:
-        cfg["portraitFile"] = previews["roster"]
-        cfg["houseFiles"] = {k: previews[k] for k in PREVIEWS if k != "roster"}
+        cfg["motionFiles"].update({key: previews[key] for key in PROFILES})
+        cfg["houseFiles"] = {key: previews[key] for key in FURNITURE}
     sizes = cfg["fileSizes"]
     sizes[engine + ".wasm"] = sizes.pop(game + ".wasm")
     if archive:

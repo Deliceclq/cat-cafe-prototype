@@ -21,9 +21,9 @@ HTTPS 站点在支持 Cache Storage 的浏览器中分别缓存按内容命名�
 | 时机 | 移动版加载内容 |
 | --- | --- |
 | 打开网址 | 显示约 49 KB 的登录预览，提前请求猫咖背景，并行下载引擎和启动包。 |
-| 进入猫咖或更换上岗猫咪 | 只补齐在场猫咪用到的动作图集。新存档的团子只需第 1 张。等待时保持原花色和坐姿，营业结算照常进行。 |
+| 进入猫咖或更换上岗猫咪 | 只下载在场猫咪需要的动作图集。新存档的团子使用布偶良好档（编号 16）。等待时显示同一只猫的立绘，营业结算照常进行。 |
 | 点击「去猫舍」 | 请求猫舍背景，切换后补齐猫舍高清家具和缺少的动作。背景下载失败时保留猫咖，可再次点击。等待时打开其他菜单会取消本次切换。 |
-| 首次需要头像 | 包括「我的猫咪」、市场和回店报告等，先用内置预览，再自动替换为高清图。商店与背包可直接显示家具缩略图。 |
+| 首次需要头像 | 列表和图鉴使用内置缩略图。窗台、档案、繁育和市场详情等大图按品阶加载高清图，缓存最近两页。商店与背包可直接显示家具缩略图。 |
 
 本地复现发布包需安装 Python 3.10+ 与 Godot 4.8 stable 编辑器。脚本和 Pages 使用[项目内的精简 Web 模板](../scripts/godot-web/README.md)，无需另装标准导出模板。直接通过编辑器导出需安装对应版本的官方模板。从仓库根目录执行下列命令后，打开 [本地试玩](http://127.0.0.1:8060/)。
 
@@ -33,11 +33,11 @@ python scripts/build-godot-web.py --godot 'G:\Godot_v4.8-stable_win64_console.ex
 python -m http.server 8060 --bind 127.0.0.1 --directory build/web/site
 ```
 
-GitHub Pages 和上述命令使用 `--mobile-art`。WASM 原始体积从 32.01 MB 减至 18.12 MB，gzip -6 压缩后约 5.15 MB。启动资源包约 3.64 MB，超过 4 MB 会中止构建。首次下载还包括猫咖背景等文件，实际流量取决于服务器压缩和浏览器缓存。
+GitHub Pages 和上述命令使用 `--mobile-art`。WASM 原始体积从 32.01 MB 减至 18.12 MB，gzip -6 压缩后约 5.15 MB。启动资源包约 3.79 MB，超过 4 MB 会中止构建。首次下载还包括猫咖背景等文件，实际流量取决于服务器压缩和浏览器缓存。
 
 - 登录背景以 792 × 1408、质量 94 导出单层 WebP，约 431 KB。单独使用 `--mobile-login` 只启用这项优化。
 - 猫咖和猫舍全景图按 16∶9 等比缩至 2304 × 1296，使用质量 93 的 WebP。每张图的构建上限是 800 KB。加载时检查文件头、长度和解码后的尺寸，兼容旧的 2816 × 1584 无损图。场景使用原有的逻辑尺寸、家具坐标和 1 至 1.35 倍缩放范围。
-- 动作图集、客人、猫咖家具和界面图集使用无损 WebP。高清头像与猫舍家具在导出时校验原图尺寸及全部 RGBA 字节，启动包只保留宽高各四分之一的预览。运行时在同一纹理上替换高清图，重新生成多级贴图和家具点选遮罩。
+- 动作图集、客人、猫咖家具和界面图集使用无损 WebP。高清头像与猫舍家具在导出时校验原图尺寸及全部 RGBA 字节，启动包只保留头像宽高各六分之一、家具宽高各四分之一的预览。运行时在同一纹理上替换高清图，重新生成多级贴图和家具点选遮罩。
 - 原始 PNG、编辑器导出和存档格式保持原样。不传上述两个参数时保留原分辨率与无损贴图，无需安装 Pillow。修改画布或缩放上限后应重新检查手机视口和最大缩放下的细节。
 
 ### 在现有静态站点下部署猫咖
@@ -341,7 +341,7 @@ Web 载入页位于 [web/shell.html](web/shell.html)。[字体](assets/fonts/OFL
 | 9 | 尼伯龙猫、埃及猫、褴褛猫 | 传说 |
 | 10 | 沙特尔猫、拉邦猫、金吉拉 | 传说 |
 
-- **图鉴**按品种累计点亮。曾养过的猫在出售后仍有记录，当前持有数量单独显示。未点亮的品种显示黑色剪影。新增的 17 种猫沿用 13 套基础形象和动作，头像与场景统一调色。品种和解锁顺序见 [game_state.gd](scripts/game_state.gd)，外观见 [cat_roster.gd](scripts/cat_roster.gd)。
+- **图鉴**按品种累计点亮。曾养过的猫在出售后仍有记录，当前持有数量单独显示。未点亮的品种显示黑色剪影。30 个品种各有 5 档品相。图鉴用普通品质示意品种，实际猫咪按自身品质显示。品种和解锁顺序见 [game_state.gd](scripts/game_state.gd)，外观见 [cat_roster.gd](scripts/cat_roster.gd)。
 - **市场**每日首批 6 只，另有一次主动免费刷新，之后每天最多付费 10 次，费用从 100 到 1,000 金币。今日推荐与第 5、10 次付费刷新的保底猫，初始吸引力都在同阶同品质区间的最高 10% 内，分别保证至少一项、两项标签达到该品质星级上限。普通到传说的价格基数为 180、980、9,800、98,000、980,000 金币，再加 100 ×（品阶 − 1）³。流浪猫仍可免费领养。
 - **市场详情**显示猫咪健康、饱腹、心情、吸引力及全部标签。即使猫舍满员，也能锁定一只在售猫咪。锁定占用一个展示位，刷新或跨天换货时保留，购买后解除。解锁、换锁都免费。已买走的展示位在下次刷新时才补齐。[市场详情与保底](../outputs/godot-market-choices.jpg)
 - **繁育**有空位时预留一个，满员时使用临时猫篮。幼猫继承父母一方已开放的品种。开局赠送的二阶布偶团子可以在一级猫舍工作，但要等到二级才可传下布偶品种。原有已进行的繁育可正常完成。
@@ -381,17 +381,18 @@ Web 载入页位于 [web/shell.html](web/shell.html)。[字体](assets/fonts/OFL
 
 ### 重新生成猫咪素材
 
-游戏运行时只需要 Godot。猫咪使用 [Blender 模型](../scripts/art/sumi/Sumi.blend) 预渲染的透明 2D 图集。姿势由 [render.py](../scripts/art/sumi/render.py) 生成，毛色、表情与区域表由 [pack.py](../scripts/art/sumi/pack.py) 生成。外轮廓沿用模型本身的透明边缘，保留毛色中的白色花纹。每张窗台立绘占 651×660 像素。
+游戏直接加载已提交的透明 2D 图集，普通开发和发布都无需安装建模工具。制作时，[体型与动作](../scripts/art/sumi/conformation.py)从 10 类基础体型生成 30 个品种的网格，使用 5 档品相参数调整比例和毛量。[毛色脚本](../scripts/art/sumi/pelt.py)使用模型表面坐标绘制面纹、虹膜和繁育图层。品阶按品种决定，等级不参与外观计算。[十阶品相对照图](../outputs/godot-conformation.jpg)
 
-如需重新制作，使用 Blender 4.5 和装有 NumPy、SciPy、Pillow 的 Python，从仓库根目录执行以下命令。可按本机情况调整 Blender 路径。第二条命令会更新 `godot-game/assets/ui/cat_roster/`。旧脚本 `cat-roster.cjs` 和 `cat-poses.cjs` 会覆盖新图集，仅供历史版本使用。
+需要重建时，在 Windows 安装 Visual Studio C++ x64 工具和 Windows SDK，或在 Linux 安装支持 C++14 的编译器。使用 Python 3.10+ 从仓库根目录执行下列命令。
 
 ```powershell
-& 'G:\Blender\blender-4.5.18-windows-x64\blender.exe' --background --factory-startup scripts/art/sumi/Sumi.blend --python-exit-code 1 --python scripts/art/sumi/render.py -- godot-test-local/sumi-trial/frames
-python scripts/art/sumi/pack.py godot-test-local/sumi-trial/frames
-python scripts/art/sumi/variants.py godot-test-local/sumi-trial/frames
+python -m pip install numpy Pillow
+python scripts/art/sumi/bake.py --jobs 8
 ```
 
-最后一条命令从同一组 Blender 帧生成共享的限定色与眼部图集 `variants.png` 以及 `eye_origins.gd`。更新动作时需同步生成两者，以便立绘和全部 55 帧动作保持一致。
+- 在 [cat_roster](assets/ui/cat_roster/) 中一并更新 `profiles/`、`poses/`、`placement.gd` 和 Godot 生成的导入元数据。立绘每格 384×384，按阶分 10 页，每行对应一个品种，从左到右按品质递增。编号从 0 开始，等于品种下标 × 5 + 品质数值 − 1。更改品种顺序时同步更新生成器和验收。
+- 动作图集按编号分为 150 页。同一页包含 55 帧动作、限定色遮罩、两种朝向的异瞳。眼部位置由同一批动作生成，闭眼时不叠加虹膜。老版 Blender 研究文件及 `render.py`、`pack.py`、`variants.py` 只对应历史图集。
+- 用 `python tests/test_godot_web_art.py` 复查发布清单和按需资源。移动端实际发布使用上方 `--mobile-art` 命令。
 
 ## 店里没有猫和客人时
 
@@ -440,7 +441,7 @@ python scripts/art/sumi/variants.py godot-test-local/sumi-trial/frames
 - [room_editor.gd](scripts/room_editor.gd) 保留 22 × 11 布局网格和每款家具的占格数，猫咖允许摆放的起始行从索引 4 调到 2。家具以占格区域底边中点为锚点，显示尺寸和寻路用的底面都缩至原来的 64%。编辑预览、点选和保存后绘制使用同一比例。
 - [room_paths.gd](scripts/room_paths.gd) 按墙壁、吧台和家具底面建立可行走区域。猫与客人缩至原尺寸的 84%，寻路避让随之调整。咖啡台前的收银点、客座和相邻的摸猫位置跟随新构图重新定位。按脚底高度绘制人物、猫和家具，角色经过彼此时可能短暂重叠。
 - [perch.gd](scripts/perch.gd) 按家具实例预留起跳点和休息位置。各款家具沿用原占地，桌垫、猫窝、窗台与爬架的落点来自 [家具绘图脚本](../scripts/art/room-furniture.cjs) 的 256 单位画布。爬架左侧有空地时，猫会先跳到侧踏板。没有合适的起跳空间时，猫继续散步。接待期间不抢占家具，生病的猫留在地面休息。编辑时隐藏猫咪，保存变更后重新规划路线。动作不影响收入和存档。[查看上桌、爬架与猫窝实录](../outputs/godot-furniture-cats.gif)
-- [cat_sprite.gd](scripts/cat_sprite.gd) 读取 7 张按需加载的动作图集和一张起身图集。每种猫有 15 帧日常动作、8 帧行走、21 帧伸展、张望和追尾巴动作、6 帧跳跃和 5 帧起身动作，落座时倒序播放起身动作。每行 10 格，每格 200×184 像素，脚底锚点为 (92, 162)，按移动距离推进步态。[guest_sprite.gd](scripts/guest_sprite.gd) 读取 4 类客人的图集，来源为 [cafe-guests.cjs](../scripts/art/cafe-guests.cjs)。
+- [cat_sprite.gd](scripts/cat_sprite.gd) 按当前房间的猫咪外观加载动作图集。相同品种和品质共用一张，离场后释放。每种猫有 15 帧日常动作、8 帧行走、21 帧伸展、张望和追尾巴动作、6 帧跳跃和 5 帧起身动作，落座时倒序播放起身动作。每行 11 格，每格 160×144 像素，脚底锚点为 (80, 125)，按移动距离推进步态。[guest_sprite.gd](scripts/guest_sprite.gd) 读取 4 类客人的图集，来源为 [cafe-guests.cjs](../scripts/art/cafe-guests.cjs)。
 - [room_editor.gd](scripts/room_editor.gd) 负责两套独立布局。进入「家具布局 → 开始装饰」后猫咪暂时隐藏。选取已拥有的家具，拖动查看绿色可放区域或红色冲突区域。保存布局才会写入存档，取消可撤销预览。家具加成仍按已拥有的等级计算，收起家具不扣除加成。
 
 [图标、底栏和界面插画](../outputs/godot-main-icons.zip)由 [flat-hud.cjs](../scripts/art/flat-hud.cjs) 和 [window-art.cjs](../scripts/art/window-art.cjs) 生成。修改后用第一条命令同步刷新图集和区域表。第二条命令将可编辑 SVG 与独立透明 PNG 导出到指定目录。部分 PNG 带有程序生成的奶白描边。

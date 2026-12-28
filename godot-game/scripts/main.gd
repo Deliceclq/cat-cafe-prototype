@@ -651,11 +651,7 @@ func add_feature_button(value: String, callback: Callable, disabled := false,
 	Flat.skin(item, fill, 24, 32)
 	var texture: Texture2D
 	if not portrait.is_empty():
-		var tex := AtlasTexture.new()
-		tex.atlas = CatRosterScript.portrait_sheet()
-		tex.region = CatRosterScript.REGIONS[portrait]
-		tex.filter_clip = true
-		texture = tex
+		texture = CatRosterScript.portrait_id(int(portrait))
 	elif not glyph.is_empty():
 		texture = Flat.icon(glyph)
 	if texture:

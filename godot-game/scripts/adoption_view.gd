@@ -228,7 +228,7 @@ func _summary(cat: Dictionary, order: Dictionary) -> void:
 	var row := _row(327)
 	_hud.plate(row, Rect2(0, 0, 578, 327), "f9ecd6", 32)
 	_hud.plate(row, Rect2(184, 13, 210, 210), Flat.PAPER, 105)
-	_hud.image(row, Roster.portrait_for(cat), Rect2(176, 3, 226, 226)).name = "Portrait"
+	_hud.image(row, Roster.portrait_for(cat, true), Rect2(176, 3, 226, 226)).name = "Portrait"
 	_hud.image(row, Flat.icon(order.glyph), Rect2(83, 73, 89, 89))
 	_hud.image(row, Flat.icon("heart_note"), Rect2(402, 51, 91, 91))
 	_text(row, "%s   Lv.%d" % [cat.name, Economy.level(cat)], Rect2(12, 222, 554, 47), 29)

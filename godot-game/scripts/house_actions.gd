@@ -381,7 +381,7 @@ func _offer_detail(offer: Dictionary, rescue_day := "") -> void:
 	_ui.feature_actions.add_child(card)
 	var hud = _ui.top_hud
 	hud.plate(card, Rect2(0, 0, 578, 213), "e3f1e6" if stray else "fae9cf", 36)
-	hud.image(card, Roster.portrait_for(cat), Rect2(12, 0, 213, 213))
+	hud.image(card, Roster.portrait_for(cat, true), Rect2(12, 0, 213, 213))
 	for i in 3:
 		var value := int(cat[["health", "satiety", "mood"][i]])
 		hud.text(card, ["健康", "饱腹", "心情"][i], Rect2(228, 24 + 57*i, 60, 46), 23)

@@ -708,56 +708,91 @@ func _room_navigation() -> void:
 		"Cafe obstacles do not carry over into an empty cattery")
 
 
+func _check_motion_pages() -> void:
+	const Room = preload("res://scripts/room_cats.gd")
+	const Cat = preload("res://scripts/cat_sprite.gd")
+	var room := Room.new()
+	var kitten := {"coat": 19, "rare": Color("caa9e9"), "eyes": 0}
+	var buddy := {"coat": 19, "rare": Color.TRANSPARENT, "eyes": -1}
+	room._visible_cats.append(kitten)
+	room._visible_cats.append(buddy)
+	room._sync_motion()
+	_check(room._motion_sheets.keys() == [19] and not kitten.waiting and not buddy.waiting,
+		"Two identical models share one resident sheet regardless of breeding traits")
+	# Simulate a mobile pack on a disconnected network. No HTTP traffic.
+	var saved = Cat.motion_files
+	Cat.motion_files = {"m19": "", "m149": ""}
+	kitten.coat = 149
+	room._sync_motion()
+	_check(kitten.waiting and kitten.preview != null and not buddy.waiting and buddy.preview == null,
+		"Missing assembly keeps only its own cat on the correct portrait")
+	room._visible_cats.erase(buddy)
+	room._sync_motion()
+	_check(room._motion_sheets.is_empty(), "Release the last unused room texture")
+	var request := HTTPRequest.new()
+	room._motion_requests[149] = request
+	var image := Image.create_empty(Cat.PAGE_SIZE.x, Cat.PAGE_SIZE.y, false, Image.FORMAT_RGBA8)
+	room._on_motion(HTTPRequest.RESULT_SUCCESS, 200, [], image.save_webp_to_buffer(), 149, request)
+	_check(not kitten.waiting and kitten.preview == null and room._motion_sheets.keys() == [149],
+		"Receipt of the correct page replaces the temporary portrait")
+	Cat.motion_files = saved
+	room.free()
+
+
 func _cat_stride() -> void:
 	const Cat = preload("res://scripts/cat_sprite.gd")
 	const Roster = preload("res://scripts/cat_roster.gd")
-	var coats := Cat.COATS
-	var variants := {}
-	for breed in GameState.BREEDS:
-		var sample := {"breed": breed}
-		var coat := Roster.coat_for(sample)
-		var tint := Roster.tint_for(sample)
-		_check(Roster.COATS.has(breed) and coat in coats and Roster.REGIONS.has(coat)
-			and coat == Roster.coat_for({"id": 79, "breed": breed}) and tint.a == 1.0,
-			"Use a consistent portrait and animated coat for " + breed)
-		variants[coat + tint.to_html()] = true
-	_check(variants.size() == GameState.BREEDS.size(), "All breeds have a distinct coat and tint combination")
-	_check(Roster.REGIONS.keys() == coats, "Use the same order for the portrait and animation sheets")
-	_check(Cat.STAND.get_size() == Cat.CELL * Vector2(10, ceili(coats.size()/2.0)), "Each coat has five standing frames")
-	_check(Cat.SHEETS.size() == 7, "Load all movement sheets")
-	for index in coats.size():
-		var start := index * Cat.FRAMES_PER_COAT
-		_check(Cat.pages_for(coats[index]) == [index / 2], "Load exactly one page per coat, including jumps")
-		for f in 6:
-			var t := (f + .5) / 6.0
-			var region := Cat.cell_for(index, "jump", t)
-			var page := Cat.sheet_for(index, "jump", t)
-			_check(Cat.SHEETS.find(page) * 100 + region.y * 10 + region.x == start + 44 + f
-				and page.get_height() >= (region.y + 1) * 184, "Jump frame fits the coat page")
-		var slots := []
-		for k in 8:
-			var t := (k + .5) / 8.0
-			var cell := Cat.cell_for(index, "walk", t)
-			slots.append(Cat.SHEETS.find(Cat.sheet_for(index, "walk", t)) * 100 + cell.y * 10 + cell.x)
-		_check(slots == range(start + 15, start + 23) and Cat.cell_for(index, "stand", .34) == Vector2i(4+index%2*5, floori(index/2.0)),
-			"Keep the transition and all eight strides on the correct coat for " + coats[index])
-		var unique := {}
-		for action in ["stretch", "look", "chase"]:
-			for step in 60:
-				var t := step / 30.0
-				var sheet := Cat.sheet_for(index, action, t)
-				var cell := Cat.cell_for(index, action, t)
-				var frame := Cat.SHEETS.find(sheet) * 100 + cell.y * 10 + cell.x - start
-				if frame != 0 and sheet.get_size().x >= (cell.x+1)*200 and sheet.get_size().y >= (cell.y+1)*184:
-					unique[frame] = true
-		_check(unique.keys() == range(23,44), "All 21 extra poses in bounds for " + coats[index])
+	_check(Cat.EYE_ORIGINS.size() == 150 and Cat.POSE_COUNT == 55, "Each breed and quality has a complete pose set")
+	var page_bounds := Rect2(Vector2.ZERO, Vector2(Cat.PAGE_SIZE))
+	var colour_bounds := Rect2(Vector2.ZERO, Cat.RARE_OFFSET + Vector2(Cat.PAGE_SIZE.x, 0))
+	var eye_bounds := Rect2(Cat.EYE_OFFSET, Vector2(Cat.PAGE_SIZE) - Cat.EYE_OFFSET)
+	for i in GameState.BREEDS.size():
+		var breed: String = GameState.BREEDS[i]
+		for rank in range(1, 6):
+			var page := 5 * i + rank - 1
+			var key := str(page)
+			var sample := {"breed": breed, "quality": GameState.quality_name(rank)}
+			_check(Roster.coat_for(sample) == key and Roster.coat_for({"breed": breed, "quality": float(rank)}) == key,
+				"Market and adopted cat select the same pose page for " + breed + " " + sample.quality)
+			var sheet := Cat.local_sheet(page)
+			_check(sheet != null and sheet.get_size() == page_bounds.size and sheet.resource_path.ends_with("/pose-%d.png" % page),
+				"Only one full-size pose sheet for " + key)
+			var offsets: Array = Cat.EYE_ORIGINS[page]
+			var valid := offsets.size() == Cat.POSE_COUNT
+			for pos in offsets:
+				if pos != Vector2(-1, -1) and not Rect2(Vector2.ZERO, Cat.CELL).encloses(Rect2(pos, Cat.EYE_SIZE)):
+					valid = false
+			_check(valid and offsets[0].x >= 0 and offsets[5].x < 0 and offsets[6].x < 0,
+				"Eyes follow the face and disappear while napping on page " + key)
+	for frame in Cat.POSE_COUNT:
+		var region := Cat.pose_region(frame)
+		var mask := Rect2(region.position + Cat.RARE_OFFSET, Cat.CELL)
+		var eyes := Cat.eye_region(frame, 1.0)
+		var mirror := Cat.eye_region(frame, -1.0)
+		_check(colour_bounds.encloses(region) and page_bounds.encloses(mask) and mask.end.y <= Cat.EYE_OFFSET.y
+			and eye_bounds.encloses(eyes) and eye_bounds.encloses(mirror) and eyes != mirror,
+			"Pose, breeding colour and both eye directions fit on page for frame %d" % frame)
+	for f in 6:
+		_check(Cat.slot_for("jump", (f + .5) / 6.0) == 44 + f, "Jump frame fits the pose page")
+	for k in 8:
+		_check(Cat.slot_for("walk", (k + .5) / 8.0) == 15 + k, "All eight stride poses on the same page")
+	for k in 5:
+		_check(Cat.slot_for("stand", (k + .5) * Cat.TURN_TIME) == 50 + k, "Transition follows the last jump")
+	var unique := {}
+	for action in ["stretch", "look", "chase"]:
+		for step in 60:
+			var slot := Cat.slot_for(action, step / 30.0)
+			if slot != 0:
+				unique[slot] = true
+	_check(unique.keys() == range(23, 44), "All 21 extra poses in bounds")
+	_check_motion_pages()
 	_check(Cat.frame_for("sit", 3.2) == 4 and Cat.frame_for("doze", 1.0) == 6
 		and Cat.frame_for("groom", .85) == 10 and Cat.frame_for("pet", .9) == 14,
 		"Keep blinking, napping, grooming and petting in their original slots before the walk cycle")
 	var view = main.room_cats
 	var origin := Vector2(1040, 960)
 	var cat: Dictionary = view._new_actor(8, origin, "sit")
-	cat.coat = "tux"
+	cat.coat = 50
 	cat.route = PackedVector2Array([origin + Vector2.LEFT * 130])
 	var frames := []
 	var directions := []

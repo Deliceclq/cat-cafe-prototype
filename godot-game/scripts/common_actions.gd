@@ -229,7 +229,7 @@ func _rare_detail(breed: String) -> void:
 		var x := 299 * i
 		_ui.top_hud.plate(pair, Rect2(x, 0, 279, 312), Flat.SOFT if i == 0 else "fae8cc", 32)
 		var coat_cat := {"breed": breed} if i == 0 else cat
-		_ui.top_hud.image(pair, Roster.portrait_for(coat_cat), Rect2(x+12, 6, 255, 256))
+		_ui.top_hud.image(pair, Roster.portrait_for(coat_cat, true), Rect2(x+12, 6, 255, 256))
 		var title := "常规外观" if i == 0 else rare + (" · 异瞳" if eyes else "")
 		_ui.top_hud.text(pair, title, Rect2(x+5, 257, 269, 46), 24, Flat.MUTED if i == 0 else "914530")
 	_ui.panel_line("限定色%s    ·    异瞳%s" % ["已点亮" if coat else "未点亮", "已发现" if eyes else "未发现"])

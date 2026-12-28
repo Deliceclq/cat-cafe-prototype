@@ -92,7 +92,7 @@ func _text(parent: Control, value: String, area: Rect2, size: int, color := Flat
 	return label
 
 func _portrait(parent: Control, cat: Dictionary, area: Rect2) -> void:
-	_hud.image(parent, Roster.portrait_for(cat), area).name = "Portrait"
+	_hud.image(parent, Roster.portrait_for(cat, area.size.x > 120), area).name = "Portrait"
 
 func _pick() -> void:
 	var full := GameState.free_cat_spaces() == 0

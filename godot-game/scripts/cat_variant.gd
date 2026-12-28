@@ -1,21 +1,25 @@
 extends Texture2D
-## Shared overlays follow the Blender surface, including closed eyes and turns.
-## Use the same art in Button icons and TextureRects without copying the atlas.
+## Layer breeding-only markings and eyes over the matching portrait in
+## Button icons and TextureRects without copying atlas pixels.
 
-const ATLAS := preload("res://assets/ui/cat_roster/variants.png")
-const EYE_ORIGINS := preload("res://assets/ui/cat_roster/eye_origins.gd").ORIGINS
-const PORTRAIT_SIZE := Vector2(651, 660)
+const EYE_ORIGINS := preload("res://assets/ui/cat_roster/placement.gd").PORTRAIT_EYES
+const PORTRAIT_SIZE := Vector2(384, 384)
+const RARE_OFFSET := Vector2(0, 1152)
+const EYE_OFFSET := Vector2(0, 2304)
+const EYE_SIZE := Vector2(192, 128)
 
 var base: AtlasTexture
-var tint: Color
 var rare: Color
-var eyes: int
+var eye_area: Rect2
+var eye_region: Rect2
 
-func _init(texture: AtlasTexture, breed_tint: Color, coat_color: Color, eye_layer: int) -> void:
+func _init(texture: AtlasTexture, id: int, coat_color: Color, eye_layer: int) -> void:
 	base = texture
-	tint = breed_tint
 	rare = coat_color
-	eyes = eye_layer
+	if eye_layer >= 0:
+		var cell := base.region.position / PORTRAIT_SIZE
+		eye_area = Rect2(EYE_ORIGINS[id], EYE_SIZE)
+		eye_region = Rect2(EYE_OFFSET + cell * EYE_SIZE, EYE_SIZE)
 
 func _get_width() -> int:
 	return int(PORTRAIT_SIZE.x)
@@ -24,27 +28,11 @@ func _get_height() -> int:
 	return int(PORTRAIT_SIZE.y)
 
 func _draw_rect(target: RID, rect: Rect2, _tile: bool, color: Color, _transpose: bool) -> void:
-	base.draw_rect(target, rect, false, tint * color)
-	var ratio := rect.size / PORTRAIT_SIZE
+	base.draw_rect(target, rect, false, color)
 	if rare.a > 0:
-		var area := Rect2(rect.position + Vector2(120, 0) * ratio, Vector2(416, 640) * ratio)
-		ATLAS.draw_rect_region(target, area, Rect2(1616, 0, 416, 640), rare * color)
-	if eyes >= 0:
-		var area := Rect2(rect.position + Vector2(304, 224) * ratio, Vector2(192, 112) * ratio)
-		var origin := Vector2(1616 + eyes % 2 * 208, 648 + floori(eyes / 2.0) * 120)
-		ATLAS.draw_rect_region(target, area, Rect2(origin, Vector2(192, 112)), color)
-
-static func draw_pose(target: RID, origin: Vector2, frame: int, rare_color: Color,
-		eye_layer: int, facing: float) -> void:
-	if rare_color.a > 0:
-		var area := Rect2(origin + Vector2(16, 8), Vector2(160, 176))
-		var cell := Vector2(frame % 10, floori(frame / 10.0))
-		ATLAS.draw_rect_region(target, area, Rect2(cell * area.size, area.size), rare_color)
-	var offset: Vector2 = EYE_ORIGINS[frame]
-	if eye_layer >= 0 and offset.x >= 0:
-		# Swap the colours on mirrored sprites to keep the same anatomical eye blue.
-		var layer := 1 if eye_layer == 0 and facing < 0 else eye_layer
-		var slot := layer * EYE_ORIGINS.size() + frame
-		var eye_area := Rect2(origin + offset, Vector2(56, 40))
-		var source := Vector2(slot % 36 * 56, 1056 + floori(slot / 36.0) * 40)
-		ATLAS.draw_rect_region(target, eye_area, Rect2(source, eye_area.size))
+		var region := Rect2(base.region.position + RARE_OFFSET, PORTRAIT_SIZE)
+		base.atlas.draw_rect_region(target, rect, region, rare * color)
+	if eye_region.has_area():
+		var ratio := rect.size / PORTRAIT_SIZE
+		var area := Rect2(rect.position + eye_area.position * ratio, eye_area.size * ratio)
+		base.atlas.draw_rect_region(target, area, eye_region, color)

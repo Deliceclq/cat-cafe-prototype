@@ -698,7 +698,9 @@ func _pay(customer: Dictionary) -> void:
 				_away_tips += extra
 				var id := int(host.id)
 				if not _away_hosts.has(id):
-					_away_hosts[id] = {"id": id, "name": host.name, "breed": host.breed, "visits": 0, "fees": 0, "rating": 0.0}
+					_away_hosts[id] = {"id": id, "name": host.name, "breed": host.breed,
+						"quality": host.get("quality", "普通"), "coat_variant": host.get("coat_variant", ""),
+						"odd_eyes": host.get("odd_eyes", false), "visits": 0, "fees": 0, "rating": 0.0}
 				var entry: Dictionary = _away_hosts[id]
 				entry.visits += 1
 				entry.fees += int(bill.fees)

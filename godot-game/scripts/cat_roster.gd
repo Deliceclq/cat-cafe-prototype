@@ -5,35 +5,14 @@ signal care_changed
 signal guide_chosen(step: Dictionary)
 const Guide = preload("res://scripts/first_steps.gd")
 
-const SHEET := preload("res://assets/ui/cat_roster/roster.png")
 const WebArt := preload("res://scripts/web_art.gd")
-const PORTRAIT_SHEET_SIZE := Vector2i(2644, 2680)
-static var _portrait_sheet: Texture2D
 const CatVariant := preload("res://scripts/cat_variant.gd")
-const REGIONS := preload("res://assets/ui/cat_roster/regions.gd").REGIONS
-const COATS := {
-	"英短": "brit", "橘猫": "orange", "三花": "calico",
-	"布偶": "rag", "金渐层": "gold", "银渐层": "silver",
-	"缅因": "coon", "孟加拉豹猫": "bengal", "土耳其梵猫": "van",
-	"暹罗": "siam", "奶牛猫": "tux", "玳瑁猫": "tortie",
-	"临清狮子猫": "lion", "美短": "silver", "俄罗斯蓝猫": "brit",
-	"挪威森林猫": "coon", "波斯猫": "lion", "伯曼猫": "rag",
-	"阿比西尼亚猫": "gold", "雪鞋猫": "rag", "英国长毛猫": "brit",
-	"西伯利亚猫": "silver", "索马里猫": "orange", "土耳其安哥拉猫": "lion",
-	"尼伯龙猫": "brit", "埃及猫": "bengal", "褴褛猫": "calico",
-	"沙特尔猫": "silver", "拉邦猫": "tortie", "金吉拉": "lion",
-}
-# Portraits and every animated pose use the same coat and colour variant.
-# Keep these separate from breed IDs so no new motion sheets need downloading.
-const TINTS := {
-	"美短": Color("c2c6c8"), "俄罗斯蓝猫": Color("b1cff9"),
-	"挪威森林猫": Color("cbd8ee"), "波斯猫": Color("f4d2ba"), "伯曼猫": Color("ffcfa6"),
-	"阿比西尼亚猫": Color("cf9c80"), "雪鞋猫": Color("c7defe"), "英国长毛猫": Color("ffd1b9"),
-	"西伯利亚猫": Color("f9c896"), "索马里猫": Color("d88470"), "土耳其安哥拉猫": Color("daeafa"),
-	"尼伯龙猫": Color("919fc6"), "埃及猫": Color("a6c8ed"), "褴褛猫": Color("c0d2f0"),
-	"沙特尔猫": Color("8499b1"), "拉邦猫": Color("caaca9"), "金吉拉": Color("ffe2a1"),
-}
 const QUALITIES := ["普通", "良好", "稀有", "臻品", "传说"]
+const FALLBACK_BREEDS := ["三花", "奶牛猫", "英短", "橘猫"]
+const PORTRAIT_SHEET_SIZE := Vector2i(1920, 2688)
+static var _portrait_sheets: Dictionary[int, Texture2D] = {}
+static var _portrait_urls: Dictionary[int, String] = {}
+static var _large_sheets: Dictionary[int, ImageTexture] = {}
 # Keep stars readable even when the five rank colours look alike.
 const TRAIT_COLORS := [
 	["e9e0ce", "594937"], ["cde9dc", "215747"], ["d3e6fa", "26547c"],
@@ -515,12 +494,16 @@ func _clear(parent: Node) -> void:
 
 static func coat_for(cat: Dictionary) -> String:
 	var breed := GameState.canonical_breed(str(cat.get("breed", "")))
-	if COATS.has(breed):
-		return COATS[breed]
-	return ["calico", "tux", "brit", "orange"][posmod(int(cat.get("id", 0)), 4)]
-
-static func tint_for(cat: Dictionary) -> Color:
-	return TINTS.get(cat.get("breed", ""), Color.WHITE)
+	var index := GameState.BREEDS.find(breed)
+	if index == -1:
+		var slot := posmod(int(cat.get("id", 0)), FALLBACK_BREEDS.size())
+		index = GameState.BREEDS.find(FALLBACK_BREEDS[slot])
+	# Saved cats use names, market offers use ranks (floats after a JSON round-trip).
+	var quality := str(cat.get("quality", "普通"))
+	var rank := int(quality.to_float()) if quality.is_valid_float() else GameState.quality_rank(quality)
+	if rank < 1 or rank > QUALITIES.size():
+		rank = 1
+	return str(index * QUALITIES.size() + rank - 1)
 
 static func variant_for(cat: Dictionary) -> Color:
 	if cat.get("coat_variant", "") == "":
@@ -528,36 +511,53 @@ static func variant_for(cat: Dictionary) -> Color:
 	return Genetics.rare_color(GameState.canonical_breed(str(cat.get("breed", ""))))
 
 static func eye_layer_for(cat: Dictionary) -> int:
-	if cat.get("odd_eyes", false):
-		return 0
-	# The original lion atlas has two different irises even on an ordinary cat.
-	return 2 if coat_for(cat) == "lion" else -1
+	return 0 if cat.get("odd_eyes", false) else -1
 
-static func portrait_sheet() -> Texture2D:
-	if _portrait_sheet == null:
-		_portrait_sheet = SHEET
-		if OS.has_feature("web"):
-			var file = JavaScriptBridge.get_interface("catPortrait")
-			if file != null:
-				# Keep every region in full-size coordinates. The GPU scales the
-				# preview until we can replace its pixels on the same texture.
-				var preview := ImageTexture.create_from_image(SHEET.get_image())
-				preview.set_size_override(PORTRAIT_SHEET_SIZE)
-				_portrait_sheet = preview
-				WebArt.upgrade(str(file.url), preview, PORTRAIT_SHEET_SIZE)
-	return _portrait_sheet
+static func _portrait_sheet(page: int, hd: bool) -> Texture2D:
+	if not _portrait_sheets.has(page):
+		var sheet: Texture2D = load("res://assets/ui/cat_roster/profiles/profile-%d.png" % page)
+		if OS.has_feature("web") and Vector2i(sheet.get_size()) != PORTRAIT_SHEET_SIZE:
+			# The optimized pack includes a small copy of each page. Keep all
+			# coordinates and existing AtlasTexture references valid on upgrade.
+			var preview := ImageTexture.create_from_image(sheet.get_image())
+			preview.set_size_override(PORTRAIT_SHEET_SIZE)
+			sheet = preview
+			var files = JavaScriptBridge.get_interface("catMotion")
+			if files != null:
+				var file = files["p%d" % page]
+				if file is String and not file.is_empty():
+					_portrait_urls[page] = file
+		_portrait_sheets[page] = sheet
+	if not hd or not _portrait_urls.has(page):
+		return _portrait_sheets[page]
+	# The album and market can span all ten tiers. Keep small icons on the
+	# bundled thumbnail pages. Only retain two recent HD pages for large art.
+	if _large_sheets.has(page):
+		var cached := _large_sheets[page]
+		_large_sheets.erase(page)
+		_large_sheets[page] = cached
+		return cached
+	if _large_sheets.size() >= 2:
+		_large_sheets.erase(_large_sheets.keys()[0])
+	var large := ImageTexture.create_from_image(_portrait_sheets[page].get_image())
+	large.set_size_override(PORTRAIT_SHEET_SIZE)
+	_large_sheets[page] = large
+	WebArt.upgrade(_portrait_urls[page], large, PORTRAIT_SHEET_SIZE)
+	return large
 
-static func portrait_for(cat: Dictionary) -> Texture2D:
+static func portrait_for(cat: Dictionary, hd := false) -> Texture2D:
+	return portrait_id(int(coat_for(cat)), variant_for(cat), eye_layer_for(cat), hd)
+
+static func portrait_id(id: int, rare := Color.TRANSPARENT, eyes := -1, hd := false) -> Texture2D:
+	var breed := id / QUALITIES.size()
+	var cell := Vector2(id % QUALITIES.size(), breed % GameState.BREEDS_PER_TIER)
 	var texture := AtlasTexture.new()
-	texture.atlas = portrait_sheet()
-	texture.region = REGIONS[coat_for(cat)]
+	texture.atlas = _portrait_sheet(breed / GameState.BREEDS_PER_TIER, hd)
+	texture.region = Rect2(cell * CatVariant.PORTRAIT_SIZE, CatVariant.PORTRAIT_SIZE)
 	texture.filter_clip = true
-	var tint := tint_for(cat)
-	var rare := variant_for(cat)
-	var eyes := eye_layer_for(cat)
-	if tint == Color.WHITE and rare.a == 0 and eyes < 0:
+	if rare.a == 0 and eyes < 0:
 		return texture
-	return CatVariant.new(texture, tint, rare, eyes)
+	return CatVariant.new(texture, id, rare, eyes)
 
 static func tint_button_icon(button: Button, cat: Dictionary) -> void:
 	button.icon = portrait_for(cat)
@@ -633,7 +633,7 @@ func refresh() -> void:
 		var current := int(cat.id) == _current
 		var states := _states(cat)
 		var wish := request if int(request.get("id", -1)) == int(cat.id) else {}
-		var fields := [cat.id, cat.name, cat.breed, states, int(cat.satiety) < 60, current,
+		var fields := [cat.id, cat.name, cat.breed, cat.quality, states, int(cat.satiety) < 60, current,
 			cat.get("coat_variant", ""), cat.get("odd_eyes", false), wish]
 		if _snapshot[i] != fields:
 			var row := _rows.get_child(i) as Button
@@ -644,7 +644,7 @@ func refresh() -> void:
 				_icon(row, "bond", 24, 46, 32).name = "WishHeart"
 			_snapshot[i] = fields
 		if current:
-			var details := fields + [cat.tier, cat.quality, cat.trait, cat.satiety, cat.health,
+			var details := fields + [cat.tier, cat.trait, cat.satiety, cat.health,
 				cat.mood, cat.bond, cat.get("traits", []), cat.get("trait_ranks", {}).duplicate(), cat.get("attraction_roll", 1.0),
 				cat.get("trained_tag", ""), cat.get("specialty", ""),
 				cat.get("upgrade_spent", 0), _profile.visible, GameState.food_stock, GameState.toy_uses,
@@ -660,7 +660,7 @@ func _draw_row(row: Button, cat: Dictionary, current: bool, state: Array) -> voi
 		_put(row, Marker.new(), Rect2(Vector2.ZERO, AVATAR_SIZE))
 	else:
 		_plate(row, Rect2(16, 29, 100, 100), UI.PAPER, 50)
-	_art(row, portrait_for(cat), Rect2(17, 26, 98, 99))
+	_art(row, portrait_for(cat), Rect2(17, 27, 98, 98))
 	var label := str(cat.name)
 	if UI.font().get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x > 124:
 		label = label.left(4) + "…"
@@ -675,10 +675,10 @@ func _draw_selected(cat: Dictionary, states: Array, wish: Dictionary) -> void:
 	_clear(_stats)
 	var viewing := _profile.visible
 	var two_rows: bool = cat.get("traits", []).size() > 3
-	var art := Rect2(7, 27, 418, 423)
+	var art := Rect2(7, 32, 418, 418)
 	if not viewing and two_rows:
-		art = Rect2(26, 22, 380, 385)
-	_art(_portrait_art, portrait_for(cat), art)
+		art = Rect2(26, 27, 380, 380)
+	_art(_portrait_art, portrait_for(cat, true), art)
 	_icon(_portrait_art, "shine", 50, 94, 39)
 	if wish.is_empty():
 		_icon(_portrait_art, "heart_note", 385, 61, 116).name = "HeartNote"
