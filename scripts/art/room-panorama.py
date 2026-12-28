@@ -1,4 +1,7 @@
-"""Reframe the original room artwork for the portrait camera (Pillow and NumPy)."""
+"""Reframe the original artwork (Pillow, NumPy; cafe fittings use Node + sharp)."""
+import argparse
+import io
+import subprocess
 from pathlib import Path
 
 import numpy as np
@@ -121,9 +124,20 @@ def render(name):
         result.paste((85, 37, 14), (0, 0, width, height), shade.filter(ImageFilter.GaussianBlur(14)))
         result.paste(stamp.resize(size, Image.Resampling.LANCZOS), dest,
                      matte.resize(size, Image.Resampling.LANCZOS))
+        # Restore the clear stretch of worktop between the grinder and the
+        # display before adding the new equipment. Sample the original wood.
+        for left, right in [(1265, 1310), (1434, 1474)]:
+            strip = result.crop((1265, 273, 1276, 382))
+            result.paste(strip.resize((right - left, 109)), (left, 273))
+        front = subprocess.check_output(["node", str(Path(__file__).with_name("cafe-front.cjs"))])
+        overlay = Image.open(io.BytesIO(front)).convert("RGBA")
+        result.paste(overlay, mask=overlay.getchannel("A"))
     return result
 
 
 if __name__ == "__main__":
-    for room in ["cafe", "cattery"]:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--room", choices=["cafe", "cattery"])
+    selected = parser.parse_args().room
+    for room in ([selected] if selected else ["cafe", "cattery"]):
         render(room).save(ASSETS / "ui" / (room + ".png"))

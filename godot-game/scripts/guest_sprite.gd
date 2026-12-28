@@ -20,10 +20,10 @@ static func _frame(action: String, phase: float) -> int:
 			return 1 if fposmod(phase, 3.4) > 3.22 else 0
 
 static func paint(canvas: Control, pos: Vector2, kind: String, action: String, facing: float,
-		phase: float, scale_factor: float = 1.0) -> void:
+		phase: float, scale_factor: float = 1.0, opacity := 1.0) -> void:
 	var frame := _frame(action, phase)
 	var cell := Vector2(frame % 9, int(ROW.get(kind, 0)) * 2 + int(frame >= 9))
 	var breath := 1.0 if action == "walk" else 1.0 + 0.008 * sin(phase * 3.1)
 	canvas.draw_set_transform(pos, 0.0, scale_factor * Vector2(-1 if facing < 0 else 1, breath))
-	canvas.draw_texture_rect_region(SHEET, Rect2(-ORIGIN, CELL), Rect2(cell * CELL, CELL))
+	canvas.draw_texture_rect_region(SHEET, Rect2(-ORIGIN, CELL), Rect2(cell * CELL, CELL), Color(1, 1, 1, opacity))
 	canvas.draw_set_transform(Vector2.ZERO)

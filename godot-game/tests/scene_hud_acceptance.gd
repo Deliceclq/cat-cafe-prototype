@@ -683,11 +683,12 @@ func _dispatch_rules() -> void:
 
 
 func _room_navigation() -> void:
+	const Layout = preload("res://scripts/cafe_layout.gd")
 	var nav = preload("res://scripts/room_paths.gd").new()
-	var table := Rect2(900, 750, 280, 116)
+	var table := Rect2(1270, 750, 280, 116)
 	nav.setup("cafe", [table])
-	var from := Vector2(790, 820)
-	var goal := Vector2(1280, 820)
+	var from := Vector2(1160, 820)
+	var goal := Vector2(1650, 820)
 	var path: PackedVector2Array = nav.route(from, goal)
 	var clear := true
 	for point in path:
@@ -701,11 +702,117 @@ func _room_navigation() -> void:
 	var pair: PackedVector2Array = nav.pair_near(table.get_center(), -1, [])
 	_check(pair.size() == 2 and nav.clear_at(pair[0]) and nav.clear_at(pair[1])
 		and pair[0].distance_to(pair[1]) < 108, "Move both partners to clear floor if the player blocks their spot")
+	var fixtures: Array[Rect2] = []
+	for item in main.editor.furnishings():
+		fixtures.append(item.footprint)
+	nav.setup("cafe", fixtures)
+	_check(nav.service_accessible() and not nav.clear_at(Layout.OUTSIDE), "The indoor floor starts at the sill and connects to all service positions")
+	for point in [Layout.MAT, Layout.PAY_AT] + Layout.QUEUE:
+		var route: PackedVector2Array = nav.route(Layout.DOOR, point)
+		_check(not route.is_empty() and route[-1] == point, "Walk from the shop threshold to " + str(point))
+	var meetings: Array = nav.cafe_pairs(7)
+	_check(meetings.size() == 7, "The starter layout remains usable at full expansion")
+	for seats in meetings:
+		_check(not Layout.reserved(Rect2(seats[0], seats[1] - seats[0]).abs().grow(8)), "Keep guest interactions off the service route")
+	nav.setup("cafe", [Rect2(100, 700, 2100, 36)])
+	_check(not nav.service_accessible(), "Reject a layout separating the till from the entrance")
 	nav.setup("house", [])
-	_check(nav.clear_at(Vector2(1040, 385)) and not nav.clear_at(Vector2(1040, 270)),
-		"Use the extra cattery floor without entering the back wall")
-	_check(nav.route(Vector2(790, 820), goal) == PackedVector2Array([goal]),
+	_check(nav.clear_at(Vector2(1040, 385)) and nav.clear_at(Layout.OUTSIDE) and not nav.clear_at(Vector2(1040, 270)),
+		"The cafe register and porch do not block the house")
+	_check(nav.route(Vector2(1160, 820), goal) == PackedVector2Array([goal]),
 		"Cafe obstacles do not carry over into an empty cattery")
+
+func _service_zones() -> void:
+	const Layout = preload("res://scripts/cafe_layout.gd")
+	var editor = main.editor
+	var view = main.room_cats
+	var service = main.cafe_service
+	var original := GameState.room_layouts.duplicate(true)
+	var stock := GameState.furniture_counts.duplicate()
+	GameState.furniture_counts.plant = 1
+	var obstruction := {"coffee_table": [8, 6], "plant": [8, 9], "window": [11, 5]}
+	editor.setup("cafe", obstruction)
+	_check(editor.adjusted and editor._cell("plant") != Vector2i(8, 9)
+		and editor._cell("coffee_table") == Vector2i(8, 6) and editor._cell("window") == Vector2i(11, 5),
+		"Preview a clear entrance in an old save while preserving the two unaffected placements")
+	_check(editor.service_accessible() and editor.remaining("plant") == 0 and obstruction.plant == [8, 9],
+		"Restore a displaced item once without rewriting the player's saved layout")
+	editor.begin_edit()
+	for cell in [Vector2i(7, 9), Vector2i(8, 9), Vector2i(10, 2), Vector2i(10, 4), Vector2i(7, 4)]:
+		_check(not editor._fits("plant", cell), "Protect the door, mat, checkout, aisle and waiting bay at " + str(cell))
+	_check(editor._fits("window", Vector2i(11, 5)) and not editor._fits("window", Vector2i(13, 7))
+		and editor._fits("window", Vector2i(15, 2)), "Keep a legacy bench but restrict new placements to the back and sides")
+	editor.finish_edit(false)
+	_check(GameState.room_layouts == original and GameState.furniture_counts.plant == 1,
+		"Cancel editing without consuming an item or changing either room")
+	GameState.furniture_counts = stock
+	editor.setup("cafe", original.cafe)
+	main.begin_decor()
+	editor._draft.coffee_table = [8, 8]
+	main._end_decor(true)
+	_check(main._editing and GameState.room_layouts == original, "Saving a blocked entrance leaves the draft open and the save untouched")
+	main._end_decor(false)
+
+	# Exercise the panorama only. The service clock and real visits are restored
+	# untouched after the fixture, including anyone waiting for a seat.
+	var bookings: Array[Dictionary] = service.customers
+	service.customers = [] as Array[Dictionary]
+	var cash := GameState.cafe_pending
+	for index in Layout.QUEUE.size():
+		service.customers.append({"id": -10 - index, "type": "regular", "state": "waiting", "seat": -1, "cat_id": -1})
+	view._guests.clear()
+	view._join_visit = false
+	for step in 120:
+		view._sync_guests(.05)
+	for index in Layout.QUEUE.size():
+		var guest: Dictionary = view._guests[-10 - index]
+		_check(guest.pos == Layout.QUEUE[index] and guest.route.is_empty(), "Reach a separate waiting position " + str(index))
+	var lost: Dictionary = service.customers.pop_front()
+	var leaving: Dictionary = view._guests[lost.id]
+	lost.state = "leaving"
+	service.customers.push_front(lost)
+	view._sync_guests(.05)
+	service.customers.pop_front()
+	_check(view._guests.has(lost.id), "An early simulation timeout does not remove the actor in mid-walk")
+	for step in 120:
+		view._sync_guests(.05)
+	_check(leaving.pos == Layout.OUTSIDE and not view._guests.has(lost.id) and view._door_open == 0.0
+		and view._guests[-11].pos == Layout.QUEUE[0] and GameState.cafe_pending == cash,
+		"The guest leaves through the sliding door without paying and the next waiting guest advances")
+	for i in 3:
+		var customer: Dictionary = service.customers[i]
+		customer.state = "paying"
+		customer.position = Vector2.ZERO
+		customer.path = []
+	for step in 30:
+		view._sync_guests(.05)
+	var left: Dictionary = view._guests[-11]
+	var right: Dictionary = view._guests[-12]
+	var next: Dictionary = view._guests[-13]
+	_check(left.pos == Layout.PAY_AT and right.pos == Layout.PAY_RIGHT
+		and left.facing > 0 and right.facing < 0 and left.action == "pay" and right.action == "pay",
+		"Two simultaneous checkouts face the same register from separate positions")
+	_check(next.pos == Layout.checkout_wait(0) and next.action == "idle", "A third guest waits to the side instead of standing on the cashier spot")
+	var bill: Dictionary = service.customers[2]
+	bill.merge({"state": "leaving", "paid": true, "spend": 31}, true)
+	var receipts: int = view._coins.size()
+	view._sync_guests(.05)
+	service.customers.erase(bill)
+	_check(view._coins.size() == receipts and next.has("bill"), "Hold the paid guest's animation until a register position opens")
+	service.customers[0].state = "leaving"
+	for step in 13:
+		view._sync_guests(.05)
+	_check(next.pos == Layout.PAY_AT and next.action == "pay", "Advance the line when the first checkout position is released")
+	for step in 100:
+		view._sync_guests(.05)
+	_check(view._coins.size() == receipts + 1 and view._coins[-1].amount == 31 and next.pos == Layout.OUTSIDE,
+		"Show the correct queued receipt once and finish walking out after the simulation has ended")
+	_check(right.pos == Layout.PAY_RIGHT and right.route.is_empty() and GameState.cafe_pending == cash,
+		"The second guest stays in place; the animation does not award coins")
+	view._coins.clear()
+	service.customers = bookings
+	view._guests.clear()
+	view._join_visit = true
 
 
 func _cat_stride() -> void:
@@ -1422,6 +1529,7 @@ func _run() -> void:
 	_check(buttons.manager.get_node("RoomLevel").text == "猫咖 Lv.2", "Show the new cafe level immediately")
 	await _close()
 	_room_navigation()
+	_service_zones()
 	_cat_stride()
 	_living_rooms()
 	await _shop()
