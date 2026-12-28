@@ -30,3 +30,14 @@ static func cafe_seats(level: int) -> int:
 
 static func cafe_bonus(level: int) -> int:
 	return 5 * (level - 1)
+
+# Manager levels keep growing after the last feature unlock. Give both
+# activities a shared, bounded bonus without scaling the initial tutorial.
+static func manager_bonus(manager_level: int) -> int:
+	var extra := maxi(0, manager_level - 10)
+	return roundi(50.0 * extra / (50.0 + extra))
+
+static func visit_percent(cafe_level: int, manager_level: int) -> int:
+	var step := clampi(cafe_level, 1, RELEASE_LEVEL) - 1
+	var cafe_percent := 100 + 25 * step + 10 * step * step
+	return roundi(cafe_percent * (100 + manager_bonus(manager_level)) / 100.0)

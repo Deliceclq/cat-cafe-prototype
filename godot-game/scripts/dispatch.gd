@@ -35,6 +35,10 @@ static func extra_label(line: int) -> String:
 		labels.append(Tasks.ITEMS[key])
 	return "或".join(labels)
 
+static func extra_chance(minutes: int, manager_bonus: int) -> int:
+	var increase := roundi(manager_bonus / 5.0) if minutes >= 120 else 0
+	return int(DURATIONS[minutes].chance) + increase
+
 static func extra_amount(cats: Array, minutes: int) -> int:
 	# A trained starter can lead the team just as well as a rare cat.
 	var level := 1
@@ -53,12 +57,14 @@ static func tag_rank(cat: Dictionary, tag: String) -> int:
 		return 0
 	return clampi(int(cat.get("trait_ranks", {}).get(tag, 1)), 1, 5)
 
-static func base_reward(line: int, minutes: int) -> Dictionary:
+static func base_reward(line: int, minutes: int, manager_bonus := 0, cat_bonus := 0) -> Dictionary:
 	var route: Dictionary = ROUTES[line]
 	var time: Dictionary = DURATIONS[minutes]
-	return {"food": route.food * time.items, "toys": route.toys * time.items, "reward": route.reward * time.coins}
+	# Round once per cat, only after applying both independent multipliers.
+	var coins := roundi(route.reward * time.coins * (100 + manager_bonus) * (100 + cat_bonus) / 10000.0)
+	return {"food": route.food * time.items, "toys": route.toys * time.items, "reward": coins}
 
-static func quote(cat: Dictionary, line: int, minutes := DEFAULT_MINUTES) -> Dictionary:
+static func quote(cat: Dictionary, line: int, minutes := DEFAULT_MINUTES, manager_bonus := 0) -> Dictionary:
 	var route: Dictionary = ROUTES[line]
 	var mood := int(cat.get("mood", 72))
 	var bonus := 10 if mood >= 80 else (-10 if mood < 60 else 0)
@@ -68,8 +74,7 @@ static func quote(cat: Dictionary, line: int, minutes := DEFAULT_MINUTES) -> Dic
 	bonus += Bond.skill(cat, Bond.DISPATCH) + Bond.specialty(cat, Bond.DISPATCH)
 	if int(cat.get("bond", 0)) >= 20:
 		bonus += BOND_BONUS
-	var job := base_reward(line, minutes)
-	job.reward = roundi(job.reward * (100 + bonus) / 100.0)
+	var job := base_reward(line, minutes, manager_bonus, bonus)
 	job.cat_id = int(cat.id)
 	job.line = line
 	job.minutes = minutes

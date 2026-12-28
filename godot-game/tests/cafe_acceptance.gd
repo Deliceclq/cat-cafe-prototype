@@ -215,6 +215,12 @@ func _economy_rules() -> void:
 	var acquired_id := int(acquired.id)
 	var sale_base := Economy.sell_price(acquired)
 	check(state.sell_cat(acquired_id) >= sale_base and state.get_cat(acquired_id).is_empty(), "cats can be sold and leave the roster")
+	var wallet: int = state.coins
+	var payout := original_sale + 273400
+	check(Economy.upgrade_refund(cat) == 273400 and state.sell_cat(2) == payout
+		and state.coins == wallet + payout, "Pay the listed total including half of the recorded upgrade spend exactly once")
+	check(state.load_game() and state.get_cat(2).is_empty() and state.sell_cat(2) == 0 and state.coins == wallet + payout,
+		"Reloading the wallet preserves the sale and prevents a second upgrade refund")
 	# Compare the cats at identical individual rolls, health and trait bonuses.
 	var trained := {"quality": "普通", "tier": 1, "level": 5, "attraction_roll": 1.0}
 	var newcomer := {"quality": "良好", "tier": 4, "level": 1, "attraction_roll": 1.0}

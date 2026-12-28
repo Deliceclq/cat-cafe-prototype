@@ -1,3 +1,4 @@
 /build/web/
 /godot-test-local/
 /godot-home/
+__pycache__/

@@ -1,6 +1,7 @@
 extends Node
 
-const REGIONS := preload("res://assets/ui/cat_roster/regions.gd").REGIONS
+const Roster := preload("res://scripts/cat_roster.gd")
+const CatVariant := preload("res://scripts/cat_variant.gd")
 const CafeEconomy := preload("res://scripts/cafe_economy.gd")
 
 var checks := 0
@@ -83,11 +84,63 @@ func _swipe(point: Vector2, distance: Vector2, mouse := false) -> void:
 	await get_tree().process_frame
 
 
-func _has_coat(container: Control, coat: String) -> bool:
+func _matches_portrait(texture: Texture2D, breed: String, rank: int) -> bool:
+	var portrait := texture as AtlasTexture
+	if portrait == null or portrait.atlas == null:
+		return false
+	var tier := GameState.breed_tier(breed)
+	var row := GameState.breeds_at_tier(tier).find(breed)
+	return row >= 0 and portrait.region == Rect2((rank - 1) * 384, row * 384, 384, 384) \
+		and portrait.atlas.resource_path == "res://assets/ui/cat_roster/profiles/profile-%d.png" % (tier - 1) \
+		and portrait.atlas.get_size() == Vector2(1920, 2688) and portrait.filter_clip
+
+
+func _has_coat(container: Control, breed: String, rank := 1) -> bool:
 	for image in container.find_children("*", "TextureRect", true, false):
-		if image.texture is AtlasTexture and image.texture.region == REGIONS[coat]:
+		var still: Texture2D = image.neutral if image is Roster.Portrait else image.texture
+		if _matches_portrait(still, breed, rank):
 			return true
 	return false
+
+
+func _check_portraits() -> void:
+	var portrait := Roster.Portrait
+	_check(portrait.pose_at(0.0) == -1 and portrait.pose_at(0.7) == 0 and portrait.pose_at(1.0) == 1
+		and portrait.pose_at(2.2) == 2 and portrait.pose_at(3.35) == 3 and portrait.pose_at(4.65) == -1,
+		"Standing animation sways, blinks once, then returns to the original stance")
+	for breed in GameState.BREEDS:
+		for rank in range(1, 6):
+			var cat := {"breed": breed, "quality": GameState.quality_name(rank)}
+			var still := Roster.portrait_for(cat)
+			_check(_matches_portrait(still, breed, rank), "Portrait for %s %s" % [breed, cat.quality])
+			var coat := int(Roster.coat_for(cat))
+			_check(ResourceLoader.exists("res://assets/ui/cat_roster/idle/idle-%d.png" % coat)
+				and CatVariant.IDLE_EYES[coat].size() == 4 and CatVariant.IDLE_EYES[coat][3] == Vector2(-1, -1),
+				"Matching standing poses with closed eyelids for coat %d" % coat)
+			for value in [rank, float(rank), str(rank)]:
+				_check(Roster.coat_for({"breed": breed, "quality": value}) == Roster.coat_for(cat),
+					"Market and owned portraits agree for %s %s" % [breed, cat.quality])
+	_check(Roster.coat_for({"breed": "蓝猫"}) == "0" and Roster.coat_for({"breed": "奶牛", "quality": 5}) == "54",
+		"Legacy breed names and missing quality use canonical portrait slots")
+	for id in 4:
+		_check(Roster.coat_for({"id": id}) == ["10", "50", "0", "5"][id], "Preserve legacy unnamed coat %d" % id)
+	var kitten := {"breed": "金吉拉", "quality": "传说", "coat_variant": "月桂金", "odd_eyes": true}
+	var special := Roster.portrait_for(kitten) as CatVariant
+	_check(special != null and _matches_portrait(special.base, "金吉拉", 5)
+		and special.rare == Color("eac455") and special.eye_region == Rect2(768, 2560, 192, 128)
+		and Rect2(0, 0, 384, 384).encloses(special.eye_area),
+		"Breeding overlays use the same breed and quality cell, including the final page")
+	var standing := Roster.Portrait.new()
+	add_child(standing)
+	standing.setup(149, special.rare, 0)
+	standing._process(1.0)
+	var turned := standing.texture as CatVariant
+	_check(turned != null and turned.eye_region == Rect2(384, 768, 192, 128)
+		and turned.eye_area.position == CatVariant.IDLE_EYES[149][1] and turned.rare_offset == Vector2(0, 384)
+		and turned.rare == special.rare, "Idle portrait keeps both breeding layers aligned when turning")
+	standing._process(2.35)
+	_check((standing.texture as CatVariant).eye_region == Rect2(), "Blink hides even mismatched irises")
+	standing.queue_free()
 
 
 func _check_attraction(profile: Control, cat: Dictionary) -> void:
@@ -279,6 +332,7 @@ func _check_wish(main, roster, nav: BaseButton) -> void:
 
 
 func _run() -> void:
+	_check_portraits()
 	# This fixture exercises the full market and album with a returning player's roster.
 	GameState.manager = GameState.Manager.legacy()
 	# Use non-sequential IDs and names that don't appear in the sample artwork.
@@ -317,31 +371,43 @@ func _run() -> void:
 		var title := row.find_child("CatName", true, false) as Label
 		_check(is_instance_valid(title) and title.text == cat.name, "Read %s from the save" % cat.name)
 
-	_check(_has_coat(roster.find_child("CatRow8", true, false), "orange"), "Show an orange cat on the matching row")
+	var first_row := roster.find_child("CatRow17", true, false) as Control
+	GameState.get_cat(17).quality = "臻品"
+	roster.refresh()
+	_check(_has_coat(first_row, "英短", 4) and _has_coat(roster.find_child("OpenProfile", true, false), "英短", 4),
+		"A quality-only change refreshes both the avatar and window")
+	GameState.get_cat(17).quality = "普通"
+	roster.refresh()
+	_check(_has_coat(roster.find_child("CatRow8", true, false), "橘猫"), "Show an orange cat on the matching row")
 	if not await _press(roster.find_child("PrevCat", true, false), "Wrap from the first cat to the last"):
 		return
-	_check(_has_coat(roster.find_child("OpenProfile", true, false), "orange"), "Show the selected cat in the window")
+	_check(_has_coat(roster.find_child("OpenProfile", true, false), "橘猫"), "Show the selected cat in the window")
 	if not await _press(roster.find_child("NextCat", true, false), "Wrap back to the first cat"):
 		return
-	_check(_has_coat(roster.find_child("OpenProfile", true, false), "brit"), "Restore the initial window portrait")
+	_check(_has_coat(roster.find_child("OpenProfile", true, false), "英短"), "Restore the initial window portrait")
 	if not await _press(roster.find_child("CatRow8", true, false), "Select the orange cat"):
 		return
 	var profile := roster.find_child("Profile", true, false) as Control
 	var portrait := roster.find_child("OpenProfile", true, false) as BaseButton
-	_check(not profile.is_visible_in_tree() and _has_coat(portrait, "orange"), "Avatar only switches the window portrait")
+	_check(not profile.is_visible_in_tree() and _has_coat(portrait, "橘猫"), "Avatar only switches the window portrait")
+	_check(portrait.find_child("StandingCat", true, false) is Roster.Portrait
+		and first_row.get_node("StandingCat") is Roster.Portrait
+		and roster.find_child("Tier", true, false).text == "%d阶" % GameState.get_cat(8).tier
+		and roster.find_child("Quality", true, false).text == GameState.get_cat(8).quality,
+		"The roster uses standing portraits and separate tier and quality badges")
 	var window_center := portrait.get_global_rect().get_center()
 	await _swipe(window_center, Vector2(-120, 6))
-	_check(not profile.visible and _has_coat(portrait, "brit"), "Swiping left on the portrait wraps around without opening a profile")
+	_check(not profile.visible and _has_coat(portrait, "英短"), "Swiping left on the portrait wraps around without opening a profile")
 	await _swipe(window_center, Vector2(125, 10), true)
-	_check(not profile.visible and _has_coat(portrait, "orange"), "Dragging right with a mouse selects the previous cat")
+	_check(not profile.visible and _has_coat(portrait, "橘猫"), "Dragging right with a mouse selects the previous cat")
 	var first_chip := roster.find_child("WindowTraits", true, false).get_child(0) as Button
 	await _swipe(first_chip.get_global_rect().get_center(), Vector2(-110, 0))
-	_check(not roster.get_node("CloseTraitTip").visible and _has_coat(portrait, "brit"), "Swiping from a window chip changes cats without opening a tip")
+	_check(not roster.get_node("CloseTraitTip").visible and _has_coat(portrait, "英短"), "Swiping from a window chip changes cats without opening a tip")
 	await _swipe(window_center, Vector2(110, 0))
 	await _swipe(window_center, Vector2(25, -95))
-	_check(not profile.visible and _has_coat(portrait, "orange"), "Vertical drags are neither taps nor horizontal swipes")
+	_check(not profile.visible and _has_coat(portrait, "橘猫"), "Vertical drags are neither taps nor horizontal swipes")
 	await _swipe(Vector2(205, 947), Vector2(34, 0))
-	_check(GameState.food_stock == 2 and _has_coat(portrait, "orange"), "A short drag across the feed button neither feeds nor switches cats")
+	_check(GameState.food_stock == 2 and _has_coat(portrait, "橘猫"), "A short drag across the feed button neither feeds nor switches cats")
 	if not await _press(roster.find_child("FeedCat", true, false), "Feed directly from the window"):
 		return
 	_check(GameState.get_cat(8).satiety == 68 and GameState.food_stock == 1, "One meal feeds the selected cat")
@@ -355,7 +421,11 @@ func _run() -> void:
 		return
 	if not _check(is_instance_valid(profile) and profile.is_visible_in_tree(), "Display the cat profile"):
 		return
-	_check(_has_coat(profile, "orange"), "Keep the orange cat in its profile")
+	_check(_has_coat(profile, "橘猫"), "Keep the orange cat in its profile")
+	_check(profile.find_child("StandingCat", true, false) is Roster.Portrait
+		and profile.find_child("Tier", true, false).text == "%d阶" % selected.tier
+		and profile.find_child("Quality", true, false).text == selected.quality,
+		"The profile also uses a standing portrait and its two matching badges")
 	await _check_trait_chips(roster, profile, selected)
 	await _check_care_effects(roster, profile, selected)
 	_check_attraction(profile, selected)
@@ -367,8 +437,13 @@ func _run() -> void:
 		"Preview the selected cat's next attraction before spending")
 	var balance := GameState.coins
 	_check(selected.level == 1, "Feeding and play do not upgrade a cat")
+	var sale := profile.get_node("SellCat") as Button
+	var refund := sale.get_node("UpgradeRefund") as Label
+	_check(not refund.visible, "Hide the refund line before the first upgrade")
 	if not await _press(profile.find_child("UpgradeCat", true, false), "Upgrade this cat immediately"):
 		return
+	_check(refund.is_visible_in_tree() and refund.text == "含升级返还 50" and sale.get_node("SaleTotal").text == "出售  134",
+		"Show the partial refund inside the updated quote immediately after upgrading")
 	_check(GameState.coins == 0 and selected.level == 2 and GameState.get_cat(43).level == 1
 		and profile.find_child("CatLevel", true, false).text == "Lv.2",
 		"Charge the displayed price once without a second confirmation")
@@ -381,13 +456,13 @@ func _run() -> void:
 		"Give feedback without upgrading or overspending")
 	var profile_chip := profile.find_child("PersonalityTags", true, false).get_child(1) as Button
 	await _swipe(profile_chip.get_global_rect().get_center(), Vector2(113, 12))
-	_check(profile.visible and not roster.get_node("CloseTraitTip").visible and _has_coat(profile, "rag"), "Swiping from a profile chip selects the previous cat without opening a tip")
+	_check(profile.visible and not roster.get_node("CloseTraitTip").visible and _has_coat(profile, "布偶", 2), "Swiping from a profile chip selects the previous cat without opening a tip")
 	_check_attraction(profile, GameState.get_cat(43))
 	await _swipe(portrait.get_global_rect().get_center(), Vector2(-110, -10))
-	_check(profile.visible and _has_coat(profile, "orange"), "Swipe left across the profile portrait to return to the orange cat")
+	_check(profile.visible and _has_coat(profile, "橘猫"), "Swipe left across the profile portrait to return to the orange cat")
 	if not await _press(roster.find_child("PrevCat", true, false), "Show the previous profile"):
 		return
-	_check(_has_coat(profile, "rag"), "Profile arrows update the coat before care")
+	_check(_has_coat(profile, "布偶", 2), "Profile arrows update the coat before care")
 	if not await _press(roster.find_child("NextCat", true, false), "Return to the orange cat"):
 		return
 	if not await _press(roster.find_child("PlayCat", true, false), "Try playing from the record without toys"):
@@ -437,14 +512,14 @@ func _run() -> void:
 	_check(first.global_position.y == last.global_position.y and last.global_position.x > scroll.size.x, "All twelve avatars share one horizontal shelf")
 	await _swipe(Vector2(530, 1075), Vector2(-320, 36))
 	_check(main.art_scene.position == scene_position, "A diagonal swipe in the roster leaves the background in place")
-	if not _check(first.global_position.x < initial_x and not profile.visible and _has_coat(portrait, "brit"), "Swiping avatars scrolls without selecting or opening a profile"):
+	if not _check(first.global_position.x < initial_x and not profile.visible and _has_coat(portrait, "英短"), "Swiping avatars scrolls without selecting or opening a profile"):
 		return
 	await _swipe(Vector2(670, 1070), Vector2(-630, 0), true)
 	_check(scroll.get_global_rect().encloses(last.get_global_rect()), "A mouse drag exposes the last cat")
 	await _swipe(Vector2(180, 1075), Vector2(245, 0))
 	_check(last.global_position.x >= scroll.size.x, "The avatar shelf also scrolls to the right")
 	await _swipe(window_center, Vector2(126, -4))
-	_check(_has_coat(portrait, "tux") and scroll.get_global_rect().encloses(last.get_global_rect()), "The matching avatar follows a portrait swipe to the end")
+	_check(_has_coat(portrait, "奶牛猫", 5) and scroll.get_global_rect().encloses(last.get_global_rect()), "The matching avatar follows a portrait swipe to the end")
 	await _swipe(window_center, Vector2(-120, 9))
 	_check(first.global_position.x == initial_x and not profile.visible, "Swiping past the last cat brings the first avatar back")
 	await _swipe(Vector2(620, 1082), Vector2(-555, 0))
@@ -452,7 +527,7 @@ func _run() -> void:
 	var offset := last.global_position.x
 	if not await _press(last, "Select the last acquired cat"):
 		return
-	_check(not profile.visible and _has_coat(portrait, "tux"), "Selecting the last avatar stays in the roster")
+	_check(not profile.visible and _has_coat(portrait, "奶牛猫", 5), "Selecting the last avatar stays in the roster")
 	var window_tags := roster.find_child("WindowTraits", true, false)
 	_check(window_tags != null and window_tags.get_child_count() == GameState.get_cat(108).traits.size()
 		and roster.find_child("WindowLevel", true, false).text == "Lv.10", "Window displays the selected cat's tags and level")
@@ -460,7 +535,7 @@ func _run() -> void:
 	await _press(roster.get_node("CloseTraitTip"), "Dismiss window details")
 	if not await _press(portrait, "Open the selected cat from the portrait"):
 		return
-	_check(_has_coat(last, "tux") and _has_coat(profile, "tux"), "Show the black-and-white coat on both the row and profile")
+	_check(_has_coat(last, "奶牛猫", 5) and _has_coat(profile, "奶牛猫", 5), "Show the black-and-white coat on both the row and profile")
 	var title := last.find_child("CatName", true, false) as Label
 	var labels := profile.find_children("*", "Label", true, false).map(func(node): return node.text)
 	_check(title.text.ends_with("…") and labels.has("一只特别长名字的猫 · 奶牛猫"), "Shorten long names on the card only")
@@ -471,7 +546,7 @@ func _run() -> void:
 	if not await _press(roster.find_child("BackToList", true, false), "Return to the right end of the roster"):
 		return
 	_check(last.global_position.x == offset and scroll.is_visible_in_tree(), "Preserve the scroll position across profile navigation")
-	_check(_has_coat(portrait, "tux"), "Keep the active cat on return")
+	_check(_has_coat(portrait, "奶牛猫", 5), "Keep the active cat on return")
 	if not await _press(roster.find_child("FeedAll", true, false), "Feed with spare food"):
 		return
 	_check(GameState.food_stock == 3 and GameState.get_cat(17).bond == 0, "Full cats consume no food and gain no bond")
@@ -490,10 +565,17 @@ func _run() -> void:
 	await _check_supplies(roster, GameState.get_cat(108))
 	await _check_wish(main, roster, nav)
 
+	roster.show_profile(8)
+	var before_sale := GameState.coins
+	await _press(sale, "Sell the upgraded cat from its profile")
+	var receipt := roster.get_node("CareFeedback") as Label
+	_check(not profile.visible and receipt.is_visible_in_tree() and "到账 134 金币" in receipt.text
+		and "含升级返还 50" in receipt.text and GameState.coins == before_sale + 134 and GameState.get_cat(8).is_empty(),
+		"Keep the receipt visible after switching to the roster and pay exactly the advertised total")
 	GameState.cats.assign([GameState.get_cat(108)])
 	roster.refresh()
 	await _swipe(window_center, Vector2(-115, 0))
-	_check(not profile.visible and _has_coat(portrait, "tux"), "A swipe with one cat does not accidentally open the record")
+	_check(not profile.visible and _has_coat(portrait, "奶牛猫", 5), "A swipe with one cat does not accidentally open the record")
 	_check(not roster.find_child("NextCat", true, false).visible and not roster.find_child("PrevCat", true, false).visible, "Single-cat navigation hides both arrows")
 	if not await _press(portrait, "A tap still opens the only cat's record"):
 		return
@@ -515,8 +597,21 @@ func _expanded_breeds(main) -> void:
 	main.open_action("market")
 	await _settle()
 	_check(GameState.market_free() and GameState.market_cats[0].highlight == "今日推荐", "Opening the daily batch leaves the free refresh available")
-	if not await _press(main.feature_actions.get_node("Offer0"), "Inspect the daily recommended cat"):
+	var grid := main.feature_actions.get_node("MarketGrid") as GridContainer
+	var catalog_rect: Rect2 = main._frame.get_global_rect()
+	_check(grid.columns == 3 and grid.get_child_count() == 6 and main._scroll.get_global_rect().encloses(grid.get_global_rect()),
+		"Six offers fit in two visible rows in a fixed market sheet")
+	for card in grid.get_children():
+		var sample := GameState.market_preview(GameState.market_cats[card.get_index()])
+		_check(card.get_node("Portrait").size.x >= 156 and card.get_node("Quality").text == sample.quality
+			and card.get_node("Tier").text == "%d阶" % sample.tier and card.get_node("Price").text == str(GameState.market_cats[card.get_index()].price)
+			and card.get_node("Quality").get_theme_stylebox("normal").bg_color != card.get_node("Tier").get_theme_stylebox("normal").bg_color,
+			"Card displays a larger cat, price, tier and quality on individual backgrounds")
+	if not await _press(grid.get_node("Offer0"), "Inspect the daily recommended cat"):
 		return
+	_check(main._frame.get_global_rect() == catalog_rect and main.feature_actions.has_node("MarketPreview/Tier")
+		and main.feature_actions.has_node("MarketPreview/Quality") and main.feature_actions.has_node("MarketPreview/Trait2"),
+		"Detail shows rank chips and personality without moving the market window")
 	_check(main.feature_actions.get_children().any(func(item): return item is Label and "至少 1 项" in item.text),
 		"Daily recommendation shows its real star guarantee")
 	if not await _press(main.feature_actions.get_node("BackToMarket"), "Return without buying or refreshing"):
@@ -525,7 +620,7 @@ func _expanded_breeds(main) -> void:
 	var last_batch := []
 	for batch in 4:
 		if batch > 0:
-			if not await _press(main.feature_actions.get_child(0), "Refresh the market at the displayed price"):
+			if not await _press(main.feature_tabs.get_node("Refresh"), "Refresh the market at the displayed price"):
 				return
 		var offered := []
 		for offer in GameState.market_cats:
@@ -539,8 +634,12 @@ func _expanded_breeds(main) -> void:
 	_check(seen.size() == 3 and seen.keys().all(func(b): return GameState.breed_tier(b) == 1),
 		"Level-one market only offers canonical tier-one breeds")
 	_check(GameState.coins == 700, "One free refresh followed by 100 and 200 coins")
-	var rescue := main.feature_actions.get_child(2) as Button
-	var rescue_preview := rescue.text
+	if not await _press(main.feature_tabs.get_node("Rescue"), "View today's rescue"):
+		return
+	var rescue := main.feature_actions.get_node("Stray") as Button
+	var rescue_preview: String = rescue.get_node("Attraction").text
+	_check(main._frame.get_global_rect() == catalog_rect and not main.feature_tabs.has_node("Refresh") and rescue.has_node("Quality"),
+		"Rescue has rank badges and a stable sheet without market refresh")
 	if not await _press(rescue, "Inspect the stray before adopting it"):
 		return
 	if not await _press(main.feature_actions.get_node("AdoptStray"), "Adopt the day's stray after refreshing the market"):
@@ -549,7 +648,8 @@ func _expanded_breeds(main) -> void:
 	_check(rescue_preview.ends_with("吸引力 %s" % CafeEconomy.attraction_text(stray)), "Keep the displayed stray attraction after adoption")
 	_check(GameState.BREEDS.has(stray.breed) and stray.health == 45 and stray.satiety == 25 and stray.mood == 30
 		and GameState.coins == 700, "Rescue stays free and brings home a cat that needs care")
-	_check(not main.feature_actions.get_children().any(func(node): return node is Button and node.text.contains("免费领养")),
+	await _press(main.feature_tabs.get_node("Rescue"), "Check the adopted stray is removed")
+	_check(not main.feature_actions.has_node("Stray"),
 		"Adoption removes the daily rescue offer")
 	var bought: String = GameState.market_cats[0].breed
 	if not _check(GameState.buy_market_cat(0), "Buy the first market cat"):
@@ -568,7 +668,7 @@ func _expanded_breeds(main) -> void:
 	_check(has_tier_three, "A full deck at level three includes tier-three breeds")
 	main.open_action("market")
 	await _settle()
-	if not await _press(main.feature_actions.get_node("Offer5"), "Fifth paid refresh puts the guarantee in view"):
+	if not await _press(main.feature_actions.get_node("MarketGrid/Offer5"), "Fifth paid refresh puts the guarantee in view"):
 		return
 	_check(main.feature_title.text == "精选保底" and main.feature_actions.get_children().any(
 		func(item): return item is Label and "至少 2 项" in item.text), "Guarantee shows two high-rank tags")
@@ -708,8 +808,8 @@ func _capacity_rules(main) -> void:
 		and GameState.start_breeding(1, 2) and GameState.cancel_breeding(),
 		"A gifted cat cannot pass a locked breed and a new litter can wait in a full house")
 	main.open_action("market")
-	_check(not main.feature_actions.get_node("Offer0").disabled, "A full house can still inspect market listings")
-	main.feature_actions.get_node("Offer0").pressed.emit()
+	_check(not main.feature_actions.get_node("MarketGrid/Offer0").disabled, "A full house can still inspect market listings")
+	main.feature_actions.get_node("MarketGrid/Offer0").pressed.emit()
 	_check(main.feature_actions.get_node("BuyMarketCat").disabled and not main.feature_actions.get_node("LockMarketCat").disabled,
 		"Full houses may lock a cat without buying it")
 	main.feature_actions.get_node("LockMarketCat").pressed.emit()
@@ -747,13 +847,13 @@ func _legacy_market(main) -> void:
 	var refreshes := GameState.market_refreshes
 	main.open_action("market")
 	await _settle()
-	var offers: Array = main.feature_actions.get_children().filter(func(child): return child is Button and "吸引力" in child.text)
+	var offers: Array = main.feature_actions.get_node("MarketGrid").get_children()
 	if not _check(offers.size() == 2 and GameState.market_cats.size() == 2 and GameState.coins == balance
 			and GameState.market_refreshes == refreshes, "Open both old market offers without paying or refreshing"):
 		return
 	var preview := GameState.market_preview(GameState.market_cats[0])
 	_check(preview.tier == 2 and preview.traits.has("好喂养") and preview.trait_ranks.size() == preview.traits.size()
-		and offers[0].text.ends_with("吸引力 %s" % CafeEconomy.attraction_text(preview)), "Repair old offers without losing existing tags")
+		and offers[0].get_node("Attraction").text == "吸引力 %s" % CafeEconomy.attraction_text(preview), "Repair old offers without losing existing tags")
 	if not await _press(offers[0], "Inspect a restored market offer"):
 		return
 	if not await _press(main.feature_actions.get_node("BuyMarketCat"), "Buy a restored market offer"):

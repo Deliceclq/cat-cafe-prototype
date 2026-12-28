@@ -101,6 +101,7 @@ func _ready() -> void:
 		if files != null:
 			_room_urls = {"cafe": str(files.cafe), "house": str(files.house)}
 			_fetch_panorama("cafe")
+			CatRosterScript.prepare_roster()
 	if cafe_service.settling_offline:
 		_settlement_overlay()
 
@@ -404,8 +405,8 @@ func _follow_guide(step: Dictionary) -> void:
 		"feed", "play":
 			_open_cat_menu()
 			cat_roster.follow_guide(int(step.id))
-		"clinic":
-			open_house_action("clinic")
+		"care", "house", "clean", "clinic", "decor", "dispatch":
+			open_house_action(step.action)
 		"income", "shift", "cafe":
 			if scene_mode != "cafe":
 				_go_to_room("cafe", step.action)
@@ -413,6 +414,23 @@ func _follow_guide(step: Dictionary) -> void:
 				open_action(step.action)
 		_:
 			open_action(step.action, step)
+
+# Only offer navigation here. Collecting income, spending stock, saving
+# furniture and sending cats still require their own explicit taps.
+func add_guide_link(actions: Array) -> void:
+	var step := SceneHUD.Guide.next(scene_mode)
+	if step.get("action", "") not in actions:
+		return
+	var link := add_feature_button(step.title + "    ›", _guide_from_page.bind(step), false, step.icon, Flat.MINT)
+	link.name = "GuideNext"
+
+func _guide_from_page(step: Dictionary) -> void:
+	if not GameState.guide_active():
+		return
+	_close_page()
+	# A birth can happen while a panel is open. Keep the displayed link
+	# stable and pick up the basket before resuming the unfinished step.
+	_follow_guide(SceneHUD.Guide.next(scene_mode) if GameState.birth_unread else step)
 
 func _cancel_room_switch() -> void:
 	_pending_room = ""
@@ -571,7 +589,7 @@ func _fit_sheet() -> void:
 	if not feature_panel.visible:
 		return
 	# Catalog, filters and quantity previews share one stationary sheet.
-	var shop := _page == "shop"
+	var shop := _page in ["shop", "market"]
 	var intro := 48.0 if shop else maxf(48, feature_body.get_combined_minimum_size().y)
 	feature_body.size.y = intro
 	var gap := 0 if feature_actions.get_child_count() == 0 else 24
@@ -634,11 +652,7 @@ func add_feature_button(value: String, callback: Callable, disabled := false,
 	Flat.skin(item, fill, 24, 32)
 	var texture: Texture2D
 	if not portrait.is_empty():
-		var tex := AtlasTexture.new()
-		tex.atlas = CatRosterScript.portrait_sheet()
-		tex.region = CatRosterScript.REGIONS[portrait]
-		tex.filter_clip = true
-		texture = tex
+		texture = CatRosterScript.portrait_id(int(portrait))
 	elif not glyph.is_empty():
 		texture = Flat.icon(glyph)
 	if texture:
@@ -727,14 +741,23 @@ func _end_decor(save: bool) -> void:
 		show_notice("请为入口、收银台和客座留出通道")
 		return
 	var layout := editor.finish_edit(save)
+	var before := GameState.manager_xp()
 	if save:
 		GameState.room_layouts[scene_mode] = layout
+		if scene_mode == "house":
+			GameState.manager_record("decor")
+			if GameState.manager_xp() > before:
+				SceneHUD.Guide.first_invitation()
 		GameState.save_game()
 	_editing = false
 	_tools.hide()
 	_reset_input()
 	refresh_ui()
-	show_notice("已保存布局" if save else "已取消本次调整")
+	var earned := GameState.manager_xp() - before
+	if earned > 0:
+		show_notice("猫舍布局已保存  ·  +%d 经验  ·  店长 Lv.%d" % [earned, GameState.manager_level()])
+	else:
+		show_notice("已保存布局" if save else "已取消本次调整")
 
 func _center_item(center: Vector2) -> void:
 	art_scene.position = PORTRAIT_VIEWPORT * .5 - center * art_zoom
@@ -799,6 +822,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		open_action("event")
 	elif feature_panel.visible and _page == "shop" and feature_actions.has_node("BackToShop"):
 		feature_actions.get_node("BackToShop").pressed.emit()
+	elif feature_panel.visible and _page == "market" and feature_actions.has_node("BackToMarket"):
+		feature_actions.get_node("BackToMarket").pressed.emit()
 	elif feature_panel.visible:
 		_close_page()
 

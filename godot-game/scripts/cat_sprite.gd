@@ -1,43 +1,39 @@
 extends RefCounted
-## 50 regular poses per coat, plus five reversible transition frames.
+## One page per breed and quality, including the five rise frames.
 ## Motion state belongs to each view, never to the business simulation.
-const STAND := preload("res://assets/ui/cat_roster/stand.png")
-const CatVariant := preload("res://scripts/cat_variant.gd")
-const COATS := ["brit", "rag", "orange", "calico", "siam", "tux", "coon", "gold",
-	"silver", "bengal", "tortie", "lion", "van"]
-const CELL := Vector2(200, 184)
-const ANCHOR := Vector2(92, 162)
+const EYE_ORIGINS := preload("res://assets/ui/cat_roster/placement.gd").POSE_EYES
+const PAGE_SIZE := Vector2i(1760, 1648)
+const CELL := Vector2(160, 144)
+const ANCHOR := Vector2(80, 125)
+const RARE_OFFSET := Vector2(0, 720)
+const EYE_OFFSET := Vector2(0, 1440)
+const EYE_SIZE := Vector2(56, 40)
+const EYE_COLUMNS := 31
 const SWISH := [0, 1, 0, 2, 3, 2]
 const WALK_FRAMES := 8
 const STAND_FRAMES := 5
 const FRAMES_PER_COAT := 50
-const SHEET_CAPACITY := 100
-const COLUMNS := 10
+const POSE_COUNT := FRAMES_PER_COAT + STAND_FRAMES
+const COLUMNS := 11
 const STRETCH := [0, 23, 24, 25, 26, 27, 27, 27, 27, 26, 25, 24, 23, 0]
 const LOOK := [0, 28, 29, 29, 29, 28, 0, 30, 31, 31, 30, 0]
 const STAND_TIME := .35
 const TURN_TIME := STAND_TIME / STAND_FRAMES
 const DRAW_SCALE := .91
-# Project a 1.15-unit stride through the 53° / 17° walking camera at 52 px/unit.
+# The world stays at 52 px/unit. Only the baked texture sampling changed.
+const TEXEL_SCALE := 52.0 / 36.0
 const STRIDE := 48.9 * DRAW_SCALE
 
 # Only the optimized Web export has external movement sheets. Leave the
 # ordinary editor and standalone exports independent of the network.
-static var SHEETS: Array[Texture2D] = []
 static var motion_files
 
 static func _static_init() -> void:
-	SHEETS.resize(ceili(float(COATS.size() * FRAMES_PER_COAT) / SHEET_CAPACITY))
 	if OS.has_feature("web"):
 		motion_files = JavaScriptBridge.get_interface("catMotion")
-	if motion_files == null:
-		for page in SHEETS.size():
-			SHEETS[page] = load("res://assets/ui/cat_roster/movement-%d.png" % page)
 
-static func pages_for(coat: String) -> Array:
-	var start := maxi(0, COATS.find(coat)) * FRAMES_PER_COAT
-	return range(floori(float(start) / SHEET_CAPACITY),
-		ceili(float(start + FRAMES_PER_COAT) / SHEET_CAPACITY))
+static func local_sheet(id: int) -> Texture2D:
+	return load("res://assets/ui/cat_roster/poses/pose-%d.png" % id)
 
 # Return the part of this frame available for movement after standing up.
 static func prepare_walk(actor: Dictionary, dt: float, dx: float) -> float:
@@ -94,29 +90,37 @@ static func frame_for(action: String, phase: float) -> int:
 		_:
 			return 4 if fposmod(phase, 3.25) > 3.09 else SWISH[posmod(floori(phase * 3.6), SWISH.size())]
 
-static func cell_for(index: int, action: String, phase: float) -> Vector2i:
-	var frame := frame_for(action, phase)
-	if action == "stand":
-		return Vector2i(frame + index % 2 * STAND_FRAMES, floori(index / 2.0))
-	var slot := (index * FRAMES_PER_COAT + frame) % SHEET_CAPACITY
-	return Vector2i(slot % COLUMNS, floori(float(slot) / COLUMNS))
+static func slot_for(action: String, phase: float) -> int:
+	return frame_for(action, phase) + (FRAMES_PER_COAT if action == "stand" else 0)
 
-static func sheet_for(index: int, action: String, phase: float) -> Texture2D:
-	if action == "stand":
-		return STAND
-	var slot := index * FRAMES_PER_COAT + frame_for(action, phase)
-	return SHEETS[floori(float(slot) / SHEET_CAPACITY)]
+static func pose_region(frame: int) -> Rect2:
+	var cell := Vector2(frame % COLUMNS, floori(float(frame) / COLUMNS))
+	return Rect2(cell * CELL, CELL)
 
-static func paint(canvas: Control, pos: Vector2, coat: String, action: String, facing: float,
-		phase: float, scale_factor := 1.0, tint := Color.WHITE,
+static func eye_region(frame: int, facing: float) -> Rect2:
+	# Correct the eye colours after mirroring the whole animal.
+	var slot := frame + (POSE_COUNT if facing < 0 else 0)
+	var cell := Vector2(slot % EYE_COLUMNS, floori(float(slot) / EYE_COLUMNS))
+	return Rect2(EYE_OFFSET + cell * EYE_SIZE, EYE_SIZE)
+
+static func paint_preview(canvas: Control, pos: Vector2, preview: Texture2D, facing: float, scale_factor: float) -> void:
+	canvas.draw_set_transform(pos, 0.0, Vector2(facing, 1) * scale_factor * DRAW_SCALE)
+	canvas.draw_texture_rect(preview, Rect2(-96, -172, 192, 192), false)
+	canvas.draw_set_transform(Vector2.ZERO)
+
+static func paint(canvas: Control, pos: Vector2, sheet: Texture2D, id: int, action: String,
+		facing: float, phase: float, scale_factor := 1.0,
 		rare := Color.TRANSPARENT, eyes := -1) -> void:
-	var index := maxi(0, COATS.find(coat))
-	var sheet := sheet_for(index, action, phase)
-	var cell := Vector2(cell_for(index, action, phase))
+	var frame := slot_for(action, phase)
+	var region := pose_region(frame)
+	var area := Rect2(-ANCHOR, CELL)
 	var breath := 1.0 if action in ["walk", "stand", "jump"] else 1.0 + .009 * sin(phase * 3.5)
-	canvas.draw_set_transform(pos, 0.0, Vector2(facing, breath) * scale_factor * DRAW_SCALE)
-	canvas.draw_texture_rect_region(sheet, Rect2(-ANCHOR, CELL), Rect2(cell * CELL, CELL), tint)
-	if rare.a > 0 or eyes >= 0:
-		var frame := frame_for(action, phase) + (FRAMES_PER_COAT if action == "stand" else 0)
-		CatVariant.draw_pose(canvas.get_canvas_item(), -ANCHOR, frame, rare, eyes, facing)
+	canvas.draw_set_transform(pos, 0.0, Vector2(facing, breath) * scale_factor * DRAW_SCALE * TEXEL_SCALE)
+	canvas.draw_texture_rect_region(sheet, area, region)
+	if rare.a > 0:
+		canvas.draw_texture_rect_region(sheet, area, Rect2(region.position + RARE_OFFSET, CELL), rare)
+	if eyes >= 0:
+		var offset: Vector2 = EYE_ORIGINS[id][frame]
+		if offset.x >= 0:
+			canvas.draw_texture_rect_region(sheet, Rect2(offset - ANCHOR, EYE_SIZE), eye_region(frame, facing))
 	canvas.draw_set_transform(Vector2.ZERO)

@@ -29,6 +29,7 @@ var _door_open := 0.0
 var _time := 0.0
 var _rng := RandomNumberGenerator.new()
 var _join_visit := false
+var _motion_sheets: Dictionary[int, Texture2D] = {}
 var _motion_requests := {}
 var _motion_attempts := {}
 var _motion_retry_at := {}
@@ -104,24 +105,45 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 			if index == 0 and not _items.is_empty():
 				cat.pause = _rng.randf_range(7.0, 10.0) if room == "cafe" else _rng.randf_range(3.0, 6.0)
 				cat.explore = true
-		cat.coat = Roster.coat_for(data)
-		cat.tint = Roster.tint_for(data)
+		cat.coat = int(Roster.coat_for(data))
 		cat.rare = Roster.variant_for(data)
 		cat.eyes = Roster.eye_layer_for(data)
 		cat.unwell = bool(data.sick)
-		if Cat.motion_files != null:
-			cat.waiting = []
-			for page in Cat.pages_for(cat.coat):
-				if Cat.SHEETS[page] == null:
-					cat.waiting.append(page)
-					_request_motion(page)
-			if not cat.waiting.is_empty():
-				# Frame zero is the seated pose in every coat's stand strip.
-				# Use its matching eyes and markings until all poses are ready.
-				cat.action = "stand"
-				cat.phase = 0.0
 		_visible_cats.append(cat)
+	_sync_motion()
 	queue_redraw()
+
+# Actors with the same breed and quality share a single texture. Keep only
+# visible pages in memory, including when a cat is sold or transferred.
+func _sync_motion() -> void:
+	var needed := {}
+	for cat in _visible_cats:
+		needed[cat.coat] = true
+	for page in _motion_sheets.keys():
+		if not needed.has(page):
+			_motion_sheets.erase(page)
+	for page in _motion_attempts.keys():
+		if not needed.has(page):
+			_motion_attempts.erase(page)
+			_motion_retry_at.erase(page)
+	for page in _motion_requests.keys():
+		if not needed.has(page):
+			var request: HTTPRequest = _motion_requests[page]
+			request.cancel_request()
+			request.queue_free()
+			_motion_requests.erase(page)
+	for page in needed:
+		if _motion_sheets.has(page):
+			continue
+		if Cat.motion_files == null:
+			_motion_sheets[page] = Cat.local_sheet(page)
+		else:
+			_request_motion(page)
+	for cat in _visible_cats:
+		cat.waiting = not _motion_sheets.has(cat.coat)
+		# Immediately show the matching embedded thumbnail, including
+		# breeding traits. Do not download a separate HD portrait here.
+		cat.preview = Roster.portrait_id(cat.coat, cat.rare, cat.eyes, false) if cat.waiting else null
 
 # refresh() runs once per second as well as on roster changes. Retry only
 # sheets still needed in this room, with at most three attempts per visit.
@@ -129,26 +151,34 @@ func _request_motion(page: int) -> void:
 	var attempts := int(_motion_attempts.get(page, 0))
 	if _motion_requests.has(page) or attempts >= 3 or _time < _motion_retry_at.get(page, 0.0):
 		return
+	var url = Cat.motion_files["m%d" % page]
+	if not url is String or url.is_empty():
+		return
 	_motion_attempts[page] = attempts + 1
 	var request := HTTPRequest.new()
 	request.timeout = 40.0
 	request.body_size_limit = 2 * 1024 * 1024
 	add_child(request)
 	_motion_requests[page] = request
-	request.request_completed.connect(_on_motion.bind(page))
-	if request.request(str(Cat.motion_files["m%d" % page])) != OK:
-		_on_motion(-1, 0, [], PackedByteArray(), page)
+	request.request_completed.connect(_on_motion.bind(page, request))
+	if request.request(url) != OK:
+		_on_motion(-1, 0, [], PackedByteArray(), page, request)
 
-func _on_motion(result: int, code: int, _headers: PackedStringArray, bytes: PackedByteArray, page: int) -> void:
-	_motion_requests[page].queue_free()
+func _on_motion(result: int, code: int, _headers: PackedStringArray, bytes: PackedByteArray,
+		page: int, request: HTTPRequest) -> void:
+	if _motion_requests.get(page) != request:
+		return
+	request.queue_free()
 	_motion_requests.erase(page)
-	var slots := mini(Cat.SHEET_CAPACITY, Cat.COATS.size() * Cat.FRAMES_PER_COAT - page * Cat.SHEET_CAPACITY)
-	var size := Vector2i(Cat.CELL * Vector2(Cat.COLUMNS, ceili(float(slots) / Cat.COLUMNS)))
-	var image := WebArt.decode(result, code, bytes, [size])
+	var image := WebArt.decode(result, code, bytes, [Cat.PAGE_SIZE])
 	if image:
-		Cat.SHEETS[page] = ImageTexture.create_from_image(image)
+		# The exported WebP is the imported texture with alpha edges already fixed.
+		_motion_sheets[page] = ImageTexture.create_from_image(image)
 		for cat in _visible_cats:
-			cat.waiting.erase(page)
+			if cat.coat == page:
+				cat.waiting = false
+				cat.preview = null
+		queue_redraw()
 	else:
 		_motion_retry_at[page] = _time + (2.0 if _motion_attempts.get(page, 0) <= 1 else 8.0)
 
@@ -533,7 +563,7 @@ func advance(dt: float) -> void:
 	if _room == "cafe":
 		_sync_guests(dt)
 	for cat in _visible_cats:
-		if Cat.motion_files != null and not cat.waiting.is_empty():
+		if cat.waiting:
 			continue
 		if not cat.perch.is_empty() and _use_furniture(cat, dt):
 			continue
@@ -586,7 +616,10 @@ func _draw() -> void:
 		else:
 			_shadow(pos, (53 if feline else 42) * zoom)
 		if feline:
-			Cat.paint(self, pos, obj.coat, obj.action, obj.facing, obj.phase, zoom, obj.tint, obj.rare, obj.eyes)
+			if obj.waiting:
+				Cat.paint_preview(self, pos, obj.preview, obj.facing, zoom)
+				continue
+			Cat.paint(self, pos, _motion_sheets[obj.coat], obj.coat, obj.action, obj.facing, obj.phase, zoom, obj.rare, obj.eyes)
 			if obj.action == "pet":
 				var t := fposmod(obj.phase, 1.16) / 1.16
 				var center := pos + Vector2(-obj.facing * 18, -146 * zoom - 32 * t)

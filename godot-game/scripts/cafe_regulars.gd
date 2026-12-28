@@ -2,13 +2,14 @@ extends RefCounted
 ## A cat meets a regular through paid interactions, never by opening the inbox.
 ## Away progress stops at the next response. Only finished stories can repeat.
 
-const Dispatch = preload("res://scripts/dispatch.gd")
+const Progression = preload("res://scripts/progression.gd")
+const PHOTO_BASE := 35
 const NAMES := ["小夏", "阿梨", "小满", "青禾", "阿南", "林夕", "米粒", "小秋", "冬青", "小葵", "小茶", "七月"]
 const WAIT := [150, 180, 210, 210, 240, 240]
 const TITLES := ["第一次见面", "窗边合影", "指名回访", "街角的邀请", "给你的礼物", "第一张明信片"]
 const OPTIONS := [
 	["欢迎再来  ·  亲密 +4", "婉拒这次邀请"],
-	["拍张合影  ·  35 金币", "安静陪伴  ·  亲密 +5"],
+	["拍张合影  ·  %d 金币", "安静陪伴  ·  亲密 +5"],
 	["留下爪印  ·  声望 +2", "一起玩耍  ·  亲密 +5"],
 	["出门街拍", "留店合影  ·  亲密 +6"],
 	["收下毛线球  ·  玩具 +2", "收下小鱼干  ·  猫粮 +3"],
@@ -91,8 +92,16 @@ static func _send(store: Node, cat: Dictionary, online: float) -> void:
 	var step := int(record.stage)
 	record.pending = true
 	store.cafe_operation.next_letter = online + 90
-	store.queue_event("%s  ·  %s" % [cat.name, TITLES[step]], _letter(cat), 0,
+	var reward := 0
+	if step == 1:
+		reward = roundi(PHOTO_BASE * Progression.visit_percent(store.cafe_level, store.manager_level()) / 100.0)
+	store.queue_event("%s  ·  %s" % [cat.name, TITLES[step]], _letter(cat), reward,
 		{"kind": "regular", "cat_id": int(cat.id), "guest": record.name, "step": step})
+
+static func photo_reward(item: Dictionary) -> int:
+	# Earlier letters stored zero even though the photo option promised 35.
+	var reward := int(item.get("reward", 0))
+	return reward if reward > 0 else PHOTO_BASE
 
 ## Called once per paid visit. This never credits the wallet directly.
 static func paid(store: Node, cat: Dictionary, guest: Dictionary, clock: float, live: bool, away := false) -> int:
@@ -157,7 +166,7 @@ static func resolve(store: Node, item: Dictionary, first: bool) -> bool:
 			bond = 4 if first else 0
 		1:
 			if first:
-				store.coins += 35
+				store.coins += photo_reward(item)
 			else:
 				bond = 5
 			record.memory = "窗边合影" if first else "安静的午后"

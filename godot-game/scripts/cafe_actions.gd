@@ -125,6 +125,8 @@ func _shift(main, slot := -1) -> void:
 			Roster.tint_button_icon(choose, cat)
 		return
 	main.panel_start("shift", "营业阵容", _shift_summary(main.cafe_service))
+	if GameState.manager.shift > 0:
+		main.add_guide_link(["care", "house", "clinic", "decor", "dispatch", "done"])
 	for index in slots.size():
 		var cat := GameState.cafe_cat_at(index)
 		if cat.is_empty():

@@ -17,10 +17,17 @@ ROOT = Path(__file__).resolve().parents[1] / "godot-game"
 ENGINE_DIR = Path(__file__).resolve().parent / "godot-web"
 TEMPLATE = ENGINE_DIR / "cat-cafe-4.8-web.zip"
 ROOMS = {"cafe": "cafe.png", "house": "cattery.png"}
-MOTION = {f"m{i}": f"cat_roster/movement-{i}.png" for i in range(7)}
-PREVIEWS = {"roster": "cat_roster/roster.png", **{
+MOTION = {f"m{i}": f"cat_roster/poses/pose-{i}.png" for i in range(30 * 5)}
+POSE_SIZE = (1760, 1648)
+IDLE = {f"i{i}": f"cat_roster/idle/idle-{i}.png" for i in range(len(MOTION))}
+IDLE_SIZE = (1536, 896)
+PROFILE_PAGES = [f"cat_roster/profiles/profile-{i}.png" for i in range(10)]
+PROFILE_SIZE = (1920, 2688)
+PORTRAITS = {f"p{i}": f"profile-{i}" for i in range(len(MOTION))}
+STARTERS = {0, 16, 5}  # Ordinary Shorthair, good Ragdoll, ordinary Orange
+FURNITURE = {
     key: f"room_furniture/{key}.png" for key in ("bed", "litter_box", "cat_tree")
-}}
+}
 
 
 def configure_export(project):
@@ -33,7 +40,7 @@ def configure_export(project):
     text = preset.read_text(encoding="utf-8")
     if text.count('custom_template/release=""') != 1 or text.count('exclude_filter="') != 1:
         raise ValueError("Unexpected Web preset. Check custom template and exclusions.")
-    extra = ",".join("assets/ui/" + path for path in (*ROOMS.values(), *MOTION.values()))
+    extra = ",".join("assets/ui/" + path for path in (*ROOMS.values(), *MOTION.values(), *IDLE.values()))
     text = text.replace('exclude_filter="', f'exclude_filter="{extra},')
     text = text.replace('custom_template/release=""', f'custom_template/release="{TEMPLATE.as_posix()}"')
     preset.write_text(text, encoding="utf-8")
@@ -56,24 +63,61 @@ def write_webp(site, stem, webp):
     return name
 
 
+def lossless_preview(site, stem, image, method):
+    from PIL import Image
+    output = io.BytesIO()
+    image.save(output, "WEBP", lossless=True, exact=True, method=method, quality=100)
+    data = output.getvalue()
+    if len(data) > 2 * 1024 * 1024:
+        raise ValueError(f"{stem}: exceeds the WebArt download limit")
+    with Image.open(io.BytesIO(data)) as decoded:
+        if (data[12:16] != b"VP8L" or decoded.size != image.size or
+                decoded.convert("RGBA").tobytes() != image.tobytes()):
+            raise ValueError(f"Lossless preview source mismatch: {stem}")
+    return write_webp(site, stem, data)
+
+
+def portrait_layers(sheet, slot):
+    # Match scripts/art/sumi/bake.py. Copy, don't blend, so even the RGB under
+    # transparent pixels survives. Each portrait keeps its own coat and eyes.
+    from PIL import Image
+    row, column = divmod(slot, 5)
+    portrait = Image.new("RGBA", (384, 896))
+    for layer in range(2):
+        x, y = column * 384, row * 384 + layer * 1152
+        portrait.paste(sheet.crop((x, y, x + 384, y + 384)), (0, layer * 384))
+    x, y = column * 192, 2304 + row * 128
+    portrait.paste(sheet.crop((x, y, x + 192, y + 128)), (0, 768))
+    return portrait
+
+
 def stage_previews(project, site):
-    # The bag, market and return report need instant thumbnails in either room.
-    # Keep a quarter-size copy in the temporary PCK and serve the originals on demand.
+    # Keep all thumbnails in the scratch project. Only the three starting
+    # portraits also ship in full size for an immediate first roster.
     from PIL import Image
     ui = project / "assets/ui"
+    starters = ui / "cat_roster/starters"
+    starters.mkdir(parents=True, exist_ok=True)
     files = {}
-    for key, image in PREVIEWS.items():
+    for page, image in enumerate(PROFILE_PAGES):
+        path = ui / image
+        with Image.open(path) as original:
+            if original.size != PROFILE_SIZE or original.mode != "RGBA":
+                raise ValueError(f"{image}: expected an RGBA profile sheet of size {PROFILE_SIZE}")
+            for slot in range(15):
+                index = page * 15 + slot
+                key = f"p{index}"
+                portrait = portrait_layers(original, slot)
+                files[key] = lossless_preview(site, PORTRAITS[key], portrait, 3)
+                if index in STARTERS:
+                    portrait.save(starters / f"cat-{index}.png")
+            thumb = original.resize((original.width // 6, original.height // 6), Image.Resampling.LANCZOS)
+        thumb.save(path)
+    for key, image in FURNITURE.items():
         path = ui / image
         with Image.open(path) as original:
             full = original.convert("RGBA")
-        output = io.BytesIO()
-        full.save(output, "WEBP", lossless=True, exact=True, method=6, quality=100)
-        data = output.getvalue()
-        with Image.open(io.BytesIO(data)) as decoded:
-            if (data[12:16] != b"VP8L" or decoded.size != full.size or
-                    decoded.convert("RGBA").tobytes() != full.tobytes()):
-                raise ValueError(f"Lossless preview source mismatch: {image}")
-        files[key] = write_webp(site, key, data)
+        files[key] = lossless_preview(site, path.stem, full, 6)
         full.resize((full.width // 4, full.height // 4), Image.Resampling.LANCZOS).save(path)
     # This tiny poster can paint before the engine script arrives. The actual
     # login screen keeps its full 792 x 1408 texture and native Godot controls.
@@ -146,8 +190,9 @@ def imported_texture(project, source):
 
 def compact_atlases(project):
     ui = project / "assets/ui"
-    saved = 0
-    for folder in ("cat_roster", "flat_hud", "cafe_guests", "room_furniture"):
+    # The external pose sheets are already lossless single-level WebPs.
+    saved = sum(compact_texture(imported_texture(project, ui / path)) for path in PROFILE_PAGES)
+    for folder in ("flat_hud", "cafe_guests", "room_furniture"):
         for source in sorted((ui / folder).glob("*.png")):
             saved += compact_texture(imported_texture(project, source))
     print(f"Lossless texture compression saved {saved} bytes", flush=True)
@@ -159,11 +204,17 @@ def copy_sheet(project, site, image, mobile_art=False):
     source = project / "assets/ui" / image
     raw = imported_texture(project, source).read_bytes()
     if (raw[:4] != b"GST2" or raw[56:60] != b"RIFF" or raw[64:72] != b"WEBPVP8L"
-            or struct.unpack_from("<I", raw, 52)[0] != len(raw) - 56):
+            or struct.unpack_from("<I", raw, 52)[0] != len(raw) - 56
+            or struct.unpack_from("<I", raw, 60)[0] != len(raw) - 64):
         raise ValueError(f"{image}: expected one lossless WebP in Godot 4.8 CTEX")
-    if image in ROOMS.values() and struct.unpack_from("<II", raw, 8) != (2816, 1584):
-        raise ValueError(f"{image}: expected full-size panorama")
+    room = image in ROOMS.values()
+    expected = (2816, 1584) if room else IDLE_SIZE if image in IDLE.values() else POSE_SIZE
+    if (struct.unpack_from("<II", raw, 8) != expected or
+            struct.unpack_from("<HHI", raw, 40) != (*expected, 0)):
+        raise ValueError(f"{image}: expected a single level of size {expected}")
     webp = raw[56:]
+    if not room and len(webp) > 2 * 1024 * 1024:
+        raise ValueError(f"{image}: exceeds the scene motion download limit")
     if mobile_art:
         from PIL import Image
         # Keep the original 16:9 composition and the 1280px viewport height.
@@ -179,7 +230,7 @@ def copy_sheet(project, site, image, mobile_art=False):
 
 def finalize(project, site, game, archive=None, mobile_login=False, mobile_art=False, previews=None):
     rooms = {key: copy_sheet(project, site, image, mobile_art) for key, image in ROOMS.items()}
-    motion = {key: copy_sheet(project, site, image) for key, image in MOTION.items()}
+    motion = {key: copy_sheet(project, site, image) for key, image in (MOTION | IDLE).items()}
     previews = previews or {}
     page = site / f"{game}.html"
     html = page.read_text(encoding="utf-8")
@@ -199,10 +250,10 @@ def finalize(project, site, game, archive=None, mobile_login=False, mobile_art=F
         (site / (game + suffix)).replace(site / (engine + suffix))
     cfg["executable"] = engine
     cfg["mainPack"] = game + ".pck"
-    cfg["motionFiles"] = motion
+    cfg["motionFiles"] = motion.copy()
     if previews:
-        cfg["portraitFile"] = previews["roster"]
-        cfg["houseFiles"] = {k: previews[k] for k in PREVIEWS if k != "roster"}
+        cfg["motionFiles"].update({key: previews[key] for key in PORTRAITS})
+        cfg["houseFiles"] = {key: previews[key] for key in FURNITURE}
     sizes = cfg["fileSizes"]
     sizes[engine + ".wasm"] = sizes.pop(game + ".wasm")
     if archive:

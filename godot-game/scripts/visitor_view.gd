@@ -3,7 +3,6 @@ extends RefCounted
 const Flat = preload("res://scripts/flat_ui.gd")
 const Roster = preload("res://scripts/cat_roster.gd")
 const Visits = preload("res://scripts/visitor_events.gd")
-const Dispatch = preload("res://scripts/dispatch.gd")
 const SUMMARY := {
 	"photo": "选 1 只拍封面    ·    %d 金币起",
 	"birthday": "选 2 只陪伴    ·    %d 金币起",
@@ -19,6 +18,7 @@ var _ui
 var _item: Dictionary
 var _key: String
 var _ids := []
+var _show_quote := 0
 
 func card(main, item: Dictionary) -> void:
 	_ui = main
@@ -71,7 +71,8 @@ func _pick_cats() -> void:
 	elif _key == "show":
 		label = "派去展会    ·    回程额外 %d 金币" % amount
 		if not _ids.is_empty():
-			amount += int(Dispatch.quote(GameState.get_cat(_ids[0]), 2).reward)
+			_show_quote = int(GameState.dispatch_quote(GameState.get_cat(_ids[0]), 2).reward)
+			amount += _show_quote
 			label = "派去展会    ·    回程共 %d 金币" % amount
 	_ui.panel_line("已选 %d / %d    ·    点头像选择，再点取消" % [_ids.size(), total])
 	_choice(label, "check", _ids.size() != total)
@@ -83,7 +84,7 @@ func _pick_cats() -> void:
 		var info := blocked
 		if info.is_empty():
 			if _key == "show":
-				info = "饱腹 %d  ·  派遣 %d 金币" % [cat.satiety, Dispatch.quote(cat, 2).reward]
+				info = "饱腹 %d  ·  派遣 %d 金币" % [cat.satiety, GameState.dispatch_quote(cat, 2).reward]
 			elif _key == "play":
 				info = "心情 %d    ·    亲密度 %d" % [cat.mood, cat.bond]
 				if wish.get("action") == "play" and wish.id == id:
@@ -116,6 +117,13 @@ func _restock() -> void:
 		_draw()
 
 func _finish(decline: bool, option: int) -> void:
+	# The invitation is fixed, but the route is priced at departure.
+	if not decline and _key == "show" and _ids.size() == 1:
+		var cat := GameState.get_cat(_ids[0])
+		if Visits.reason(GameState, _key, cat).is_empty() and _show_quote != int(GameState.dispatch_quote(cat, 2).reward):
+			_draw()
+			_ui.show_notice("已更新预计奖励，请重新确认")
+			return
 	var before := GameState.coins
 	if not Visits.finish(GameState, int(_item.id), _ids, decline, option):
 		_ui.open_action("event")

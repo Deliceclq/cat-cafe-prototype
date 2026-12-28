@@ -4,7 +4,52 @@ extends RefCounted
 const State = preload("res://scripts/game_state.gd")
 const Manager = preload("res://scripts/manager_progress.gd")
 
+static func _house_steps(check: Callable) -> void:
+	var store := State.new()
+	store.reset_for_new_game()
+	store.cafe_pending = 1
+	check.call(store.feed(1) and store.feed(3) and store.collect_income() == 1
+		and store.manager_xp() == 20 and store.manager.house_steps.is_empty(),
+		"Two meals and the smallest first receipt start the cattery tour at level three")
+	store.manager_record("decor")
+	check.call(store.manager_xp() == 20 and store.manager.house_steps.is_empty(),
+		"A locked room editor cannot award or consume its first-save bonus")
+	store.set_guide(false)
+	var awards := {"care": 15, "clean": 10, "clinic": 10, "decor": 20}
+	for key in awards:
+		var before := store.manager_xp()
+		store.manager_record(key)
+		store.manager_record(key)
+		check.call(store.manager_xp() == before + awards[key] and store.manager.house_steps.count(key) == 1,
+			"Cattery XP applies once even with the guide hidden: " + key)
+	store.save_game()
+	check.call(store.load_game() and not store.guide_active() and store.manager.house_steps.size() == 4
+		and store.manager_xp() == 75 and store.manager_level() == 5 and not store.unlocked("dispatch"),
+		"Saving the four cattery steps preserves level five and the skip preference")
+	store.set_guide(true)
+	for key in awards:
+		store.manager_record(key)
+	check.call(store.guide_active() and store.manager_xp() == 75,
+		"Reopening the guide after reload cannot repay cattery XP")
+	store.manager_record("birth")
+	store.manager_record("shift")
+	check.call(store.manager_xp() == 100 and store.manager_level() == 6 and store.unlocked("dispatch"),
+		"First birth and assignment unlock dispatch without a second receipt or random task")
+	var previous := {"guide": false, "xp": 65, "birth": 1, "shift": 1}
+	var migrated := Manager.restore(previous, 0)
+	check.call(migrated.house_steps.is_empty() and migrated.xp == 65 and not migrated.guide,
+		"A level-five save from before the tour keeps its XP and guide preference")
+	previous.house_steps = ["care", "unknown", "clean", "care"]
+	migrated = Manager.restore(previous, 0)
+	check.call(migrated.house_steps.size() == 2 and migrated.house_steps.has("care")
+		and migrated.house_steps.has("clean") and migrated.xp == 65,
+		"Restore filters unknown and duplicate cattery steps without granting any XP")
+	store.reset_for_new_game()
+	check.call(store.manager.house_steps.is_empty(), "Starting over clears cattery progress")
+	store.free()
+
 static func run(check: Callable) -> void:
+	_house_steps(check)
 	var store := State.new()
 	store.manager = Manager.fresh()
 	store.cats.assign([

@@ -5,6 +5,7 @@ extends RefCounted
 const THRESHOLDS := [0, 10, 20, 40, 65, 100, 150, 225, 330, 480]
 const EXTRA_STEP := 200
 const COINS_PER_XP := 20
+const HOUSE_XP := {"care": 15, "clean": 10, "clinic": 10, "decor": 20}
 const UNLOCKS := {
 	"breed": 2, "task": 3, "album": 3, "decor": 4, "event": 5,
 	"dispatch": 6, "market": 7, "menu": 8, "promo": 9, "adoption": 10
@@ -25,7 +26,7 @@ static func required(key: String) -> int:
 
 static func fresh() -> Dictionary:
 	return {"xp": 0, "feed": [], "play": 0, "collect": 0, "birth": 0, "shift": 0,
-		"guide": true, "legacy": false}
+		"house_steps": [], "guide": true, "legacy": false}
 
 static func legacy(reputation := 0) -> Dictionary:
 	var data := fresh()
@@ -45,6 +46,10 @@ static func restore(saved: Variant, reputation: int) -> Dictionary:
 		data[key] = maxi(0, int(saved.get(key, 0)))
 	if data.legacy:
 		data.xp = maxi(data.xp, threshold(THRESHOLDS.size()))
+	if saved.get("house_steps") is Array:
+		for step in saved.house_steps:
+			if step is String and HOUSE_XP.has(step) and not data.house_steps.has(step):
+				data.house_steps.append(step)
 	if saved.get("feed") is Array:
 		for cat_id in saved.feed:
 			if data.feed.size() >= 3:
@@ -56,6 +61,11 @@ static func restore(saved: Variant, reputation: int) -> Dictionary:
 
 static func record(data: Dictionary, key: String, amount := 1) -> void:
 	if amount <= 0:
+		return
+	if HOUSE_XP.has(key):
+		if not data.house_steps.has(key) and level_for(data.xp) >= required(key):
+			data.house_steps.append(key)
+			data.xp += HOUSE_XP[key]
 		return
 	match key:
 		"feed":

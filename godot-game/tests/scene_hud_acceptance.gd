@@ -545,22 +545,28 @@ func _reminders() -> void:
 	_check(GameState.breeding.is_empty() and not buttons.breed.get_node("Hint").visible,
 		"Cancel breeding and clear the countdown")
 	await _close()
+	var previous_xp := GameState.manager_xp()
+	GameState.manager.xp = GameState.Manager.threshold(60)
 	await _open("dispatch")
+	_check("+25%" in main.feature_body.text and "40 金币" in main.feature_actions.get_child(0).text,
+		"The route list includes the current manager bonus in its five-minute walk")
 	await _action("街区散步")
-	_check(main.feature_actions.get_child(0).disabled, "No cats selected on a new trip")
+	_check(main.feature_actions.get_child(0).disabled and "40 金币" in main.feature_actions.get_child(0).text
+		and "+25%" in main.feature_body.text and "10%" in main.feature_body.text,
+		"No cats preselected, consistent base quote and unchanged short-trip drop rate")
 	var slots: Control = main.feature_actions.get_child(1)
 	_check(slots.get_child_count() == 3 and slots.get_children().all(func(slot): return slot.mouse_filter == Control.MOUSE_FILTER_IGNORE),
 		"Three roster slots are indicators, not buttons")
 	await _action("奶糖")
 	var satiety := int(GameState.get_cat(1).satiety)
 	food = GameState.food_stock
-	var estimate := int(GameState.Dispatch.quote(GameState.get_cat(1), 0).reward)
+	var estimate := int(GameState.dispatch_quote(GameState.get_cat(1), 0).reward)
 	_check(("%d 金币" % estimate) in main.feature_actions.get_child(0).text and "猫粮 ×1" in main.feature_actions.get_child(0).text,
 		"Show exact total and food before dispatch")
 	await _tap(main.feature_actions.get_node("TripDurations/Minutes480"))
-	var overnight := int(GameState.Dispatch.quote(GameState.get_cat(1), 0, 480).reward)
+	var overnight := int(GameState.dispatch_quote(GameState.get_cat(1), 0, 480).reward)
 	_check(("%d 金币" % overnight) in main.feature_actions.get_child(0).text and "猫粮 ×5" in main.feature_actions.get_child(0).text
-		and "75%" in main.feature_body.text and "高级猫粮" in main.feature_body.text,
+		and "80%" in main.feature_body.text and "高级猫粮" in main.feature_body.text,
 		"An eight-hour quote keeps selected cats and distinguishes a chance bonus")
 	await _tap(main.feature_actions.get_node("TripDurations/Minutes5"))
 	await _action("确认派遣")
@@ -580,6 +586,7 @@ func _reminders() -> void:
 	_check(main.feature_title.text == "派遣收获" and GameState.dispatch_history["0"].names == "奶糖"
 		and GameState.coins == coins + estimate, "Review the team's receipt without collecting twice")
 	await _close()
+	GameState.manager.xp = previous_xp
 	_dispatch_rules()
 
 
@@ -590,7 +597,8 @@ func _dispatch_rules() -> void:
 		cat.traits = ["好喂养", "安静", "独立"]
 		state.cats.append(cat)
 	var lead := state.get_cat(1)
-	_check(state.Dispatch.quote(lead, 2).reward == 80, "No hidden bonus for a neutral cat")
+	_check(state.dispatch_quote(lead, 2).reward == 80 and state.dispatch_extra_chance(480) == 75,
+		"No hidden bonus for a neutral cat during manager unlocks")
 	var high := lead.duplicate(true)
 	high.tier = 10
 	_check(state.Dispatch.quote(high, 2).reward == 109 and state.Dispatch.extra_amount([high], 480) == 1,
@@ -678,6 +686,27 @@ func _dispatch_rules() -> void:
 	_check(state.load_game() and state.process_dispatches() > 0 and state.premium_food == stock + 4
 		and state.dispatch_history["0"].extra == "高级猫粮 ×4" and state.process_dispatches() == 0,
 		"Reload pays the sealed four-item drop once and shows the correct receipt")
+	state.manager.xp = state.Manager.threshold(60)
+	_check(state.dispatch_quote({}, 0).reward == 40 and state.dispatch_quote({}, 1).reward == 70
+		and state.dispatch_quote({}, 2).reward == 100 and state.dispatch_quote(high, 2).reward == 136,
+		"Manager bonus applies to each route and combines multiplicatively with individual traits before rounding")
+	_check(state.dispatch_extra_chance(5) == 10 and state.dispatch_extra_chance(30) == 20
+		and state.dispatch_extra_chance(120) == 43 and state.dispatch_extra_chance(240) == 60
+		and state.dispatch_extra_chance(480) == 80, "Only long trips gain additional drop chance")
+	state.get_cat(2).satiety = 100
+	var locked := state.dispatch_quote(state.get_cat(2), 0, 480)
+	_check(locked.reward == 2240 and locked.food == 5 and state.start_dispatch(2, 0, 480),
+		"Manager bonus boosts the departing cat's coins, not the guaranteed food")
+	state.manager.xp = state.Manager.threshold(1000000)
+	state.save_game()
+	_check(state.load_game() and state.dispatch_quote({}, 2, 480).reward == 6720
+		and state.dispatch_extra_chance(480) == 85 and state.Progression.visit_percent(1, state.manager_level()) == 150,
+		"Even unbounded levels cap manager bonuses at 50 percent coins and ten points of extra drop chance")
+	coins = state.coins
+	state.dispatches.front().finish = 0
+	_check(state.process_dispatches() == locked.reward and state.coins == coins + locked.reward
+		and state.load_game() and state.process_dispatches() == 0 and state.coins == coins + locked.reward,
+		"Changing manager levels and reloading in transit cannot reprice or duplicate the original trip")
 	state.free()
 	GameState.save_game()
 
@@ -815,56 +844,91 @@ func _service_zones() -> void:
 	view._join_visit = true
 
 
+func _check_motion_pages() -> void:
+	const Room = preload("res://scripts/room_cats.gd")
+	const Cat = preload("res://scripts/cat_sprite.gd")
+	var room := Room.new()
+	var kitten := {"coat": 19, "rare": Color("caa9e9"), "eyes": 0}
+	var buddy := {"coat": 19, "rare": Color.TRANSPARENT, "eyes": -1}
+	room._visible_cats.append(kitten)
+	room._visible_cats.append(buddy)
+	room._sync_motion()
+	_check(room._motion_sheets.keys() == [19] and not kitten.waiting and not buddy.waiting,
+		"Two identical models share one resident sheet regardless of breeding traits")
+	# Simulate a mobile pack on a disconnected network. No HTTP traffic.
+	var saved = Cat.motion_files
+	Cat.motion_files = {"m19": "", "m149": ""}
+	kitten.coat = 149
+	room._sync_motion()
+	_check(kitten.waiting and kitten.preview != null and not buddy.waiting and buddy.preview == null,
+		"Missing assembly keeps only its own cat on the correct portrait")
+	room._visible_cats.erase(buddy)
+	room._sync_motion()
+	_check(room._motion_sheets.is_empty(), "Release the last unused room texture")
+	var request := HTTPRequest.new()
+	room._motion_requests[149] = request
+	var image := Image.create_empty(Cat.PAGE_SIZE.x, Cat.PAGE_SIZE.y, false, Image.FORMAT_RGBA8)
+	room._on_motion(HTTPRequest.RESULT_SUCCESS, 200, [], image.save_webp_to_buffer(), 149, request)
+	_check(not kitten.waiting and kitten.preview == null and room._motion_sheets.keys() == [149],
+		"Receipt of the correct page replaces the temporary portrait")
+	Cat.motion_files = saved
+	room.free()
+
+
 func _cat_stride() -> void:
 	const Cat = preload("res://scripts/cat_sprite.gd")
 	const Roster = preload("res://scripts/cat_roster.gd")
-	var coats := Cat.COATS
-	var variants := {}
-	for breed in GameState.BREEDS:
-		var sample := {"breed": breed}
-		var coat := Roster.coat_for(sample)
-		var tint := Roster.tint_for(sample)
-		_check(Roster.COATS.has(breed) and coat in coats and Roster.REGIONS.has(coat)
-			and coat == Roster.coat_for({"id": 79, "breed": breed}) and tint.a == 1.0,
-			"Use a consistent portrait and animated coat for " + breed)
-		variants[coat + tint.to_html()] = true
-	_check(variants.size() == GameState.BREEDS.size(), "All breeds have a distinct coat and tint combination")
-	_check(Roster.REGIONS.keys() == coats, "Use the same order for the portrait and animation sheets")
-	_check(Cat.STAND.get_size() == Cat.CELL * Vector2(10, ceili(coats.size()/2.0)), "Each coat has five standing frames")
-	_check(Cat.SHEETS.size() == 7, "Load all movement sheets")
-	for index in coats.size():
-		var start := index * Cat.FRAMES_PER_COAT
-		_check(Cat.pages_for(coats[index]) == [index / 2], "Load exactly one page per coat, including jumps")
-		for f in 6:
-			var t := (f + .5) / 6.0
-			var region := Cat.cell_for(index, "jump", t)
-			var page := Cat.sheet_for(index, "jump", t)
-			_check(Cat.SHEETS.find(page) * 100 + region.y * 10 + region.x == start + 44 + f
-				and page.get_height() >= (region.y + 1) * 184, "Jump frame fits the coat page")
-		var slots := []
-		for k in 8:
-			var t := (k + .5) / 8.0
-			var cell := Cat.cell_for(index, "walk", t)
-			slots.append(Cat.SHEETS.find(Cat.sheet_for(index, "walk", t)) * 100 + cell.y * 10 + cell.x)
-		_check(slots == range(start + 15, start + 23) and Cat.cell_for(index, "stand", .34) == Vector2i(4+index%2*5, floori(index/2.0)),
-			"Keep the transition and all eight strides on the correct coat for " + coats[index])
-		var unique := {}
-		for action in ["stretch", "look", "chase"]:
-			for step in 60:
-				var t := step / 30.0
-				var sheet := Cat.sheet_for(index, action, t)
-				var cell := Cat.cell_for(index, action, t)
-				var frame := Cat.SHEETS.find(sheet) * 100 + cell.y * 10 + cell.x - start
-				if frame != 0 and sheet.get_size().x >= (cell.x+1)*200 and sheet.get_size().y >= (cell.y+1)*184:
-					unique[frame] = true
-		_check(unique.keys() == range(23,44), "All 21 extra poses in bounds for " + coats[index])
+	_check(Cat.EYE_ORIGINS.size() == 150 and Cat.POSE_COUNT == 55, "Each breed and quality has a complete pose set")
+	var page_bounds := Rect2(Vector2.ZERO, Vector2(Cat.PAGE_SIZE))
+	var colour_bounds := Rect2(Vector2.ZERO, Cat.RARE_OFFSET + Vector2(Cat.PAGE_SIZE.x, 0))
+	var eye_bounds := Rect2(Cat.EYE_OFFSET, Vector2(Cat.PAGE_SIZE) - Cat.EYE_OFFSET)
+	for i in GameState.BREEDS.size():
+		var breed: String = GameState.BREEDS[i]
+		for rank in range(1, 6):
+			var page := 5 * i + rank - 1
+			var key := str(page)
+			var sample := {"breed": breed, "quality": GameState.quality_name(rank)}
+			_check(Roster.coat_for(sample) == key and Roster.coat_for({"breed": breed, "quality": float(rank)}) == key,
+				"Market and adopted cat select the same pose page for " + breed + " " + sample.quality)
+			var sheet := Cat.local_sheet(page)
+			_check(sheet != null and sheet.get_size() == page_bounds.size and sheet.resource_path.ends_with("/pose-%d.png" % page),
+				"Only one full-size pose sheet for " + key)
+			var offsets: Array = Cat.EYE_ORIGINS[page]
+			var valid := offsets.size() == Cat.POSE_COUNT
+			for pos in offsets:
+				if pos != Vector2(-1, -1) and not Rect2(Vector2.ZERO, Cat.CELL).encloses(Rect2(pos, Cat.EYE_SIZE)):
+					valid = false
+			_check(valid and offsets[0].x >= 0 and offsets[5].x < 0 and offsets[6].x < 0,
+				"Eyes follow the face and disappear while napping on page " + key)
+	for frame in Cat.POSE_COUNT:
+		var region := Cat.pose_region(frame)
+		var mask := Rect2(region.position + Cat.RARE_OFFSET, Cat.CELL)
+		var eyes := Cat.eye_region(frame, 1.0)
+		var mirror := Cat.eye_region(frame, -1.0)
+		_check(colour_bounds.encloses(region) and page_bounds.encloses(mask) and mask.end.y <= Cat.EYE_OFFSET.y
+			and eye_bounds.encloses(eyes) and eye_bounds.encloses(mirror) and eyes != mirror,
+			"Pose, breeding colour and both eye directions fit on page for frame %d" % frame)
+	for f in 6:
+		_check(Cat.slot_for("jump", (f + .5) / 6.0) == 44 + f, "Jump frame fits the pose page")
+	for k in 8:
+		_check(Cat.slot_for("walk", (k + .5) / 8.0) == 15 + k, "All eight stride poses on the same page")
+	for k in 5:
+		_check(Cat.slot_for("stand", (k + .5) * Cat.TURN_TIME) == 50 + k, "Transition follows the last jump")
+	var unique := {}
+	for action in ["stretch", "look", "chase"]:
+		for step in 60:
+			var slot := Cat.slot_for(action, step / 30.0)
+			if slot != 0:
+				unique[slot] = true
+	_check(unique.keys() == range(23, 44), "All 21 extra poses in bounds")
+	_check_motion_pages()
 	_check(Cat.frame_for("sit", 3.2) == 4 and Cat.frame_for("doze", 1.0) == 6
 		and Cat.frame_for("groom", .85) == 10 and Cat.frame_for("pet", .9) == 14,
 		"Keep blinking, napping, grooming and petting in their original slots before the walk cycle")
 	var view = main.room_cats
 	var origin := Vector2(1040, 960)
 	var cat: Dictionary = view._new_actor(8, origin, "sit")
-	cat.coat = "tux"
+	cat.coat = 50
 	cat.route = PackedVector2Array([origin + Vector2.LEFT * 130])
 	var frames := []
 	var directions := []
@@ -1419,6 +1483,7 @@ func _first_steps() -> void:
 	await _tap(buttons.income)
 	_check(GameState.manager_level() == 3 and not buttons.task.disabled and buttons.album.is_visible_in_tree(),
 		"First collection reveals tasks and album without restarting the cafe")
+	await _cattery_guide(card)
 	for rank in range(4, 11):
 		GameState.manager.xp = GameState.Manager.threshold(rank)
 		main.switch_scene("house" if rank in [6, 7] else "cafe")
@@ -1432,6 +1497,150 @@ func _first_steps() -> void:
 		else:
 			_check(buttons[key].is_visible_in_tree() and not buttons[key].disabled,
 				"Expose the %s shortcut as soon as its level is reached" % key)
+
+
+func _cattery_guide(card: BaseButton) -> void:
+	var actions: Control = main.feature_actions
+	# Only the feeding daily is guaranteed. Prove the minimum path works
+	# even on days without "reply to a letter" or "play twice".
+	GameState.tasks.task_day = ["daily_feed"]
+	var coins := GameState.coins
+	var food := GameState.food_stock
+	var toys := GameState.toy_uses
+	await _tap(card)
+	await _tap(actions.get_node_or_null("ConfirmBreeding"))
+	if not _check(GameState.breeding.size() > 0 and actions.has_node("GuideNext"),
+			"Start a real litter and offer a trip to the cattery before the first nest timer"):
+		return
+	await _tap(actions.get_node("GuideNext"))
+	_check(main.scene_mode == "house" and main._page == "care" and GameState.manager.house_steps.is_empty(),
+		"Visiting the cattery from the nursery spends and awards nothing")
+	await _tap(actions.get_node_or_null("Inspect_care"))
+	_check(main._page == "house" and GameState.manager_xp() == 36, "Inspect the roster, then see the reserved kitten space")
+	await _tap(actions.get_node_or_null("ManagementLinks/clean"))
+	await _tap(actions.get_node_or_null("Inspect_clean"))
+	_check(main._page == "clinic" and GameState.manager_level() == 4 and GameState.room_cleanliness == 100,
+		"Full cleanliness permits a free check and a visit to the clinic")
+	await _tap(actions.get_node_or_null("Inspect_clinic"))
+	_check(main._page == "decor" and GameState.treatment_slots.is_empty() and GameState.manager_xp() == 56,
+		"Healthy cats need neither treatment nor a new bed")
+	await _tap(actions.get_node_or_null("StartDecor"))
+	await _tap(main._tools.get_node("Cancel"))
+	_check(GameState.manager_xp() == 56 and main.top_hud._step.action == "decor", "Cancel keeps the layout goal")
+	main.switch_scene("cafe")
+	main.open_action("decor")
+	await _settle()
+	await _tap(actions.get_node_or_null("StartDecor"))
+	await _tap(main._tools.get_node("Save"))
+	_check(GameState.manager_xp() == 56 and main.top_hud._step.action == "decor", "Saving cafe furniture cannot credit a house layout")
+	await _tap(card)
+	await _tap(actions.get_node_or_null("StartDecor"))
+	await _tap(main._tools.get_node("Save"))
+	_check(main.scene_mode == "house" and GameState.manager_xp() == 76 and GameState.manager_level() == 5
+		and GameState.coins == coins and GameState.food_stock == food and GameState.toy_uses == toys,
+		"A saved house layout completes the free tour and reaches level five")
+	_check(GameState.Visits.pending(GameState).size() == 1 and main.top_hud._step.action == "feed",
+		"Level five has a real invitation and a third cat to feed during breeding")
+	main.open_action("decor")
+	await _settle()
+	await _tap(actions.get_node_or_null("StartDecor"))
+	await _tap(main._tools.get_node("Save"))
+	_check(GameState.manager_xp() == 76 and GameState.Visits.pending(GameState).size() == 1,
+		"Re-saving the layout cannot generate more visitors or experience")
+	await _tap(card)
+	await _tap(main.cat_roster.find_child("FeedCat", true, false))
+	await _tap(main.cat_roster.find_child("CareGuide", true, false))
+	_check(main._page == "task", "Feeding the third cat leads to a claimable daily")
+	await _tap(actions.find_child("Claim_daily_feed", true, false))
+	await _tap(actions.get_node_or_null("GuideNext"))
+	await _tap(main.cat_roster.find_child("PlayCat", true, false))
+	await _tap(main.cat_roster.find_child("CareGuide", true, false))
+	if not _check(main._page == "event" and GameState.manager_xp() == 91, "Guided play leads to the camera invitation"):
+		return
+	await _tap(actions.get_node_or_null("Visit%d" % GameState.Visits.pending(GameState)[0].id))
+	await _tap(actions.get_node_or_null("VisitCat2"))
+	await _tap(actions.get_node_or_null("AcceptVisit0"))
+	_check(actions.has_node("GuideNext") and GameState.manager_xp() == 96,
+		"The event inbox offers a next action after the last invitation")
+	# A randomly rolled letter daily can replace the second play. Check
+	# both variations without changing the XP of the minimum-path fixture.
+	GameState.tasks.task_day.append("daily_letter")
+	main.refresh_ui()
+	_check(main.top_hud._step.action == "task" and GameState.Tasks.claimable(GameState.tasks, "daily_letter"),
+		"Optional letter daily can be claimed immediately instead of waiting")
+	GameState.tasks.task_day.erase("daily_letter")
+	main.refresh_ui()
+	await _tap(actions.get_node_or_null("GuideNext"))
+	await _tap(main.cat_roster.find_child("PlayCat", true, false))
+	await _tap(main.cat_roster.find_child("CareGuide", true, false))
+	if not _check(main._page == "dispatch" and GameState.manager_level() == 6 and GameState.dispatches.is_empty(),
+			"Dispatch opens before the first birth with no auto-selected cats"):
+		return
+	await _action("街区散步")
+	_check(actions.get_child(0).disabled, "Even in the tutorial a team starts empty")
+	await _action("团子")
+	await _action("确认派遣")
+	_check(GameState.dispatches.size() == 1 and GameState.get_cat(2).at_cafe and GameState.get_cat(2).dispatching,
+		"The player can choose one working cat and keep it on shift")
+	await _close()
+	GameState.breeding.finish = 0
+	main._process(1.0)
+	await _tap(card)
+	await _tap(actions.get_node_or_null("RevealKitten"))
+	await _tap(actions.get_node_or_null("GuideNext"))
+	await _tap(actions.get_node_or_null("CafeSlot1"))
+	await _tap(actions.get_node_or_null("CafeAssign1"))
+	_check(main._page == "shift" and main.top_hud._step.action == "done" and GameState.dispatches.size() == 1,
+		"Finish the tour after staffing without waiting for the crew to return")
+	await _tap(actions.get_node_or_null("GuideNext"))
+	_check(not GameState.guide_active() and main._page == "manager", "The two-room guide can finish normally")
+	# Prior releases stopped the guide at this point. Re-enable without
+	# replacing the cats, resetting the cafe, or replaying the introduction.
+	GameState.manager = GameState.Manager.restore({"guide": false, "birth": 1, "shift": 1, "collect": 40, "xp": 65}, 0)
+	GameState.dispatches.clear()
+	GameState.get_cat(2).dispatching = false
+	main.open_action("manager")
+	await _settle()
+	await _tap(actions.get_node_or_null("ToggleGuide"))
+	_check(card.is_visible_in_tree() and main.top_hud._step.action == "care", "Existing level-five players can enter the cattery chapter")
+	await _tap(card)
+	await _tap(actions.get_node_or_null("Inspect_care"))
+	await _close()
+	await _tap(card.get_node("Skip"))
+	await _tap(buttons.manager)
+	await _tap(actions.get_node_or_null("ToggleGuide"))
+	_check(GameState.manager_xp() == 80 and main.top_hud._step.action == "house",
+		"Reopening after a skip resumes at the first unfinished inspection")
+	GameState.food_stock = 0
+	GameState.toy_uses = 0
+	GameState.coins = 0
+	await _tap(card)
+	await _tap(actions.get_node_or_null("ManagementLinks/clean"))
+	await _tap(actions.get_node_or_null("Inspect_clean"))
+	await _tap(actions.get_node_or_null("Inspect_clinic"))
+	await _tap(actions.get_node_or_null("StartDecor"))
+	await _tap(main._tools.get_node("Save"))
+	_check(GameState.manager_xp() == 120 and main.top_hud._step.action == "dispatch" and GameState.coins == 0,
+		"A former level-five save can reach dispatch without stock, money or another kitten")
+	GameState.manager = GameState.Manager.restore({"guide": true, "birth": 0, "shift": 0, "xp": 20, "collect": 1}, 0)
+	GameState.remove_from_cafe(1)
+	GameState.cats.resize(3)
+	_check(GameState.start_breeding(1, 3), "Start the early-birth path")
+	main.refresh_ui()
+	await _tap(card)
+	GameState.breeding.finish = 0
+	main._process(1.0)
+	_check(main._page == "care" and GameState.birth_unread, "Keep the player's page open when a kitten arrives")
+	await _tap(actions.get_node_or_null("Inspect_care"))
+	await _tap(actions.get_node_or_null("RevealKitten"))
+	await _tap(actions.get_node_or_null("GuideNext"))
+	await _tap(actions.get_node_or_null("CafeSlot1"))
+	await _tap(actions.get_node_or_null("CafeAssign1"))
+	await _tap(actions.get_node_or_null("GuideNext"))
+	_check(main._page == "house" and main.scene_mode == "house" and GameState.manager.house_steps == ["care"],
+		"Reveal and staff first, then return to the next unfinished cattery step")
+	await _close()
+	await _tap(card.get_node("Skip"))
 
 
 func _reset_progress() -> void:
