@@ -2,8 +2,8 @@ extends Control
 ## Screen-space controls only. The room panorama and its gestures stay below this layer.
 signal chosen(key: String)
 
-const LEFT := ["event", "bag", "album", "adoption"]
-const MANAGEMENT := {"cafe": ["menu", "promo", "report"], "house": ["clean", "decor", "competition"]}
+const LEFT := ["event", "bag", "album", "adoption", "competition"]
+const MANAGEMENT := {"cafe": ["menu", "promo", "report"], "house": ["clean", "decor"]}
 const RIGHT := {"cafe": ["shift", "cafe", "decor"],
 	"house": ["clinic", "dispatch", "market", "house"]}
 const QUICK_Y := 993
@@ -265,7 +265,7 @@ func _fold(side: String) -> void:
 func _update_sides() -> void:
 	var index := 0
 	for key in LEFT:
-		buttons[key].visible = GameState.settings.left and GameState.unlocked(key)
+		buttons[key].visible = GameState.settings.left and GameState.unlocked(key) and (key != "competition" or _room == "house")
 		if buttons[key].visible:
 			buttons[key].position.y = 207 + index * 129
 			index += 1
