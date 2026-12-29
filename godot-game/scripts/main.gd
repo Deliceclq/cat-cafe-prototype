@@ -61,6 +61,7 @@ var art_zoom := 1.0
 var _pointers := {}
 var _panning := false
 var _cat_pointer := -1
+var _fortune_pointer := -1
 var _cat_mouse := false
 var editor := RoomEditor.new()
 var room_cats := preload("res://scripts/room_cats.gd").new()
@@ -84,6 +85,7 @@ func _ready() -> void:
 	art_scene.add_child(editor)
 	room_cats.service = cafe_service
 	art_scene.add_child(room_cats)
+	room_cats.fortune_tapped.connect(_on_fortune_tapped)
 	editor.hint.connect(show_notice)
 	editor.focus_requested.connect(_center_item)
 	editor.placement_changed.connect(_update_tray_count)
@@ -148,6 +150,21 @@ func _on_payment(_amount: int, _tip: int, _position: Vector2) -> void:
 		return
 	if scene_mode == "cafe":
 		top_hud.update_income()
+
+func _on_fortune_tapped(result: Dictionary) -> void:
+	if not logged_in or scene_mode != "cafe":
+		return
+	refresh_ui()
+	if bool(result.get("ok", false)):
+		var count := int(result.get("count", 0))
+		show_notice("招财猫送来 +%d 金币" % int(result.get("amount", 2)))
+		if count == 3:
+			show_notice("招财猫已记住你，之后可以继续点击赚取金币")
+	else:
+		match str(result.get("reason", "")):
+			"limit": show_notice("今天的招财猫奖励已经领完了，明天再来吧")
+			"cooldown": show_notice("招财猫正在摇手，稍等一下")
+			_: show_notice("招财猫现在还没有准备好")
 
 func _prepare_return(report: Dictionary) -> void:
 	if report.is_empty():
@@ -419,7 +436,10 @@ func _follow_guide(step: Dictionary) -> void:
 			show_notice("已跳过引导，可点左上角店长头像重新开启")
 		"done":
 			GameState.set_guide(false)
-			open_action("manager")
+			if GameState.rescue_story_step() == 0 and GameState.start_rescue_story():
+				_open_rescue_story()
+			else:
+				open_action("manager")
 		"feed", "play":
 			_open_cat_menu()
 			cat_roster.follow_guide(int(step.id))
@@ -444,6 +464,70 @@ func _follow_guide(step: Dictionary) -> void:
 				open_action(step.action)
 		_:
 			open_action(step.action, step)
+
+func _rescue_story_card(cat: Dictionary, stage: int) -> void:
+	var card := Control.new()
+	card.name = "RescueCatCard"
+	card.custom_minimum_size = Vector2(0, 260)
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	feature_actions.add_child(card)
+	top_hud.plate(card, Rect2(0, 0, 578, 260), "f7ead2", 32)
+	var portrait := CatRosterScript.portrait_for(cat)
+	var art := top_hud.image(card, portrait, Rect2(26, 20, 212, 212))
+	if stage < 3:
+		art.self_modulate = Color("867a7a")
+	else:
+		art.self_modulate = Color.WHITE
+	if stage >= 4:
+		top_hud.image(card, Flat.icon("shine"), Rect2(173, 20, 48, 48))
+	var name := "小灰团" if stage < 5 else "小灰团 · 已加入"
+	top_hud.text(card, name, Rect2(255, 28, 292, 42), 29, "385b50").horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var appearance := "脏兮兮的流浪猫" if stage < 2 else ("洗干净后，眼睛亮了起来" if stage < 4 else "被照顾得漂漂亮亮")
+	top_hud.text(card, appearance, Rect2(255, 81, 292, 70), 22, Flat.MUTED).horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	top_hud.text(card, "健康 %d    饱腹 %d    心情 %d" % [cat.health, cat.satiety, cat.mood],
+		Rect2(255, 173, 292, 38), 19, "765238").horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+
+func _open_rescue_story() -> void:
+	var stage := GameState.rescue_story_step()
+	var cat := GameState.rescue_story_cat()
+	if cat.is_empty() or stage >= 5:
+		return
+	var title := "雨棚下的小猫"
+	var dialogue := ""
+	var action := ""
+	match stage:
+		1:
+			dialogue = "打烊回家的路上，你在后门的纸箱里听见了细小的叫声。\n一只脏兮兮的小猫缩在角落，看到你就把自己藏得更深。"
+			action = "把它抱回猫舍"
+		2:
+			dialogue = "它身上沾满了灰，耳朵尖还有一点泥。\n你耐心地擦掉脏污，它没有再躲开，终于抬头看了你一眼。"
+			action = "继续照顾它"
+		3:
+			dialogue = "小猫闻到了猫粮的香味，小心翼翼地吃下第一口。\n吃饱以后，它把尾巴轻轻地绕到了你的手腕上。"
+			action = "陪它玩一会儿"
+		4:
+			dialogue = "逗猫棒在地板上划过一道弧线，小猫终于追了上来。\n它的毛发变得柔顺，眼睛也亮得像两颗小灯。"
+			action = "让它成为我的猫"
+		_:
+			return
+	panel_start("rescue_story", title, dialogue)
+	_rescue_story_card(cat, stage)
+	var button := add_feature_button(action, _advance_rescue_story, false, "heart_note", Flat.MINT)
+	button.name = "RescueStoryNext"
+	if stage == 4:
+		button.text = "带它认识猫舍的大家"
+		button.icon = Flat.icon("cats")
+
+func _advance_rescue_story() -> void:
+	if not GameState.advance_rescue_story():
+		show_notice("猫舍暂时没有空位，先整理一间小窝吧")
+		return
+	var stage := GameState.rescue_story_step()
+	if stage >= 5:
+		_close_page()
+		show_notice("小灰团加入了你的猫咪池  ·  吸引力提升")
+		return
+	_open_rescue_story()
 
 # Only offer navigation here. Collecting income, spending stock, saving
 # furniture and sending cats still require their own explicit taps.
@@ -510,6 +594,16 @@ func open_action(key: String, context: Dictionary = {}) -> void:
 			if scene_mode == "cafe":
 				var amount := GameState.collect_income()
 				show_notice("已收取 %d 金币" % amount if amount else "等客人结账后再来收取吧")
+		"tap":
+			if scene_mode == "cafe":
+				var tap := GameState.tap_cafe_for_coins()
+				if bool(tap.get("ok", false)):
+					show_notice("招呼客人  +%d 金币    今日 %d/%d" % [int(tap.amount), int(tap.count), int(tap.limit)])
+				else:
+					match str(tap.get("reason", "")):
+						"limit": show_notice("今天已经招呼满了，明天再来吧")
+						"cooldown": show_notice("客人正在进店，稍等一下")
+						_: show_notice("现在还不能招呼客人")
 		"care", "breed", "clinic", "market", "clean", "dispatch", "dispatch_history", "house", "adoption", "competition":
 			if key == "dispatch_history":
 				house_actions.show_history(self)
@@ -819,6 +913,7 @@ func _reset_input() -> void:
 	_pointers.clear()
 	_panning = false
 	_cat_pointer = -1
+	_fortune_pointer = -1
 	_cat_mouse = false
 	room_cats.cancel_cat_press()
 
@@ -830,11 +925,16 @@ func _art_scene_input(event: InputEvent) -> void:
 	# to viewport space before comparing two successive touch events.
 	if event is InputEventScreenTouch:
 		if event.pressed:
-			if _pointers.is_empty() and _cat_pointer < 0 and room_cats.press_cat(event.position):
+			if _pointers.is_empty() and _cat_pointer < 0 and _fortune_pointer < 0 and room_cats.press_fortune(event.position):
+				_fortune_pointer = event.index
+			elif _pointers.is_empty() and _cat_pointer < 0 and room_cats.press_cat(event.position):
 				_cat_pointer = event.index
 			elif _cat_pointer < 0:
 				_pointers[event.index] = art_scene.get_global_transform() * event.position
 		else:
+			if _fortune_pointer == event.index:
+				_fortune_pointer = -1
+				return
 			if _cat_pointer == event.index:
 				room_cats.release_cat(event.position)
 				_cat_pointer = -1
@@ -856,9 +956,18 @@ func _art_scene_input(event: InputEvent) -> void:
 		if event is InputEventMouseButton:
 			if event.button_index == MOUSE_BUTTON_LEFT:
 				if event.pressed:
-					_cat_mouse = room_cats.press_cat(event.position)
-					_panning = not _cat_mouse
+					if room_cats.press_fortune(event.position):
+						_fortune_pointer = 0
+						_cat_mouse = false
+						_panning = false
+					else:
+						_cat_mouse = room_cats.press_cat(event.position)
+						_panning = not _cat_mouse
 				else:
+					if _fortune_pointer == 0:
+						_fortune_pointer = -1
+						_panning = false
+						return
 					if _cat_mouse:
 						room_cats.release_cat(event.position)
 					_cat_mouse = false

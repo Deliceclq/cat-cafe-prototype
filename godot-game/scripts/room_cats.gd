@@ -17,6 +17,10 @@ const CENTER := 1138.0
 const HOME_SPOTS := [Vector2(1024, 712), Vector2(1218, 908), Vector2(972, 970),
 	Vector2(1290, 505), Vector2(852, 566), Vector2(1441, 786)]
 const REST := ["sit", "groom", "stretch", "look", "chase", "doze"]
+const FORTUNE_POS := Vector2(1320, 254)
+const FORTUNE_HITBOX := Rect2(-62, -52, 124, 150)
+
+signal fortune_tapped(result: Dictionary)
 
 var service
 var _room := ""
@@ -173,6 +177,15 @@ func press_cat(point: Vector2) -> bool:
 	_drag_point = point
 	_drag_target = cat.pos
 	_hold_time = 0.0
+	return true
+
+func press_fortune(point: Vector2) -> bool:
+	if _room != "cafe" or not is_visible_in_tree():
+		return false
+	if not FORTUNE_HITBOX.has_point(point - FORTUNE_POS):
+		return false
+	fortune_tapped.emit(GameState.tap_cafe_for_coins())
+	queue_redraw()
 	return true
 
 func hold_cat(delta: float) -> void:
@@ -812,6 +825,7 @@ func advance(dt: float) -> void:
 func _draw() -> void:
 	if _room == "cafe":
 		Layout.draw_door(self, _door_open)
+		_draw_fortune_cat()
 		var amount := "0" if _coins.is_empty() else str(_coins[-1].amount)
 		draw_string(Flat.font(), Layout.DISPLAY + Vector2(-23, 6), amount,
 			HORIZONTAL_ALIGNMENT_CENTER, 46, 18, Color("d8ffad"))
@@ -900,6 +914,28 @@ func _highlight_furniture(item: Dictionary) -> void:
 		draw_polyline(edge, Color("20936f"), 6.0, true)
 		draw_colored_polygon(edge, Color("efffd1"))
 	draw_set_transform(Vector2.ZERO)
+
+func _draw_fortune_cat() -> void:
+	var p := FORTUNE_POS
+	draw_set_transform(p + Vector2(0, 92), 0.0, Vector2(1.0, 0.24))
+	draw_circle(Vector2.ZERO, 48, Color("54261320"))
+	draw_set_transform(Vector2.ZERO)
+	draw_colored_polygon(PackedVector2Array([p + Vector2(-47, 65), p + Vector2(47, 65), p + Vector2(38, 92), p + Vector2(-38, 92)]), Color("d85e55"))
+	draw_circle(p + Vector2(0, 62), 34, Color("f4be3d"))
+	draw_circle(p + Vector2(0, 18), 43, Color("fff0c9"))
+	draw_colored_polygon(PackedVector2Array([p + Vector2(-35, -12), p + Vector2(-30, -53), p + Vector2(-4, -26)]), Color("fff0c9"))
+	draw_colored_polygon(PackedVector2Array([p + Vector2(35, -12), p + Vector2(30, -53), p + Vector2(4, -26)]), Color("fff0c9"))
+	draw_circle(p + Vector2(-14, 8), 5, Color("493329"))
+	draw_circle(p + Vector2(14, 8), 5, Color("493329"))
+	draw_circle(p + Vector2(0, 22), 5, Color("d88376"))
+	draw_colored_polygon(PackedVector2Array([p + Vector2(-22, 44), p + Vector2(22, 44), p + Vector2(16, 68), p + Vector2(-16, 68)]), Color("d85e55"))
+	draw_line(p + Vector2(-42, 15), p + Vector2(-61, -17), Color("fff0c9"), 13, true)
+	draw_circle(p + Vector2(-61, -17), 15, Color("fff0c9"))
+	draw_string(Flat.font(), p + Vector2(-8, 69), "福", HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color("a86925"))
+	if int(GameState.tap_income_intro_count) < 3:
+		var tip := p + Vector2(96, -75)
+		draw_line(tip, p + Vector2(72, -18), Color("e45d55"), 8, true)
+		draw_colored_polygon(PackedVector2Array([p + Vector2(72, -18), p + Vector2(55, -31), p + Vector2(59, -5)]), Color("e45d55"))
 
 func _shadow(pos: Vector2, radius: float, opacity := 1.0) -> void:
 	draw_set_transform(pos - Vector2(0, 5), 0.0, Vector2(1,.23))

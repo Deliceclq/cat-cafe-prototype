@@ -100,6 +100,11 @@ func open(main, report: Dictionary) -> void:
 	if care > 0:
 		main.add_feature_button("%d 只猫咪需要照护    ›" % care, main.open_house_action.bind("care"),
 			false, "care", Flat.MINT).name = "WelcomeCare"
+	var health_care := GameState.cats.filter(func(cat: Dictionary) -> bool:
+		return not bool(cat.get("treatment", false)) and int(cat.get("health", 100)) < 100).size()
+	if health_care > 0:
+		main.add_feature_button("一键护理    ·    %d 只猫咪" % health_care,
+			main.house_actions.health_all, false, "health", "d9efe8").name = "WelcomeHealthAll"
 	if GameState.unlocked("market") and GameState.market_unseen():
 		main.add_feature_button("宠物市场已上新    ·    看今日推荐", main.open_house_action.bind("market"),
 			false, "market", "f8ebd1").name = "WelcomeMarket"

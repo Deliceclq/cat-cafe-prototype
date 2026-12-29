@@ -892,3 +892,9 @@ func _health_all() -> void:
 	if remaining > 0:
 		message += "，护理包不足，还有 %d 只未护理" % remaining
 	_done("care", message)
+
+# Public entry point used by the welcome-back page.  Keep the batch action in
+# one place so both 今日照护 and 离线回归 use the same sorting, inventory and
+# shop fallback rules.
+func health_all() -> void:
+	_health_all()

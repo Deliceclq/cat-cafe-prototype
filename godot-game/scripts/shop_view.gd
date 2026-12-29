@@ -116,16 +116,35 @@ func _catalog(category: String, offset := 0) -> void:
 		hud.image(tab, Flat.icon("to_cafe" if i else "to_house"), Rect2(49, 10, 58, 58))
 		hud.text(tab, "猫咖用品" if i else "猫舍用品", Rect2(112, 0, 119, 78), 26)
 	if not cafe:
+		# Keep the category row inside the sheet when all six filters are shown.
+		# A horizontal scroller prevents the last tab from spilling past the
+		# rounded panel on narrow phone screens.
+		var filter_scroll := ScrollContainer.new()
+		filter_scroll.name = "ShopFiltersScroll"
+		# Hide the scrollbar itself so the 63 px tab row keeps its full height.
+		# Dragging/touch scrolling remains available for the overflow tabs.
+		filter_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+		filter_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		filter_scroll.clip_contents = true
+		hud.place(_ui.feature_tabs, filter_scroll, Rect2(0, 92, 578, 63))
+		filter_scroll.mouse_filter = Control.MOUSE_FILTER_STOP
+		var visible_count := 0
+		for key in FILTERS:
+			if decor or key != "house":
+				visible_count += 1
+		var step := 117 if decor else 146
+		var inset := 16
 		var filters := Control.new()
 		filters.name = "ShopFilters"
-		hud.place(_ui.feature_tabs, filters, Rect2(0, 92, 578, 63))
-		var step := 117 if decor else 146
+		filters.custom_minimum_size = Vector2(inset * 2 + visible_count * step, 63)
+		filters.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		filter_scroll.add_child(filters)
 		var i := 0
 		for key in FILTERS:
 			if not decor and key == "house":
 				continue
-			var tab: Button = hud.button(filters, "Filter_" + key, Rect2(i * step, 0, step - 7, 63), _catalog.bind(key))
-			tab.mouse_filter = Control.MOUSE_FILTER_PASS
+			var tab: Button = hud.button(filters, "Filter_" + key, Rect2(inset + i * step, 0, step - 7, 63), _catalog.bind(key))
+			tab.mouse_filter = Control.MOUSE_FILTER_STOP
 			Flat.skin(tab, Flat.YELLOW if key == category else Flat.SOFT, 23, 31)
 			tab.text = FILTERS[key]
 			i += 1

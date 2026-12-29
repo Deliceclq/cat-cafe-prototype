@@ -13,6 +13,12 @@ const FOOD_PRICE := 30
 const PREMIUM_FOOD_PRICE := 80
 const TOY_PRICE := 60
 const HEALTH_ITEM_PRICE := 90
+## A small, active interaction for the quiet moments in the cafe. It is
+## intentionally capped so tapping supplements the early game without
+## replacing visitors, dispatches or breeding as the main income sources.
+const TAP_INCOME_AMOUNT := 2
+const TAP_INCOME_DAILY_LIMIT := 60
+const TAP_INCOME_COOLDOWN := 1.0
 
 const SAVE_PATH := "user://cat_cafe_save.json"
 const APP_VERSION := "godot-0.1.0"
@@ -90,6 +96,9 @@ var competition: Dictionary = {}
 var competition_date := ""
 var competition_uses := 0
 var competition_history: Array[Dictionary] = []
+## The first post-tutorial story keeps its temporary cat outside the roster
+## until the player finishes caring for it. Stage 0 means not started, 5 done.
+var rescue_story: Dictionary = {}
 var furniture: Dictionary = {"litter_box": 1, "cat_tree": 0, "bed": 0, "coffee_table": 1, "window": 1, "plant": 0}
 # All copies of a furniture type share a single level.
 var furniture_counts: Dictionary = furniture.duplicate()
@@ -102,6 +111,10 @@ var last_daily_reset: int = 0
 var last_weekly_reset: int = 0
 var room_cleanliness: int = 100
 var room_clean_cost: int = 20
+var tap_income_date := ""
+var tap_income_count := 0
+var tap_income_last_at: float = 0.0
+var tap_income_intro_count := 0
 
 func _ready() -> void:
 	if not load_game():
@@ -184,6 +197,7 @@ func reset_for_new_game() -> void:
 	competition_date = Time.get_date_string_from_system()
 	competition_uses = 0
 	competition_history.clear()
+	rescue_story.clear()
 	last_dispatch_results.clear()
 	last_dispatch_reward = ""
 	dispatch_history.clear()
@@ -198,6 +212,10 @@ func reset_for_new_game() -> void:
 	last_weekly_reset = 0
 	room_cleanliness = 100
 	room_clean_cost = 20
+	tap_income_date = Time.get_date_string_from_system()
+	tap_income_count = 0
+	tap_income_last_at = 0.0
+	tap_income_intro_count = 0
 
 func manager_record(key: String, amount := 1) -> void:
 	Manager.record(manager, key, amount)
@@ -209,6 +227,117 @@ func add_cafe_pending(amount: int) -> void:
 
 func save_game() -> void:
 	_save_now()
+
+func _roll_tap_income_day() -> bool:
+	var today := Time.get_date_string_from_system()
+	if tap_income_date == today:
+		return false
+	tap_income_date = today
+	tap_income_count = 0
+	tap_income_last_at = 0.0
+	return true
+
+## Returns the current active-income state for the HUD without granting coins.
+## The date is checked here as well as when tapping so the counter refreshes
+## after an overnight return even if the player never opened another page.
+func tap_income_status() -> Dictionary:
+	if _roll_tap_income_day():
+		_save_now()
+	var now := Time.get_unix_time_from_system()
+	var wait := maxf(0.0, TAP_INCOME_COOLDOWN - (now - tap_income_last_at))
+	return {"count": tap_income_count, "limit": TAP_INCOME_DAILY_LIMIT,
+		"remaining": maxi(0, TAP_INCOME_DAILY_LIMIT - tap_income_count),
+		"wait": wait, "amount": TAP_INCOME_AMOUNT}
+
+## Give the player a tiny, explicit cafe interaction while the timed systems
+## are running. The result includes a reason so the UI can explain why a tap
+## did not pay out instead of making the button appear broken.
+func tap_cafe_for_coins() -> Dictionary:
+	if _roll_tap_income_day():
+		_save_now()
+	var now := Time.get_unix_time_from_system()
+	if tap_income_count >= TAP_INCOME_DAILY_LIMIT:
+		return {"ok": false, "reason": "limit", "count": tap_income_count,
+			"limit": TAP_INCOME_DAILY_LIMIT, "remaining": 0, "amount": TAP_INCOME_AMOUNT}
+	var wait := maxf(0.0, TAP_INCOME_COOLDOWN - (now - tap_income_last_at))
+	# Let the three tutorial taps feel immediate. After the introduction,
+	# retain a short cooldown so the prop supplements the economy.
+	if tap_income_count >= 3 and wait > 0.0:
+		return {"ok": false, "reason": "cooldown", "wait": wait,
+			"count": tap_income_count, "limit": TAP_INCOME_DAILY_LIMIT,
+			"remaining": TAP_INCOME_DAILY_LIMIT - tap_income_count,
+			"amount": TAP_INCOME_AMOUNT}
+	tap_income_last_at = now
+	tap_income_count += 1
+	tap_income_intro_count = mini(3, tap_income_intro_count + 1)
+	coins += TAP_INCOME_AMOUNT
+	_save_now()
+	return {"ok": true, "reason": "paid", "count": tap_income_count,
+		"limit": TAP_INCOME_DAILY_LIMIT,
+		"remaining": TAP_INCOME_DAILY_LIMIT - tap_income_count,
+		"amount": TAP_INCOME_AMOUNT}
+
+func start_rescue_story() -> bool:
+	# This is a guaranteed post-guide story reward. The cat stays temporary
+	# outside the roster until the final scene, so a full starter cattery never
+	# prevents the player from seeing the story.
+	if not rescue_story.is_empty() or guide_active():
+		return false
+	var cat_id := next_cat_id()
+	_next_cat_id = cat_id + 1
+	var cat := make_cat(cat_id, "小灰团", "英短", "普通", 1, "亲人")
+	cat.health = 34
+	cat.satiety = 16
+	cat.mood = 20
+	cat.bond = 0
+	cat.story_dirty = true
+	cat.attraction_roll = 0.86
+	rescue_story = {"stage": 1, "cat": cat}
+	_save_now()
+	return true
+
+func rescue_story_step() -> int:
+	return int(rescue_story.get("stage", 0))
+
+func rescue_story_cat() -> Dictionary:
+	var cat: Variant = rescue_story.get("cat", {})
+	return cat if cat is Dictionary else {}
+
+func advance_rescue_story() -> bool:
+	var stage := rescue_story_step()
+	var cat := rescue_story_cat()
+	if cat.is_empty() or stage < 1 or stage > 4:
+		return false
+	match stage:
+		1:
+			cat.health = 48
+			cat.mood = 27
+			rescue_story.stage = 2
+		2:
+			cat.health = 70
+			cat.mood = 40
+			cat.story_dirty = false
+			rescue_story.stage = 3
+		3:
+			cat.satiety = 82
+			cat.health = 84
+			cat.mood = 55
+			rescue_story.stage = 4
+		4:
+			cat.satiety = 100
+			cat.health = 100
+			cat.mood = 88
+			cat.bond = 18
+			cat.quality = "良好"
+			cat.story_dirty = false
+			cat.attraction_roll = 1.08
+			ensure_traits(cat)
+			cats.append(cat)
+			_record_discovery(cat)
+			rescue_story.stage = 5
+	rescue_story["cat"] = cat
+	_save_now()
+	return true
 
 func make_cat(cat_id: int, cat_name: String, breed: String, quality: String, tier: int, personality: String) -> Dictionary:
 	# `tier` is retained in the signature for save/script compatibility. The
@@ -1349,6 +1478,7 @@ func _save_now() -> void:
 		"cafe_pending": cafe_pending, "cafe_operation": cafe_operation,
 		"market_refreshes": market_refreshes, "market_cats": market_cats, "events": events,
 		"adoptions": adoptions, "adoption_mail": adoption_mail,
+		"rescue_story": rescue_story,
 		"dispatch_history": dispatch_history, "dispatches": dispatches,
 		"furniture": furniture, "furniture_counts": furniture_counts, "tasks": tasks}
 	payload["treatment_slots"] = treatment_slots
@@ -1371,6 +1501,10 @@ func _save_now() -> void:
 	payload["competition_uses"] = competition_uses
 	payload["competition"] = competition
 	payload["competition_history"] = competition_history
+	payload["tap_income_date"] = tap_income_date
+	payload["tap_income_count"] = tap_income_count
+	payload["tap_income_last_at"] = tap_income_last_at
+	payload["tap_income_intro_count"] = tap_income_intro_count
 	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
 	if file:
 		file.store_string(JSON.stringify(payload))
@@ -1491,6 +1625,7 @@ func load_game() -> bool:
 	for event in data.get("events", []):
 		if event is Dictionary: events.append(event)
 	adoptions = data.adoptions if data.get("adoptions") is Dictionary else {}
+	rescue_story = data.rescue_story if data.get("rescue_story") is Dictionary else {}
 	adoption_mail.clear()
 	for mail in data.get("adoption_mail", []):
 		if mail is Dictionary and mail.has_all(["due", "family", "cat", "message", "glyph"]):
@@ -1542,4 +1677,9 @@ func load_game() -> bool:
 	Competition.ensure_day(self)
 	last_daily_reset = int(data.get("last_daily_reset", last_daily_reset))
 	last_weekly_reset = int(data.get("last_weekly_reset", last_weekly_reset))
+	tap_income_date = str(data.get("tap_income_date", Time.get_date_string_from_system()))
+	tap_income_count = clampi(int(data.get("tap_income_count", 0)), 0, TAP_INCOME_DAILY_LIMIT)
+	tap_income_last_at = float(data.get("tap_income_last_at", 0.0))
+	tap_income_intro_count = clampi(int(data.get("tap_income_intro_count", 0)), 0, 3)
+	_roll_tap_income_day()
 	return true

@@ -2,7 +2,10 @@ extends RefCounted
 ## Manager experience is independent of reputation, coins on hand and the
 ## two building levels. The store saves each action together with its credit.
 
-const THRESHOLDS := [0, 10, 20, 40, 65, 100, 150, 225, 330, 480]
+# Keep the first menu unlock moving during the opening session.  From Lv.8
+# onward the gaps grow gradually (60 / 90 / 120 XP) so the Lv.9 and Lv.10
+# feature unlocks feel like milestones without creating a sudden waiting wall.
+const THRESHOLDS := [0, 10, 20, 40, 65, 100, 150, 210, 300, 420]
 const EXTRA_STEP := 200
 const COINS_PER_XP := 20
 const HOUSE_XP := {"care": 15, "clean": 10, "clinic": 10, "decor": 20}

@@ -484,4 +484,3 @@ func _update_basket(ready_to_open: bool) -> void:
 		_basket = null
 		icon.rotation = 0.0
 		icon.texture = Flat.icon("breed")
-

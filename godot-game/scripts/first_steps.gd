@@ -18,15 +18,15 @@ static func house_step(room: String) -> Dictionary:
 		return {}
 	var done: Array = data.house_steps
 	if "care" not in done:
-		return goal("care", "care", "去猫舍看看大家" if room == "cafe" else "查看今日照护", "检查饱腹、心情和健康")
+		return goal("care", "care", "小葵：先认识这里的每一位家人" if room == "cafe" else "小葵：猫舍的第一天", "查看饱腹、心情和健康，照顾好它们")
 	if not _seen("health_item") and GameState.cats.any(func(cat): return int(cat.get("health", 100)) < 60 and not cat.get("sick", false)):
-		return _once("health_item", "health", "health", "准备营养护理包", "健康低于 60 还没生病时不能送治疗室，使用护理包可恢复健康")
+		return _once("health_item", "health", "health", "小葵：给它一份安心的护理", "健康低于 60 时使用护理包，别让小病拖成大病")
 	if "clean" not in done:
-		return goal("house", "house", "检查猫舍环境", "在管理里点「清洁房间」")
+		return goal("house", "house", "小葵：把小窝收拾得暖暖的", "在管理里清洁房间，猫咪才愿意安心休息")
 	if "clinic" not in done:
-		return goal("clinic", "clinic", "看看治疗室的床位", "没有病猫也可以检查")
+		return goal("clinic", "clinic", "小葵：这里是猫咪的休息站", "去治疗室看看床位，记住有需要时要及时送医")
 	if "decor" not in done and GameState.unlocked("decor"):
-		return goal("decor", "decor", "布置小猫的家", "试着移动猫砂盆，再保存布局")
+		return goal("decor", "decor", "小葵：给它们布置一个喜欢的角落", "移动猫砂盆并保存布局，让猫舍更像一个家")
 	return {}
 
 static func _building_upgrade_step() -> Dictionary:
@@ -70,7 +70,7 @@ static func next(room: String) -> Dictionary:
 	if not GameState.guide_active():
 		return {}
 	if GameState.birth_unread:
-		return goal("breed", "market", "去看看新来的小猫", "打开猫篮，看看它像谁")
+		return goal("breed", "market", "小葵：猫篮里传来细细的叫声", "打开猫篮，看看新来的小猫像谁")
 	var pair := []
 	var host := {}
 	for cat in GameState.cats:
@@ -81,11 +81,11 @@ static func next(room: String) -> Dictionary:
 		if not cat.at_cafe and GameState.cat_unavailable_reason(cat).is_empty():
 			pair.append(int(cat.id))
 	if not GameState.cafe_operation.get("is_open", true):
-		return goal("cafe", "cafe", "让猫咖开始营业", "去管理页开店，客人才会进来")
+		return goal("cafe", "cafe", "小葵：门口的风铃在等第一位客人", "去管理页开店，猫咖才会热闹起来")
 	if host.is_empty() and not pair.is_empty():
-		return goal("shift", "shift", "安排一只猫接待客人", "点空位，选一只猫咪上岗")
+		return goal("shift", "shift", "小葵：让最亲人的猫咪来迎客", "点空位，选一只猫咪上岗，听听客人的夸奖")
 	if data.birth > 0 and data.shift == 0 and GameState.cafe_slots.has(-1) and not pair.is_empty():
-		return goal("shift", "shift", "给猫咖找个新搭档", "点阵容空位，上岗可增加吸引力")
+		return goal("shift", "shift", "小葵：再找一位搭档吧", "点阵容空位上岗，让更多客人发现你的猫咪")
 	var house := house_step(room)
 	if not house.is_empty():
 		return house
@@ -96,10 +96,10 @@ static func next(room: String) -> Dictionary:
 	# first longer dispatch timer. This is only a guided visit and never spends
 	# coins or stock.
 	if data.birth > 0 and GameState.unlocked("shop") and not _seen("shop"):
-		return goal("shop", "food", "逛逛猫舍商店", "看看猫粮、玩具和加速道具，按需再购买")
+		return goal("shop", "food", "小葵：补给箱里藏着好多惊喜", "去商店看看猫粮、玩具和加速道具，按需购买")
 	if first_dispatch():
 		if GameState.cats.any(func(cat): return GameState.dispatch_unavailable_reason(cat, 0).is_empty()):
-			return goal("dispatch", "dispatch", "派猫咪去街区散步", "手选 1～3 只，在岗也能去")
+			return goal("dispatch", "dispatch", "小葵：街角有人想见见你的猫", "手选 1～3 只出发，在岗的猫咪也能参加")
 		if GameState.food_stock + GameState.premium_food > 0:
 			return goal("care", "bowl", "出发前先补充饱腹", "街区散步需要至少 5 点饱腹")
 		if GameState.coins >= GameState.FOOD_PRICE:
@@ -214,4 +214,4 @@ static func next(room: String) -> Dictionary:
 		return goal("income", "income", "收取营业收入", "每收 20 金币可得 1 经验")
 	if not GameState.breeding.is_empty():
 		return goal("breed", "moon", "查看小猫的出生进度", "离店也会继续繁育")
-	return goal("cats", "cats", "认识你的猫咪", "喂食、陪玩都能获得初次经验")
+	return goal("cats", "cats", "小葵：故事要从一声呼噜开始", "认识你的猫咪，喂食和陪玩都能获得经验")

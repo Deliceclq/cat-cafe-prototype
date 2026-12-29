@@ -214,7 +214,9 @@ func _build_header() -> void:
 	_plate(_profile, Rect2(240, 221, 240, 240), "ffefcd", 120)
 	var title := _text(_profile, "猫咪档案", Rect2(226, 96, 268, 76), 46)
 	title.add_theme_font_override("font", _display)
-	_sell_button = _button(_profile, "SellCat", Rect2(502, 154, 176, 68), _sell_current)
+	# Selling a cat is irreversible, so the profile button always opens a
+	# secondary confirmation sheet instead of removing it immediately.
+	_sell_button = _button(_profile, "SellCat", Rect2(502, 154, 176, 68), _ask_sell_current)
 	_plate(_sell_button, Rect2(0, 0, 176, 68), "f3c7b6", 24)
 	_sell_label = _text(_sell_button, "出售", Rect2(6, 0, 164, 68), 22, "7d3429")
 	_sell_label.name = "SaleTotal"
@@ -1027,13 +1029,47 @@ func _apply_bond(id: int, special: bool, tag: String) -> void:
 	refresh()
 	_tell(_specialty_text(tag) if special else "已培养「%s」  ·  吸引力 %s" % [tag, CafeEconomy.attraction_text(GameState.get_cat(id))])
 
-func _sell_current() -> void:
+func _ask_sell_current() -> void:
 	var cat := GameState.get_cat(_current)
 	if cat.is_empty():
 		return
-	var price := GameState.sell_cat(_current)
-	if price <= 0:
+	var reason := GameState.departure_reason(cat)
+	if not reason.is_empty():
 		_tell("%s，暂时不能出售" % GameState.departure_reason(cat))
+		return
+	var price := CafeEconomy.sell_price(cat)
+	_hide_tip()
+	_plate(_tip, Rect2(Vector2.ZERO, VIEW), "382d287c", 0)
+	_plate(_tip, Rect2(58, 346, 604, 588), UI.PAPER, 40)
+	_text(_tip, "确认出售猫咪？", Rect2(90, 384, 540, 58), 34)
+	var caption := "%s · %s" % [str(cat.name), str(cat.breed)]
+	_text(_tip, caption, Rect2(90, 448, 540, 42), 24, "28594b")
+	_text(_tip, "出售后将永久离开猫舍，无法撤销", Rect2(90, 510, 540, 42), 22, UI.MUTED)
+	_icon(_tip, "coin", 145, 590, 42)
+	_text(_tip, "获得 %d 金币" % price, Rect2(180, 563, 390, 54), 27, "236950")
+	var cancel := _button(_tip, "CancelSellCat", Rect2(90, 686, 250, 78), _hide_tip)
+	_plate(cancel, Rect2(0, 0, 250, 78), UI.SOFT, 39)
+	_text(cancel, "再想想", Rect2(0, 0, 250, 78), 26)
+	var confirm := _button(_tip, "ConfirmSellCat", Rect2(380, 686, 250, 78), _confirm_sell_current.bind(_current, price))
+	_plate(confirm, Rect2(0, 0, 250, 78), "f3c7b6", 39)
+	_text(confirm, "确认出售", Rect2(0, 0, 250, 78), 26, "7d3429")
+	_tip.show()
+
+func _confirm_sell_current(id: int, expected_price: int) -> void:
+	var cat := GameState.get_cat(id)
+	if cat.is_empty():
+		_hide_tip()
+		return
+	var reason := GameState.departure_reason(cat)
+	var price := CafeEconomy.sell_price(cat)
+	if not reason.is_empty() or price != expected_price:
+		_hide_tip()
+		_tell("%s，暂时不能出售" % (reason if not reason.is_empty() else "猫咪状态已变化"))
+		return
+	_hide_tip()
+	var paid := GameState.sell_cat(id)
+	if paid <= 0:
+		_tell("暂时不能出售这只猫")
 		return
 	var refund := CafeEconomy.upgrade_refund(cat)
 	_current = -1 if GameState.cats.is_empty() else int(GameState.cats[0].id)
