@@ -91,6 +91,37 @@ def portrait_layers(sheet, slot):
     return portrait
 
 
+def stage_lift_art(project):
+    """Place each coat's lift parts in the spare slots of its own mobile sheet."""
+    from PIL import Image
+    ui = project / "assets/ui"
+    source = ui / "cat_roster/lift.png"
+    with Image.open(source) as art:
+        if art.mode != "RGBA" or art.size != (1600, 2304):
+            raise ValueError("Rebuild the lift artwork with scripts/art/cat-lift.cjs")
+
+        def tile(index):
+            x, y = index % 10 * 160, index // 10 * 144
+            return art.crop((x, y, x + 160, y + 144))
+
+        hand, tint = tile(150), tile(151)
+        for key, filename in MOTION.items():
+            target = ui / filename
+            with Image.open(target) as image:
+                if image.size != POSE_SIZE or image.mode != "RGBA":
+                    raise ValueError(f"{target.name}: unexpected room animation format")
+                # Slots 0-63 belong to existing poses; never overwrite a new frame.
+                if any(image.crop((1440, y, 1760, y + 144)).getbbox() for y in (720, 1584)):
+                    raise ValueError(f"{target.name}: lift slots already in use")
+                image.paste(tile(int(key[1:])), (1440, 720))
+                image.paste(hand, (1600, 720))
+                image.paste(tint, (1440, 1584))
+                image.save(target, compress_level=1)
+    # Only the scratch project is changed. The desktop game uses the full atlas.
+    source.unlink()
+    source.with_suffix(".png.import").unlink()
+
+
 def stage_previews(project, site):
     # Keep all thumbnails in the scratch project. Only the three starting
     # portraits also ship in full size for an immediate first roster.
@@ -319,6 +350,8 @@ def build(godot, site, game, archive=None, mobile_login=False, mobile_art=False)
         shutil.copytree(ROOT, project, ignore=shutil.ignore_patterns(".godot", "*.tmp"))
         if mobile_art or mobile_login:
             mobile_login_art(project, godot, tmp)
+        if mobile_art:
+            stage_lift_art(project)
         previews = stage_previews(project, site) if mobile_art else {}
         configure_export(project)
         cmd = [godot, "--headless", "--path", str(project)]

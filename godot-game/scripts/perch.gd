@@ -32,6 +32,19 @@ static func _free(point: Vector2, cat: Dictionary, cats: Array, guests: Dictiona
 			return false
 	return true
 
+static func under_pointer(point: Vector2, items: Array) -> Dictionary:
+	# Respect draw order even when a non-interactive object covers a perch.
+	var front := {}
+	for item in items:
+		var rect: Rect2 = item.rect
+		if not rect.has_point(point) or (not front.is_empty() and item.footprint.end.y < front.footprint.end.y):
+			continue
+		var mask: BitMap = item.surface.mask
+		var pixel := Vector2i((point - rect.position) / rect.size * Vector2(mask.get_size()))
+		if mask.get_bitv(pixel):
+			front = item
+	return front
+
 static func choose(cat: Dictionary, items: Array, nav, cats: Array, guests: Dictionary) -> Dictionary:
 	var result := {}
 	var best := INF
@@ -95,6 +108,12 @@ static func _jump(cat: Dictionary, target: Vector2, stage: String) -> void:
 static func ascend(cat: Dictionary) -> void:
 	_jump(cat, cat.perch.get("step", cat.perch.top), "up")
 
+static func land(cat: Dictionary) -> void:
+	cat.perch.stage = "rest"
+	cat.perch.elapsed = 0.0
+	cat.action = "stand"
+	cat.phase = Cat.STAND_TIME
+
 static func _rest(cat: Dictionary, dt: float) -> void:
 	var p: Dictionary = cat.perch
 	p.elapsed += dt
@@ -156,8 +175,5 @@ static func advance(cat: Dictionary, dt: float, interrupt: bool) -> bool:
 	elif p.end != p.top:
 		_jump(cat, p.top, "up")
 	else:
-		p.stage = "rest"
-		p.elapsed = 0.0
-		cat.action = "stand"
-		cat.phase = Cat.STAND_TIME
+		land(cat)
 	return true

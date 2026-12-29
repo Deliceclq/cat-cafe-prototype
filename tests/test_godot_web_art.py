@@ -85,6 +85,33 @@ class WebArtTest(unittest.TestCase):
                         self.assertEqual(local.size, full.size)
                         self.assertEqual(local.tobytes(), full.tobytes())
 
+    def test_lift_parts_use_spare_motion_slots(self):
+        ui = self.project / "assets/ui"
+        lift = ui / "cat_roster/lift.png"
+        page = ui / web.MOTION["m149"]
+        page.parent.mkdir(parents=True)
+        parts = Image.new("RGBA", (1600, 2304))
+        colors = [(17, 34, 60, 255), (16, 140, 99, 255), (31, 84, 72, 144)]
+        for i, color in enumerate(colors, 149):
+            parts.putpixel((i % 10 * 160, i // 10 * 144), color)
+        parts.save(lift)
+        lift.with_suffix(".png.import").touch()
+        sheet = Image.new("RGBA", web.POSE_SIZE)
+        sheet.putpixel((1439, 863), colors[1])
+        sheet.putpixel((1440, 720), colors[2])
+        sheet.save(page)
+        with patch.object(web, "MOTION", {"m149": web.MOTION["m149"]}):
+            with self.assertRaisesRegex(ValueError, "already in use"):
+                web.stage_lift_art(self.project)
+            sheet.putpixel((1440, 720), (0, 0, 0, 0))
+            sheet.save(page)
+            web.stage_lift_art(self.project)
+        self.assertFalse(lift.exists())
+        with Image.open(page) as result:
+            self.assertEqual(result.getpixel((1439, 863)), colors[1])
+            for pos, color in zip([(1440, 720), (1600, 720), (1440, 1584)], colors):
+                self.assertEqual(result.getpixel(pos), color)
+
     def test_only_full_size_lossless_motion_is_copied_verbatim(self):
         texture = self.project / "pose.ctex"
         sheet = web.MOTION["m149"]

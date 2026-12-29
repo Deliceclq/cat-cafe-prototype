@@ -830,9 +830,9 @@ func _art_scene_input(event: InputEvent) -> void:
 	# to viewport space before comparing two successive touch events.
 	if event is InputEventScreenTouch:
 		if event.pressed:
-			if room_cats.press_cat(event.position):
+			if _pointers.is_empty() and _cat_pointer < 0 and room_cats.press_cat(event.position):
 				_cat_pointer = event.index
-			else:
+			elif _cat_pointer < 0:
 				_pointers[event.index] = art_scene.get_global_transform() * event.position
 		else:
 			if _cat_pointer == event.index:
@@ -851,9 +851,7 @@ func _art_scene_input(event: InputEvent) -> void:
 		elif _pointers.size() == 1:
 			_pan(point - previous)
 	elif event is InputEventScreenDrag and _cat_pointer == event.index:
-		room_cats.hold_cat(.05)
-		if room_cats.is_cat_dragging():
-			room_cats.drag_cat(event.position)
+		room_cats.drag_cat(event.position)
 	elif event is InputEventMouse and event.device != InputEvent.DEVICE_ID_EMULATION and _pointers.is_empty():
 		if event is InputEventMouseButton:
 			if event.button_index == MOUSE_BUTTON_LEFT:
@@ -869,9 +867,7 @@ func _art_scene_input(event: InputEvent) -> void:
 				_zoom_at(art_zoom + (.08 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -.08), event.global_position)
 		elif event is InputEventMouseMotion:
 			if _cat_mouse:
-				room_cats.hold_cat(.05)
-				if room_cats.is_cat_dragging():
-					room_cats.drag_cat(event.position)
+				room_cats.drag_cat(event.position)
 			elif _panning:
 				_pan(event.relative * art_zoom)
 

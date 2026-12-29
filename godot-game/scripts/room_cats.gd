@@ -4,6 +4,7 @@ extends Control
 const Roster = preload("res://scripts/cat_roster.gd")
 const Flat = preload("res://scripts/flat_ui.gd")
 const Cat = preload("res://scripts/cat_sprite.gd")
+const Lift = preload("res://scripts/cat_lift.gd")
 const Guest = preload("res://scripts/guest_sprite.gd")
 const Customer = preload("res://scripts/cafe_customer.gd")
 const Paths = preload("res://scripts/room_paths.gd")
@@ -42,7 +43,13 @@ var _press_cat_id := -1
 var _drag_cat_id := -1
 var _drag_offset := Vector2.ZERO
 var _drag_target := Vector2.ZERO
+var _press_point := Vector2.ZERO
+var _drag_point := Vector2.ZERO
+var _hover_perch := {}
 var _hold_time := 0.0
+var _lift: Lift
+var _lift_height := 0.0
+var _lowering := false
 const HOLD_SECONDS := 0.34
 const DRAG_SPEED := 1320.0
 
@@ -53,6 +60,7 @@ func _ready() -> void:
 	_rng.randomize()
 	visibility_changed.connect(func():
 		if not is_visible_in_tree():
+			_cancel_cat_drag()
 			_coins.clear()
 			_door_open = 0.0
 			_guests.clear()
@@ -128,26 +136,41 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 		cat.unwell = bool(data.sick)
 		_visible_cats.append(cat)
 	_sync_motion()
+	if _press_cat_id >= 0 or _drag_cat_id >= 0:
+		var selected := _actor(maxi(_press_cat_id, _drag_cat_id))
+		if selected.is_empty() or selected.unwell or selected.waiting:
+			_cancel_cat_drag()
 	queue_redraw()
 
 func cat_at(point: Vector2) -> Dictionary:
 	var best := {}
-	var distance := 78.0
+	var distance := INF
 	for cat in _visible_cats:
-		if cat.waiting or cat.unwell:
+		if cat.waiting or cat.unwell or not cat.route.is_empty() or not cat.perch.is_empty():
 			continue
-		var d := point.distance_to(cat.pos)
-		if d < distance:
+		# Positions are at the feet. Include the visible head, but not the
+		# patch of empty floor in front of a sleeping cat.
+		var scale_at := _zoom_at(cat.pos)
+		var height := (60.0 if cat.action == "doze" else 118.0) * scale_at
+		var delta: Vector2 = point - cat.pos + Vector2.DOWN * height * .45
+		var d := (delta / Vector2(84 * scale_at, height * .73)).length_squared()
+		if d <= 1.0 and d < distance:
 			distance = d
 			best = cat
 	return best
 
 func press_cat(point: Vector2) -> bool:
+	if not is_visible_in_tree() or _press_cat_id >= 0 or is_cat_dragging():
+		return false
+	if _lowering:
+		_cancel_cat_drag()
 	var cat := cat_at(point)
-	if cat.is_empty() or not cat.route.is_empty() or not cat.perch.is_empty():
+	if cat.is_empty():
 		return false
 	_press_cat_id = int(cat.id)
 	_drag_offset = point - cat.pos
+	_press_point = point
+	_drag_point = point
 	_drag_target = cat.pos
 	_hold_time = 0.0
 	return true
@@ -159,7 +182,7 @@ func hold_cat(delta: float) -> void:
 	if _hold_time < HOLD_SECONDS:
 		return
 	var cat := _actor(_press_cat_id)
-	if cat.is_empty():
+	if cat.is_empty() or cat.waiting or cat.unwell or not cat.route.is_empty() or not cat.perch.is_empty():
 		_cancel_cat_drag()
 		return
 	_drag_cat_id = _press_cat_id
@@ -170,10 +193,27 @@ func hold_cat(delta: float) -> void:
 	cat.action = "grab"
 	cat.phase = 0.0
 	cat.pause = 0.0
+	_lift = Lift.new(_motion_sheets[cat.coat], cat.coat, cat.rare)
 	queue_redraw()
 
+func _update_drop(cat: Dictionary) -> void:
+	# Test the pointer before navigation pushes it out of a solid footprint.
+	# The floor target remains available if the perch is taken or we cancel.
+	_hover_perch = {}
+	# Holding still should not pick a table behind the cat's head.
+	if _drag_point.distance_squared_to(_press_point) > 4.0 * 4.0 and _can_perch(cat):
+		var item := Perch.under_pointer(_drag_point, _items)
+		if not item.is_empty():
+			_hover_perch = Perch.choose(cat, [item], _nav, _visible_cats, _guests)
+	cat.goal = _hover_perch.get("top", _drag_target)
+
 func drag_cat(point: Vector2) -> bool:
-	if _drag_cat_id < 0:
+	# Remember motion during the press without advancing the hold timer.
+	_drag_point = point
+	if _press_cat_id >= 0:
+		_drag_target = _nav.nearest(point - _drag_offset)
+		return false
+	if not is_cat_dragging():
 		return false
 	var cat := _actor(_drag_cat_id)
 	if cat.is_empty():
@@ -183,35 +223,29 @@ func drag_cat(point: Vector2) -> bool:
 	# advance(), giving the player a visible hand-held follow instead of a
 	# teleport on every touch/mouse event.
 	_drag_target = _nav.nearest(point - _drag_offset)
-	cat.goal = _drag_target
-	cat.action = "grab"
+	_update_drop(cat)
 	queue_redraw()
 	return true
 
 func release_cat(point: Vector2 = Vector2.ZERO) -> bool:
-	var was_dragging := _drag_cat_id >= 0
-	if was_dragging:
-		drag_cat(point)
-		var cat := _actor(_drag_cat_id)
-		if not cat.is_empty():
-			# Finish at the latest valid pointer destination, then let the normal
-			# standing transition settle the cat at that exact floor position.
-			cat.pos = _drag_target
-			cat.goal = cat.pos
-			cat.action = "stand"
-			cat.phase = 0.0
-			cat.resting = "sit"
-			cat.pose_left = _rng.randf_range(2.0, 3.5)
-			cat.pause = _rng.randf_range(28.0, 52.0)
-	_cancel_cat_drag()
-	queue_redraw()
-	return was_dragging
+	if not is_cat_dragging():
+		if is_cat_pressing():
+			_cancel_cat_drag()
+		return false
+	if not drag_cat(point):
+		return false
+	if not _hover_perch.is_empty():
+		# Reserve this exact instance through the descent, not while hovering.
+		_reserve_perch(_actor(_drag_cat_id), _hover_perch)
+		_hover_perch = {}
+	_lowering = true
+	return true
 
 func cancel_cat_press() -> void:
 	_cancel_cat_drag()
 
 func is_cat_dragging() -> bool:
-	return _drag_cat_id >= 0
+	return _drag_cat_id >= 0 and not _lowering
 
 func is_cat_pressing() -> bool:
 	return _press_cat_id >= 0
@@ -223,19 +257,52 @@ func _actor(id: int) -> Dictionary:
 	return {}
 
 func _cancel_cat_drag() -> void:
+	if _drag_cat_id >= 0:
+		var cat := _actor(_drag_cat_id)
+		if not cat.is_empty():
+			cat.perch = {}
+			cat.pos = _drag_target if _lowering else _nav.nearest(cat.pos)
+			_stop(cat)
+			cat.action = "standing"
+			cat.phase = 0.0
+			cat.resting = "standing"
+			cat.pose_left = _rng.randf_range(2.0, 3.5)
+			cat.pause = _rng.randf_range(28.0, 52.0)
+	_clear_drag()
+
+func _clear_drag() -> void:
+	_hover_perch = {}
 	_press_cat_id = -1
 	_drag_cat_id = -1
+	_lowering = false
+	_lift = null
+	_lift_height = 0.0
 	_hold_time = 0.0
 	_drag_offset = Vector2.ZERO
 	_drag_target = Vector2.ZERO
+	_drag_point = Vector2.ZERO
+	_press_point = Vector2.ZERO
+	queue_redraw()
 
 func _advance_drag(cat: Dictionary, dt: float) -> void:
-	var distance: float = cat.pos.distance_to(_drag_target)
-	if distance > 0.1:
-		cat.pos = cat.pos.move_toward(_drag_target, minf(distance, DRAG_SPEED * dt))
-	cat.goal = _drag_target
-	cat.action = "grab"
+	if not _lowering:
+		# A guest may call the cat or another cat may claim the furniture
+		# without any new pointer event.
+		_update_drop(cat)
+	cat.pos = cat.pos.move_toward(cat.goal, DRAG_SPEED * dt)
 	cat.phase = fposmod(cat.phase + dt, 1.0)
+	if not _lowering:
+		_lift_height = move_toward(_lift_height, 1.0, dt / Lift.RISE_TIME)
+		return
+	if cat.pos != cat.goal:
+		return
+	_lift_height = move_toward(_lift_height, 0.0, dt / Lift.DROP_TIME)
+	if _lift_height == 0.0:
+		if cat.perch.is_empty():
+			_cancel_cat_drag()
+		else:
+			Perch.land(cat)
+			_clear_drag()
 
 # Actors with the same breed and quality share a single texture. Keep only
 # visible pages in memory, including when a cat is sold or transferred.
@@ -450,17 +517,23 @@ func _busy_floor() -> bool:
 			moving += 1
 	return moving >= (2 if _visible_cats.size() >= 6 else 1)
 
-func _try_perch(cat: Dictionary) -> bool:
+func _can_perch(cat: Dictionary) -> bool:
 	if cat.unwell or cat.partner >= 0 or not cat.perch.is_empty() or not cat.route.is_empty():
 		return false
-	if _room == "cafe" and service.cat_actors.get(cat.id, {}).get("customer_id", -1) >= 0:
+	return _room != "cafe" or service.cat_actors.get(cat.id, {}).get("customer_id", -1) < 0
+
+func _reserve_perch(cat: Dictionary, choice: Dictionary) -> void:
+	var stay: Vector2 = Perch.STAYS[choice.kind]
+	choice.stay = _rng.randf_range(stay.x, stay.y)
+	cat.perch = choice
+
+func _try_perch(cat: Dictionary) -> bool:
+	if not _can_perch(cat):
 		return false
 	var choice := Perch.choose(cat, _items, _nav, _visible_cats, _guests)
 	if choice.is_empty():
 		return false
-	var stay: Vector2 = Perch.STAYS[choice.kind]
-	choice.stay = _rng.randf_range(stay.x, stay.y)
-	cat.perch = choice
+	_reserve_perch(cat, choice)
 	_target(cat, choice.launch, "perch:" + str(choice.key))
 	return true
 
@@ -686,7 +759,7 @@ func _visit(cat: Dictionary, dt: float) -> bool:
 		# A previous host may still be napping at this seat. Only the
 		# displaced cat needs to move, and only when another host arrives.
 		for other in _visible_cats:
-			if other.id == cat.id or other.partner >= 0 or other.unwell or not other.perch.is_empty():
+			if other.id in [cat.id, _drag_cat_id, _press_cat_id] or other.partner >= 0 or other.unwell or not other.perch.is_empty():
 				continue
 			if other.goal.distance_squared_to(cat.goal) < 100 * 100:
 				other.turn += 1
@@ -715,6 +788,8 @@ func advance(dt: float) -> void:
 	if _room == "cafe":
 		_sync_guests(dt)
 	for cat in _visible_cats:
+		if int(cat.id) == _press_cat_id:
+			continue
 		if int(cat.id) == _drag_cat_id:
 			_advance_drag(cat, dt)
 			continue
@@ -748,6 +823,11 @@ func _draw() -> void:
 			continue
 		queue.append({"depth": guest.pos.y + 1.0, "object": guest})
 	for cat in _visible_cats:
+		if int(cat.id) == _drag_cat_id:
+			# Only the shadow stays on the floor. Draw the hand and all
+			# suspended parts together above guests and furniture.
+			_shadow(cat.pos, (53 - 12 * _lift_height) * _zoom_at(cat.pos), 1.0 - .4 * _lift_height)
+			continue
 		# Height above the floor must not put the cat behind its support.
 		var depth: float = cat.pos.y
 		if not cat.perch.is_empty() and cat.perch.stage != "approach":
@@ -757,6 +837,8 @@ func _draw() -> void:
 	for entry in queue:
 		var obj: Dictionary = entry.object
 		if obj.has("texture"):
+			if obj.key == _hover_perch.get("key", ""):
+				_highlight_furniture(obj)
 			draw_texture_rect(obj.texture, obj.rect, false)
 			continue
 		var pos: Vector2 = obj.pos
@@ -806,9 +888,18 @@ func _draw() -> void:
 	if _drag_cat_id >= 0:
 		var held := _actor(_drag_cat_id)
 		if not held.is_empty():
-			_draw_grabbing_hand(held.pos, _zoom_at(held.pos))
+			_lift.paint(self, held, _motion_sheets[held.coat], _zoom_at(held.pos), smoothstep(0, 1, _lift_height))
 
 var _regular_badge := Flat.box("fff7e9f0", 19, "f6c5a3", 2)
+
+func _highlight_furniture(item: Dictionary) -> void:
+	draw_set_transform(item.rect.position)
+	var glow := 13.0 + 4.0 * sin(_time * 5.0)
+	for edge: PackedVector2Array in item.surface.edges:
+		draw_polyline(edge, Color("60efb371"), glow, true)
+		draw_polyline(edge, Color("20936f"), 6.0, true)
+		draw_colored_polygon(edge, Color("efffd1"))
+	draw_set_transform(Vector2.ZERO)
 
 func _shadow(pos: Vector2, radius: float, opacity := 1.0) -> void:
 	draw_set_transform(pos - Vector2(0, 5), 0.0, Vector2(1,.23))
@@ -816,27 +907,4 @@ func _shadow(pos: Vector2, radius: float, opacity := 1.0) -> void:
 	color.a *= opacity
 	for i in 4:
 		draw_circle(Vector2.ZERO, radius - i * 5, color, true, -1, true)
-	draw_set_transform(Vector2.ZERO)
-
-## A small human hand is drawn directly so it reads as the player's hand,
-## rather than the paw icon used by the care buttons. It stays above the cat
-## while the cat follows the drag target with a short, smooth lag.
-func _draw_grabbing_hand(cat_pos: Vector2, zoom: float) -> void:
-	var scale := clampf(zoom * 1.08, .82, 1.18)
-	var palm := cat_pos + Vector2(36, -169 * zoom)
-	var skin := Color("f3b18f")
-	var highlight := Color("ffd2ae")
-	var outline := Color("74463f")
-	# Wrist and palm.
-	draw_set_transform(palm, 0.0, Vector2.ONE * scale)
-	draw_rect(Rect2(-10, -2, 24, 35), skin, true)
-	draw_circle(Vector2(2, 4), 18, skin, true, -1, true)
-	# Four curled fingers around the cat's scruff.
-	for i in 4:
-		var x := -17.0 + i * 10.0
-		draw_line(Vector2(x, -7), Vector2(x + 2, -25), outline, 8.0, true)
-		draw_line(Vector2(x, -8), Vector2(x + 2, -25), highlight, 5.0, true)
-	# Thumb crossing the front makes the grip legible at phone scale.
-	draw_line(Vector2(-11, 11), Vector2(14, 4), outline, 10.0, true)
-	draw_line(Vector2(-11, 11), Vector2(14, 4), skin, 7.0, true)
 	draw_set_transform(Vector2.ZERO)

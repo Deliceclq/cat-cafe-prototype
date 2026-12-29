@@ -35,6 +35,7 @@ var _saved: Dictionary = {}
 var _draft: Dictionary = {}
 var _textures: Dictionary = {}
 var _masks: Dictionary = {}
+var _surfaces: Dictionary = {}
 var _bounds: Dictionary = {}
 var _upgrading := {}
 var _editing := false
@@ -116,6 +117,19 @@ func _update_mask(key: String) -> void:
 	var bounds := Rect2(pixels.get_used_rect())
 	var ratio := float(WIDTH[key]) * FURNITURE_SCALE / pixels.get_width()
 	_bounds[key] = Rect2(bounds.position * ratio, bounds.size * ratio)
+	# A drop must hit the furniture itself, excluding its translucent floor
+	# shadow. Keep the same shared object when the Web texture gains detail.
+	var surface: Dictionary = _surfaces.get_or_add(key, {})
+	var solid := BitMap.new()
+	solid.create_from_image_alpha(pixels, .5)
+	surface.mask = solid
+	surface.edges = []
+	var local := Transform2D.IDENTITY.scaled(Vector2.ONE * ratio)
+	for edge: PackedVector2Array in solid.opaque_to_polygons(Rect2i(Vector2i.ZERO, pixels.get_size()), .8 / ratio):
+		# Round the rim outside corners and table legs before stroking it.
+		for rim in Geometry2D.offset_polygon(local * edge, 5.0, Geometry2D.JOIN_ROUND):
+			rim.append(rim[0])
+			surface.edges.append(rim)
 
 func _upgrade_furniture(key: String, url: String) -> void:
 	_upgrading[key] = true
@@ -247,7 +261,7 @@ func furnishings() -> Array[Dictionary]:
 		if _textures.has(kind):
 			var cell := Vector2i(_saved[key][0], _saved[key][1])
 			items.append({"key": key, "kind": kind, "texture": _textures[kind], "rect": _sprite_rect(key, cell),
-				"footprint": _feet(key, cell)})
+				"footprint": _feet(key, cell), "surface": _surfaces[kind]})
 	return items
 
 func _cell(key: String) -> Vector2i:

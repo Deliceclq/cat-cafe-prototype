@@ -3,6 +3,7 @@ extends RefCounted
 ## Called last by the isolated HUD acceptance scene, with both clocks paused.
 
 const DT := 1.0 / 30.0
+const Perch = preload("res://scripts/perch.gd")
 const POSES := {"coffee_table": "groom", "cat_tree": "look", "window": "look", "bed": "doze"}
 
 static func run(main, check: Callable) -> void:
@@ -38,8 +39,107 @@ static func run(main, check: Callable) -> void:
 	_reach(main, check, Vector2(128, 147))
 	main.switch_scene("cafe")
 	_reach(main, check, Vector2(104, 111))
+	_drag_targets(main, check)
 	check.call(service.clock == clock and GameState.cafe_pending == pending,
 		"Perching never advances the cafe clock or pays for a visit")
+
+static func _drag_targets(main, check: Callable) -> void:
+	var view = main.room_cats
+	var service = main.cafe_service
+	GameState.furniture_counts.plant = 1
+	GameState.furniture_counts.litter_box = 1
+	GameState.room_layouts.house = {"cat_tree": [8, 6], "bed": [12, 5], "litter_box": [5, 2]}
+	GameState.room_layouts.cafe = {"coffee_table": [8, 6], "window": [11, 5], "coffee_table#2": [14, 7], "plant": [16, 4]}
+	var saved := GameState.room_layouts.duplicate(true)
+	for room in ["house", "cafe"]:
+		main.switch_scene(room)
+		var cat: Dictionary = view._visible_cats[0]
+		var other: Dictionary = view._visible_cats[1] if room == "house" else {}
+		if not other.is_empty():
+			other.pause = 120
+			other.pos = Vector2(1730, 850)
+			view._stop(other)
+		var decoration: Dictionary = view._items.back()
+		for item in view._items:
+			if not POSES.has(item.kind):
+				continue
+			cat.pos = Vector2(1120, 996)
+			view._stop(cat)
+			var start: Vector2 = cat.pos - Vector2(0, 38)
+			var point: Vector2 = item.rect.get_center()
+			var mat: Vector2 = item.rect.position + item.rect.size * Perch.MATS[item.kind] / 256.0
+			if not check.call(view.press_cat(start), "Start dragging towards " + item.key):
+				return
+			view.drag_cat(point)
+			check.call(view._hover_perch.is_empty(), "No highlight before the hold delay")
+			view.advance(.4)
+			main.editor._update_mask(item.kind)
+			view.refresh(room, main.editor.furnishings())
+			check.call(view._hover_perch.get("key") == item.key and cat.goal == mat and cat.perch.is_empty()
+				and not item.surface.edges.is_empty(), "Preview one unreserved instance through a texture refresh: " + item.key)
+			view.drag_cat(item.rect.position + Vector2.ONE)
+			check.call(view._hover_perch.is_empty(), "Ignore transparent margins on " + item.key)
+			view.drag_cat(decoration.rect.get_center())
+			check.call(view._hover_perch.is_empty(), "No perch on " + decoration.kind)
+			view.drag_cat(point)
+			if room == "house":
+				other.perch = view._hover_perch.duplicate()
+				other.perch.merge({"stage": "rest", "elapsed": 0.0, "stay": 15.0}, true)
+				view.advance(DT)
+				check.call(view._hover_perch.is_empty(), "An occupied perch stops glowing under a still pointer")
+				other.perch = {}
+			else:
+				service.cat_actors[cat.id].customer_id = 88
+				view.advance(DT)
+				check.call(view._hover_perch.is_empty(), "A new guest assignment disables the drop")
+				service.cat_actors[cat.id].customer_id = -1
+			view.advance(DT)
+			check.call(view._hover_perch.get("key") == item.key, "An available target lights up again")
+			view.release_cat(point)
+			check.call(view._hover_perch.is_empty() and cat.perch.get("key") == item.key,
+				"Release clears the outline and reserves the indicated instance")
+			var interacting := false
+			for step in 90:
+				view.advance(DT)
+				interacting = interacting or cat.action == POSES[item.kind]
+			if not check.call(interacting and cat.perch.get("stage") == "rest" and cat.pos == mat,
+					"Settle on the actual mat and use the normal interaction on " + item.key):
+				return
+			cat.perch.leave = true
+			for step in 50:
+				view.advance(DT)
+			check.call(cat.perch.is_empty() and view._nav.clear_at(cat.pos), "Jump back to clear floor from " + item.key)
+		if room == "house":
+			# One blocked landing still leaves the other side available.
+			var tree: Dictionary = view._items[0]
+			var feet: Rect2 = tree.footprint
+			var center: Vector2 = tree.rect.get_center()
+			var landing := Vector2(feet.get_center().x, feet.end.y + 38)
+			var side := Vector2.RIGHT * (feet.size.x * .42 + 14)
+			view.press_cat(cat.pos)
+			view.advance(.4)
+			view.drag_cat(center)
+			check.call(view._hover_perch.get("key") == tree.key, "The tree is available before another cat arrives")
+			other.goal = landing - side
+			view.drag_cat(center)
+			check.call(view._hover_perch.get("launch") == landing + side, "Use the remaining clear side of the tree")
+			other.goal = other.pos
+			other.perch = {"key": tree.key}
+			view.release_cat(center)
+			other.perch = {}
+			view.advance(1.0)
+			check.call(view._hover_perch.is_empty() and cat.perch.is_empty() and view._nav.clear_at(cat.pos),
+				"Recheck occupancy at release and land on the floor if the target was taken")
+			cat.pos = Vector2(1110, 970)
+			view._stop(cat)
+			view.press_cat(cat.pos)
+			view.advance(.4)
+			view.drag_cat(center)
+			check.call(view._hover_perch.get("key") == tree.key, "A new drag can highlight the freed tree")
+			view.cancel_cat_press()
+			check.call(view._hover_perch.is_empty() and cat.perch.is_empty() and not view.is_cat_dragging(),
+				"Cancelling a drag removes the highlight without reserving the furniture")
+	check.call(GameState.room_layouts == saved, "Dropping a cat never moves the saved furniture")
 
 # Run the same update path as the game. Refresh saved placements once a
 # second to catch a jump restarted or silently cancelled by a HUD refresh.

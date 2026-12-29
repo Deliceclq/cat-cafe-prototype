@@ -419,6 +419,7 @@ python scripts/art/sumi/idle.py --jobs 8
 - 在 [cat_roster](assets/ui/cat_roster/) 中一并更新 `profiles/`、`poses/`、`idle/`、`placement.gd` 和 Godot 生成的导入元数据。立绘每格 384×384，按阶分 10 页，每行对应一个品种，从左到右按品质递增。编号从 0 开始，等于品种下标 × 5 + 品质数值 − 1。更改品种顺序时同步更新生成器和验收。
 - [站姿生成器](../scripts/art/sumi/idle.py)以原立绘作为第 0 帧，另外生成 7 帧动作和 1 帧闭眼变体，按 4 列 2 行放入 1536×1792 图集。生成时检查脚掌位置并写入 `idle/eyes.gd` 的眼部坐标。房间与立绘使用[相同的帧序](scripts/standing_cycle.gd)，每帧 125 毫秒，每四轮将其中一轮的第 0 帧替换为闭眼变体。
 - 房间动作按外观编号分为 150 页，每页 1760×1936。原有动作占第 0～54 格，站姿占第 55～62 格，闭眼占第 63 格。限定色遮罩和两个方向的异瞳分别从 y=864 和 y=1728 开始。闭眼时不叠加虹膜。老版 Blender 研究文件及 `render.py`、`pack.py`、`variants.py` 只对应历史图集。
+- 更新猫咪毛色后，在仓库根目录用 Node.js 和 `sharp` 执行 `node scripts/art/cat-lift.cjs`，从各页站姿取色并重建 `assets/ui/cat_roster/lift.png`。移动版导出时将对应外观的身体部件、手和限定色遮罩放入动作页的第 64、65 格及第 64 格的遮罩位置，按原有流程随动作页下载。
 - 用 `python tests/test_godot_web_art.py` 复查发布清单和按需资源。移动端实际发布使用上方 `--mobile-art` 命令。
 
 ## 店里没有猫和客人时
@@ -475,6 +476,8 @@ python scripts/art/sumi/idle.py --jobs 8
 - [perch.gd](scripts/perch.gd) 按家具实例预留起跳点和休息位置。各款家具沿用原占地，桌垫、猫窝、窗台与爬架的落点来自 [家具绘图脚本](../scripts/art/room-furniture.cjs) 的 256 单位画布。爬架左侧有空地时，猫会先跳到侧踏板。没有合适的起跳空间时，猫继续散步。接待期间不抢占家具，生病的猫留在地面休息。编辑时隐藏猫咪，保存变更后重新规划路线。动作不影响收入和存档。[查看上桌、爬架与猫窝实录](../outputs/godot-furniture-cats.gif)
 - [room_cats.gd](scripts/room_cats.gd) 按当前房间的猫咪外观加载动作图集。相同品种和品质共用一张，离场后释放解码纹理。网页版在内存中最多保留 4 MiB 的压缩动作图，返回时优先复用。此缓存按需填充，不计入启动包。
 - [cat_sprite.gd](scripts/cat_sprite.gd) 播放日常动作、行走、伸展、张望、追尾巴、跳跃、起身和站姿。落座时倒序播放起身动作。每行 11 格，每格 160×144 像素，脚底锚点为 (80, 125)，按移动距离推进步态。[guest_sprite.gd](scripts/guest_sprite.gd) 读取 4 类客人的图集，来源为 [cafe-guests.cjs](../scripts/art/cafe-guests.cjs)。
+- 在猫咖或猫舍按住地面上静止、健康的猫咪 0.34 秒即可提起。[cat_lift.gd](scripts/cat_lift.gd) 保留猫咪睁眼时的面纹和瞳色，固定手与后颈的接触点，单独摆动尾巴和四爪。[拖动实录](../outputs/cat-lift-drag.gif)
+- 拖到可用的咖啡桌、窗台、猫爬架或猫窝上，家具会亮起薄荷绿描边。松手后猫咪落在垫子上，开始梳毛、张望或休息。家具已被占用、没有安全的跳下位置，或猫咪需要接待客人时，描边会消失。松手时没有高亮，猫咪就落在附近的空地上。[查看家具高亮和放置实录](../outputs/cat-furniture-hover.gif)
 - [room_editor.gd](scripts/room_editor.gd) 负责两套独立布局。进入「家具布局 → 开始装饰」后猫咪暂时隐藏。选取已拥有的家具，拖动查看绿色可放区域或红色冲突区域。保存布局才会写入存档，取消可撤销预览。家具加成仍按已拥有的等级计算，收起家具不扣除加成。
 
 [图标、底栏和界面插画](../outputs/godot-main-icons.zip)由 [flat-hud.cjs](../scripts/art/flat-hud.cjs) 和 [window-art.cjs](../scripts/art/window-art.cjs) 生成。修改后用第一条命令同步刷新图集和区域表。第二条命令将可编辑 SVG 与独立透明 PNG 导出到指定目录。部分 PNG 带有程序生成的奶白描边。

@@ -22,11 +22,6 @@ const STRETCH := [0, 23, 24, 25, 26, 27, 27, 27, 27, 26, 25, 24, 23, 0]
 const LOOK := [0, 28, 29, 29, 29, 28, 0, 30, 31, 31, 30, 0]
 const STAND_TIME := .35
 const TURN_TIME := STAND_TIME / STAND_FRAMES
-## The grab pose uses eight beats so the lifted cat keeps kicking its paws
-## while the player's hand follows it.  The source sheet has six distinct
-## lifted poses, so the last two beats ease back through the middle poses
-## instead of sampling outside the atlas.
-const GRAB_FRAMES := [44, 45, 46, 47, 48, 49, 48, 46]
 const DRAW_SCALE := .91
 # The world stays at 52 px/unit. Only the baked texture sampling changed.
 const TEXEL_SCALE := 52.0 / 36.0
@@ -102,8 +97,6 @@ static func frame_for(action: String, phase: float) -> int:
 		"standing": return Standing.frame_at(phase)
 		"walk": return 15 + posmod(floori(phase * WALK_FRAMES), WALK_FRAMES)
 		"jump": return 44 + clampi(floori(phase * 6), 0, 5)
-		# Eight timed beats make the cat kick its paws while being held.
-		"grab": return GRAB_FRAMES[posmod(floori(phase * GRAB_FRAMES.size()), GRAB_FRAMES.size())]
 		"pet": return 11 + posmod(floori(phase * 3.75), 4)
 		"groom": return 7 + posmod(floori(phase * 4.0), 4)
 		"doze": return 5 + posmod(floori(phase * 1.35), 2)

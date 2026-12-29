@@ -266,6 +266,68 @@ func _pan() -> void:
 	main.art_scene.position = background
 
 
+func _lift_cat() -> void:
+	# Drive both input paths with the room clock stopped. Mouse event rate
+	# must not change the delay or turn a short click into a lift.
+	var room = main.room_cats
+	var cat: Dictionary = room._visible_cats[0]
+	var before: Dictionary = cat.duplicate(true)
+	var balance := GameState.cafe_pending
+	var camera: Vector2 = main.art_scene.position
+	var origin := Vector2(1120, 966)
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.position = origin - Vector2(0, 86)
+	cat.pos = origin
+	room._stop(cat)
+	cat.action = "standing"
+	cat.perch = {}
+	cat.pause = 20
+	press.pressed = true
+	main._art_scene_input(press)
+	var motion := InputEventMouseMotion.new()
+	motion.position = press.position + Vector2(3, 0)
+	for i in 40:
+		main._art_scene_input(motion)
+	room.advance(.1)
+	_check(room.is_cat_pressing() and not room.is_cat_dragging(), "A brief press on the head stays a click, even with frequent mouse input")
+	press.pressed = false
+	main._art_scene_input(press)
+	_check(not room.is_cat_pressing() and cat.pos == origin, "A short click leaves the cat on the floor")
+	press.pressed = true
+	main._art_scene_input(press)
+	for i in 6:
+		room.advance(.1)
+	_check(room.is_cat_dragging() and cat.action == "grab" and room._lift_height == 1.0
+		and cat.pos == origin, "Holding still raises the cat above its original shadow")
+	var phase: float = cat.phase
+	motion.position = press.position + Vector2(195, 0)
+	main._art_scene_input(motion)
+	room.advance(.05)
+	_check(cat.phase != phase and cat.pos.x > origin.x and cat.pos.x < cat.goal.x
+		and main.art_scene.position == camera, "The paws keep moving as the cat follows the mouse without panning")
+	press.position = motion.position
+	press.pressed = false
+	main._art_scene_input(press)
+	room.advance(.1)
+	_check(not room.is_cat_dragging() and room._lift_height > 0 and room._lift_height < 1,
+		"Release lowers the cat before the standing pose")
+	room.advance(.1)
+	_check(cat.action == "standing" and cat.pos == origin + Vector2(195, 0) and room._lift == null
+		and room._nav.clear_at(cat.pos), "Paws land on the chosen floor point and release the lift texture")
+	var touch := InputEventScreenTouch.new()
+	touch.position = cat.pos - Vector2(0, 50)
+	touch.pressed = true
+	main._art_scene_input(touch)
+	for i in 5:
+		room.advance(.1)
+	_check(room.is_cat_dragging(), "Touch and mouse share the same lift delay")
+	main._reset_input()
+	_check(room._lift == null and cat.action == "standing" and not room.is_cat_dragging()
+		and GameState.cafe_pending == balance, "Cancelling a drag clears the hand without changing revenue")
+	cat.merge(before, true)
+
+
 func _income() -> void:
 	GameState.cafe_pending = 117
 	var coins := GameState.coins
@@ -1814,6 +1876,7 @@ func _run() -> void:
 	await _invitation()
 	await _shift()
 	await _pan()
+	_lift_cat()
 	await _income()
 	await _folds()
 	await _room("house")
