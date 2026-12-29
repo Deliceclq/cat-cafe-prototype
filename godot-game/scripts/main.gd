@@ -87,6 +87,7 @@ func _ready() -> void:
 	editor.hint.connect(show_notice)
 	editor.focus_requested.connect(_center_item)
 	editor.placement_changed.connect(_update_tray_count)
+	editor.selection_changed.connect(_update_decor_selection)
 	editor.setup(scene_mode, GameState.room_layouts[scene_mode])
 	_build_panel()
 	_build_toolbar()
@@ -737,17 +738,39 @@ func _build_toolbar() -> void:
 	_tools.name = "DecorationTools"
 	top_hud.place(hud, _tools, Rect2(0, 0, 720, 1280))
 	_tools.hide()
-	for i in 3:
-		var names := ["取消", "收起家具", "保存布局"]
-		var callbacks := [_end_decor.bind(false), editor.remove_selected, _end_decor.bind(true)]
-		var action := top_hud.button(_tools, ["Cancel", "Remove", "Save"][i], Rect2(21+i*229, 107, 216, 82), callbacks[i])
-		Flat.skin(action, [Flat.PAPER, "ffcfbb", Flat.MINT][i], 25, 41)
+	var selection := top_hud.text(_tools, "", Rect2(171, 24, 378, 62), 24, Flat.PAPER)
+	selection.name = "Direction"
+	selection.add_theme_stylebox_override("normal", Flat.box("39584ff5", 31))
+	var names := ["取消", "旋转", "收起家具", "保存布局"]
+	var callbacks := [_end_decor.bind(false), editor.rotate_selected, editor.remove_selected, _end_decor.bind(true)]
+	for i in names.size():
+		var action := top_hud.button(_tools, ["Cancel", "Rotate", "Remove", "Save"][i], Rect2(18+i*174, 107, 162, 84), callbacks[i])
+		Flat.skin(action, [Flat.PAPER, Flat.YELLOW, "ffcfbb", Flat.MINT][i], 25, 42)
 		action.text = names[i]
+		if action.name == "Rotate":
+			action.draw.connect(func():
+				var color := action.get_theme_color("font_disabled_color" if action.disabled else "font_color")
+				action.draw_arc(Vector2(42, 42), 13, -.25 * PI, 1.46 * PI, 30, color, 3.5, true)
+				action.draw_polyline(PackedVector2Array([Vector2(46, 39), Vector2(53, 32), Vector2(54, 43)]), color, 3.5, true))
+			action.alignment = HORIZONTAL_ALIGNMENT_RIGHT
+			for state in ["normal", "pressed", "hover", "hover_pressed", "disabled"]:
+				action.get_theme_stylebox(state).content_margin_right = 36
 	var tray := Panel.new()
 	tray.name = "Tray"
 	tray.add_theme_stylebox_override("panel", Flat.box("fffaf0fa", 40))
 	top_hud.place(_tools, tray, Rect2(10, 1078, 700, 197))
 	tray.mouse_filter = Control.MOUSE_FILTER_STOP
+
+func _update_decor_selection(kind: String, angle: int) -> void:
+	var selected := not kind.is_empty()
+	_tools.get_node("Rotate").disabled = not selected
+	_tools.get_node("Remove").disabled = not selected
+	var label := _tools.get_node("Direction") as Label
+	label.visible = selected
+	if selected:
+		notice_label.hide()
+		var facing: String = ["正面", "朝右", "背面", "朝左"][angle / 90]
+		label.text = "%s  ·  %s  %d°" % [CommonActions.NAMES[kind], facing, angle]
 
 func begin_decor() -> void:
 	if not _can_open("decor"):
@@ -776,7 +799,7 @@ func begin_decor() -> void:
 	if editor.adjusted:
 		show_notice("已为通道调整家具，确认后可保存布局")
 	else:
-		show_notice("虚线是客人通道，请留空" if scene_mode == "cafe" else "点选家具后拖动，绿色格子可以摆放")
+		show_notice("虚线是客人通道，请留空" if scene_mode == "cafe" else "点选家具后可拖动或旋转，绿色格子可以摆放")
 
 func _update_tray_count(key: String) -> void:
 	var label := _tools.get_node("Tray/%s/Count" % key) as Label

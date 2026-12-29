@@ -87,9 +87,9 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 			_motion_retry_at.clear()
 		else:
 			for cat in _visible_cats:
-				# Only the saved layout owns landing points. A moved or
-				# removed platform must never leave a cat floating in midair.
 				if not cat.perch.is_empty():
+					if Perch.reanchor(cat, _items, _nav, _visible_cats):
+						continue
 					Perch.cancel(cat)
 				cat.pos = _nav.nearest(cat.pos)
 				_stop(cat)

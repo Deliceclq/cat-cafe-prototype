@@ -482,6 +482,71 @@ func _decorate() -> void:
 		"Persist the cattery change independently of cafe furniture")
 
 
+func _rotate_furniture() -> void:
+	var editor = main.editor
+	var layouts := GameState.room_layouts.duplicate(true)
+	var stock := GameState.furniture_counts.duplicate()
+	var levels := GameState.furniture.duplicate()
+	var tools: Control = main._tools
+	var turn: Button = tools.get_node("Rotate")
+	var direction: Label = tools.get_node("Direction")
+	GameState.furniture.cat_tree = 1
+	GameState.furniture_counts.cat_tree = 2
+	GameState.room_layouts.house = {"cat_tree": [9, 5], "cat_tree#2": [13, 5]}
+	main.switch_scene("house")
+	main.begin_decor()
+	_check(turn.disabled and not direction.visible, "Rotation needs a selected piece")
+	await _tap(tools.get_node("Tray/cat_tree"))
+	_check(not turn.disabled and "正面" in direction.text, "Old positions start facing front")
+	for angle in [90, 180, 270, 0]:
+		await _tap(turn)
+		_check(editor._direction("cat_tree") == angle and "%d°" % angle in direction.text
+			and editor._cell("cat_tree") == Vector2i(9, 5) and editor._direction("cat_tree#2") == 0,
+			"Rotate only the selected tower, one quarter turn at a time: %d" % angle)
+		_check(editor.furnishings()[0].angle == 0 and GameState.room_layouts.house.cat_tree == [9, 5],
+			"Preview does not affect live furniture or saved coordinates")
+	await _tap(turn)
+	await _tap(tools.get_node("Cancel"))
+	_check(editor._draft.cat_tree == [9, 5] and editor.furnishings()[0].angle == 0,
+		"Cancelling a rotation restores the old texture and footprint")
+	main.begin_decor()
+	var tower: Rect2 = editor._sprite_rect("cat_tree", Vector2i(9, 5))
+	var point: Vector2 = editor.get_global_transform() * (tower.position + tower.size * Vector2(141, 38) / 256.0)
+	await _touch(point, true)
+	await _touch(point, false)
+	await _tap(turn)
+	var top: Vector2 = editor.get_global_transform() * (tower.position + tower.size * Vector2(137, 34) / 256.0)
+	await _drag(top, editor.CELL)
+	_check(editor._draft.cat_tree == [10, 6, 90], "Drag by the turned mat without losing direction")
+	await _tap(tools.get_node("Save"))
+	_check(GameState.load_game(), "Load a layout with per-instance angles")
+	main.switch_scene("house")
+	_check(editor._draft.get("cat_tree") == [10, 6, 90] and editor._draft.get("cat_tree#2") == [13, 5]
+		and editor.furnishings()[0].texture != editor.furnishings()[1].texture
+		and GameState.furniture_counts.cat_tree == 2, "Keep both original and rotated copies after reload")
+	GameState.furniture_counts.bed = 1
+	GameState.furniture_counts.cat_tree = 1
+	GameState.room_layouts.house = {"bed": [9, 4], "cat_tree": [9, 6]}
+	main.switch_scene("house")
+	main.begin_decor()
+	editor.select_item("bed")
+	await _tap(turn)
+	_check(editor._draft.bed == [9, 4] and main.notice_label.visible, "Reject a rotation into a neighbour")
+	editor.select_item("cat_tree")
+	editor.remove_selected()
+	_check(turn.disabled and not direction.visible, "Putting furniture away clears rotation controls")
+	editor.select_item("bed")
+	await _tap(turn)
+	_check(editor._draft.bed == [9, 4, 90] and editor._extent("bed") == Vector2i(2, 3)
+		and not editor._fits("cat_tree", Vector2i(9, 6)), "The side view reserves its longer, narrower base")
+	await _tap(tools.get_node("Cancel"))
+	GameState.furniture_counts = stock
+	GameState.furniture = levels
+	GameState.room_layouts = layouts
+	GameState.save_game()
+	main.switch_scene("cafe")
+
+
 func _shift() -> void:
 	if not await _open("shift"):
 		return
@@ -1901,6 +1966,7 @@ func _run() -> void:
 	await _nursery()
 	await _adoptions()
 	await _basket_at_capacity()
+	await _rotate_furniture()
 	GameState.cafe_level = 10
 	main.cafe_service.refresh_configuration()
 	main.switch_scene("cafe")
