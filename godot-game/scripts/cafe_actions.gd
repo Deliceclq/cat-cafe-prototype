@@ -109,8 +109,22 @@ func _shift(main, slot := -1) -> void:
 	if slot >= 0 and slot < slots.size() and slots[slot] == -1:
 		main.panel_start("shift", "安排上岗", _assign_summary(main.cafe_service, slot))
 		_watch = main.add_feature_button("返回营业阵容", _shift.bind(main), false, "back", Flat.MINT)
+		var ranked_cats: Array = []
 		for cat in GameState.cats:
 			var reason := "已上岗" if cat.at_cafe else GameState.cat_unavailable_reason(cat)
+			var matching := 1 if Preferences.matches(_group, cat) else 0
+			var available := reason.is_empty() or GameState.can_treat_for_cafe(cat)
+			var score := matching * 100000 + roundi(Economy.attraction(cat) * 100.0) * 10 + Economy.interaction_fee(cat)
+			ranked_cats.append({"cat": cat, "reason": reason, "available": available, "score": score})
+		ranked_cats.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			if bool(a.available) != bool(b.available):
+				return bool(a.available)
+			if int(a.score) != int(b.score):
+				return int(a.score) > int(b.score)
+			return int(a.cat.id) < int(b.cat.id))
+		for entry in ranked_cats:
+			var cat: Dictionary = entry.cat
+			var reason: String = entry.reason
 			var treat := GameState.can_treat_for_cafe(cat)
 			var action := "上岗" if reason.is_empty() else reason
 			if treat:
@@ -227,7 +241,10 @@ func _menu(main) -> void:
 		var choice: Button = main.add_feature_button(caption, _select_menu.bind(main, key), current == key, icon,
 			"ffedb8" if preferred else Flat.SOFT)
 		choice.name = "CafeMenu_" + key
-		if preferred and GameState.settings.badges:
+		# Show the recommendation only while the player is still using a
+		# different menu. Once the preferred menu is selected, the extra badge
+		# would add noise to the already-correct choice.
+		if preferred and current != key and GameState.settings.badges:
 			# The rotating guest preference is an actionable recommendation. Keep
 			# the badge on the card itself so it is visible without opening details.
 			var recommend := Panel.new()

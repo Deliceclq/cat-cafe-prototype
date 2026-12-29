@@ -110,9 +110,29 @@ func _pick() -> void:
 		_ui.add_feature_button("领养委托  ·  为猫咪寻找新家", _ui.open_action.bind("adoption"), false, "heart_note", "d9efe3")
 	if _has_kitten():
 		_ui.add_feature_button("查看上次出生记录", _birth, false, "note", "ffedbc")
+	var ranked_cats: Array = []
 	for cat in GameState.cats:
 		var id := int(cat.id)
 		var reason := GameState.cat_unavailable_reason(cat)
+		var quality := GameState.quality_rank(String(cat.get("quality", "普通")))
+		var selected := _selected.has(id)
+		# Surface high-tier, high-quality parents first. Selected parents stay
+		# at the top while the second parent is being chosen.
+		var score := int(cat.tier) * 100000 + quality * 10000 + roundi(Economy.attraction(cat) * 100.0) + Economy.level(cat)
+		ranked_cats.append({"cat": cat, "reason": reason, "selected": selected,
+			"available": reason.is_empty() or cat.at_cafe, "score": score})
+	ranked_cats.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if bool(a.selected) != bool(b.selected):
+			return bool(a.selected)
+		if bool(a.available) != bool(b.available):
+			return bool(a.available)
+		if int(a.score) != int(b.score):
+			return int(a.score) > int(b.score)
+		return int(a.cat.id) < int(b.cat.id))
+	for entry in ranked_cats:
+		var cat: Dictionary = entry.cat
+		var id := int(cat.id)
+		var reason: String = entry.reason
 		if _selected.has(id):
 			reason = "已选 · 点此取消"
 		var disabled := not reason.is_empty() and not _selected.has(id)

@@ -3,6 +3,7 @@ extends RefCounted
 const Flat = preload("res://scripts/flat_ui.gd")
 const Roster = preload("res://scripts/cat_roster.gd")
 const Visits = preload("res://scripts/visitor_events.gd")
+const Economy = preload("res://scripts/cafe_economy.gd")
 const SUMMARY := {
 	"photo": "选 1 只拍封面    ·    %d 金币起",
 	"birthday": "选 2 只陪伴    ·    %d 金币起",
@@ -113,10 +114,33 @@ func _pick_cats() -> void:
 	_ui.panel_line("已选 %d / %d    ·    点头像选择，再点取消" % [_ids.size(), total])
 	_choice(label, "check", _ids.size() != total)
 	var wish := GameState.care_wish() if _key == "play" else {}
+	var ranked: Array = []
 	for cat in GameState.cats:
-		var blocked := Visits.reason(GameState, _key, cat)
+		var blocked_reason := Visits.reason(GameState, _key, cat)
+		var extra := int(Visits.extra(_item, cat))
+		var route_pay := int(GameState.dispatch_quote(cat, 2).reward) if _key == "show" else 0
+		var wish_target := 1 if wish.get("action", "") == "play" and int(wish.get("id", -1)) == int(cat.id) else 0
+		# Put usable, high-value cats first. The event-specific bonus is the
+		# primary key, followed by the short exhibition quote, attraction and
+		# level. Blocked cats stay visible at the bottom so their reason remains
+		# discoverable without competing with usable choices.
+		var score := extra * 100000 + route_pay * 100 + wish_target * 10000 \
+			+ roundi(Economy.attraction(cat) * 10.0) * 10 + Economy.level(cat)
+		ranked.append({"cat": cat, "blocked": blocked_reason, "extra": extra, "score": score,
+			"allowed": blocked_reason.is_empty(), "selected": int(cat.id) in _ids})
+	ranked.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if bool(a.selected) != bool(b.selected):
+			return bool(a.selected)
+		if bool(a.allowed) != bool(b.allowed):
+			return bool(a.allowed)
+		if int(a.score) != int(b.score):
+			return int(a.score) > int(b.score)
+		return int(a.cat.id) < int(b.cat.id))
+	for entry in ranked:
+		var cat: Dictionary = entry.cat
+		var blocked: String = entry.blocked
 		var id := int(cat.id)
-		var extra := Visits.extra(_item, cat)
+		var extra: int = entry.extra
 		var info := blocked
 		if info.is_empty():
 			if _key == "show":

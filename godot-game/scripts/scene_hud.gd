@@ -139,7 +139,9 @@ func _shortcut(key: String, pos: Vector2) -> void:
 	caption.add_theme_constant_override("outline_size", 7)
 	if key in ["event", "shift", "clinic", "house", "market", "dispatch", "cafe", "adoption", "competition"]:
 		_badge(node, key, Vector2(114, -13) if key == "market" else Vector2(111, -8))
-	if key in ["event", "menu", "promo", "cafe", "adoption", "dispatch", "market", "competition", "shift", "clinic", "breed", "task", "care"]:
+	# 管理入口是场景导航，不承载具体活动推荐。活动角标应显示在
+	# 事件、市场、派遣等可执行入口上，避免让玩家误以为需要进入管理。
+	if key in ["event", "menu", "promo", "adoption", "dispatch", "market", "competition", "shift", "clinic", "breed", "task", "care"]:
 		_recommend_badge(node, key)
 
 func _action_button(parent: Node, key: String, area: Rect2) -> Button:
@@ -451,15 +453,10 @@ func _update_recommendations(room: String, notices: Dictionary, free_market: boo
 	elif bool(GameState.adoptions.get("unread", false)) and _recommendations.has("adoption"):
 		candidate = "adoption"
 	elif room == "cafe":
-		# A rotating guest group is the clearest reason to change the menu.
-		if not _preference_group.is_empty() and _preference_group.has("menu") \
-			and String(GameState.cafe_operation.get("menu", "standard")) != String(_preference_group.menu):
-			candidate = "cafe"
-		# Otherwise point to an available promotion while the cafe can use it.
-		elif String(GameState.cafe_operation.get("promotion", "")).is_empty() \
-			and bool(GameState.cafe_operation.get("is_open", true)) \
-			and GameState.cafe_slots.any(func(id): return int(id) >= 0):
-			candidate = "cafe"
+		# Menu and promotion live inside the management sheet. Do not mark the
+		# management parent itself. Its child cards show 荐 only when a different
+		# menu or a currently available promotion still needs attention.
+		candidate = ""
 	else:
 		# House activities are prioritized so one clear next action is shown.
 		if free_market:

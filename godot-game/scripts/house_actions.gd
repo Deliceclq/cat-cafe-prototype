@@ -421,9 +421,29 @@ func _choose(line: int, selected: Array, minutes := Dispatch.DEFAULT_MINUTES) ->
 		_send.bind(line, selected, preview, minutes), selected.is_empty(), "dispatch", Flat.YELLOW)
 	_trip_slots(selected)
 	_duration_picker(line, selected, minutes)
+	var ranked_cats: Array = []
 	for cat in GameState.cats:
-		var id := int(cat.id)
+		var quote := GameState.dispatch_quote(cat, line, minutes)
 		var reason := GameState.dispatch_unavailable_reason(cat, line, minutes)
+		var selected_cat := selected.has(int(cat.id))
+		# Keep selected cats at the top, then show available cats by the exact
+		# reward the player will receive. Unavailable cats remain at the bottom
+		# with their reason visible.
+		var score := int(quote.reward) * 100 + Economy.level(cat)
+		ranked_cats.append({"cat": cat, "reason": reason, "selected": selected_cat,
+			"available": reason.is_empty(), "score": score})
+	ranked_cats.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if bool(a.selected) != bool(b.selected):
+			return bool(a.selected)
+		if bool(a.available) != bool(b.available):
+			return bool(a.available)
+		if int(a.score) != int(b.score):
+			return int(a.score) > int(b.score)
+		return int(a.cat.id) < int(b.cat.id))
+	for entry in ranked_cats:
+		var cat: Dictionary = entry.cat
+		var id := int(cat.id)
+		var reason: String = entry.reason
 		var chosen := selected.has(id)
 		if not chosen and reason.is_empty() and selected.size() >= Dispatch.LIMIT:
 			reason = "队伍已满"
