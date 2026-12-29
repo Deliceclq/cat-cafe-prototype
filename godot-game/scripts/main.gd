@@ -158,14 +158,14 @@ func _on_fortune_tapped(result: Dictionary) -> void:
 	refresh_ui()
 	if bool(result.get("ok", false)):
 		var count := int(result.get("count", 0))
-		show_notice("招财猫送来 +%d 金币" % int(result.get("amount", 2)))
+		show_fortune_notice("招财猫送来 +%d 金币" % int(result.get("amount", 2)))
 		if count == 3:
-			show_notice("招财猫已记住你，之后可以继续点击赚取金币")
+			show_fortune_notice("招财猫已记住你，之后可以继续点击赚取金币")
 	else:
 		match str(result.get("reason", "")):
-			"limit": show_notice("今天的招财猫奖励已经领完了，明天再来吧")
-			"cooldown": show_notice("招财猫正在摇手，稍等一下")
-			_: show_notice("招财猫现在还没有准备好")
+			"limit": show_fortune_notice("今天的招财猫奖励已经领完了，明天再来吧")
+			"cooldown": show_fortune_notice("招财猫正在摇手，稍等一下")
+			_: show_fortune_notice("招财猫现在还没有准备好")
 
 func _prepare_return(report: Dictionary) -> void:
 	if report.is_empty():
@@ -295,6 +295,17 @@ func show_notice(value: String) -> void:
 	notice_label.position.y = 24 if feature_panel.visible or _editing else (238 if GameState.guide_active() else 140)
 	notice_label.position.x = 124 if not feature_panel.visible and not _editing else 58
 	notice_label.size.x = PORTRAIT_VIEWPORT.x - 2 * notice_label.position.x
+	notice_label.text = value
+	notice_label.show()
+	_notice_timer.start(2.0)
+
+func show_fortune_notice(value: String) -> void:
+	# Fortune-cat feedback sits in the middle of the play area so it does not
+	# compete with the top HUD and scene-switch controls.
+	if not logged_in:
+		return
+	notice_label.position = Vector2(92, 560)
+	notice_label.size = Vector2(536, 62)
 	notice_label.text = value
 	notice_label.show()
 	_notice_timer.start(2.0)
