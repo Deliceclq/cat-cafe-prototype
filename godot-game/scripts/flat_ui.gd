@@ -7,6 +7,11 @@ const MINT := "a6d9c6"
 const CORAL := "f16e55"
 const SOFT := "f3ecdc"
 const MUTED := "665f56"
+# Prices use a positive green when the player can afford them.  Keep this
+# palette in the shared UI module so shop, market and upgrade sheets do not
+# drift into different meanings for the same colour.
+const PRICE_OK := "23634f"
+const PRICE_LOW := "a83b35"
 const QUALITY_COLORS := [
 	["e9e0ce", "594937"], ["cde9dc", "215747"], ["d3e6fa", "26547c"],
 	["e9d9f5", "694188"], ["ffe3a1", "824610"],
@@ -70,6 +75,26 @@ static func box(fill: String, radius: int, border := "", line := 0) -> StyleBoxF
 		style.border_color = Color(border)
 		style.set_border_width_all(line)
 	return style
+
+static func price_color(price: int, balance: int) -> String:
+	return PRICE_OK if balance >= price else PRICE_LOW
+
+## Tint a purchase action by affordability.  The disabled style from `skin`
+## normally turns every label grey, which makes an affordable price look like
+## an error in compact mobile sheets.  Keep the button background and icon
+## unchanged and only tint the label, including the disabled state when the
+## disabled reason is insufficient coins.
+static func price_button(button: Button, price: int, balance: int) -> Button:
+	var ink := Color(price_color(price, balance))
+	button.add_theme_color_override("font_color", ink)
+	button.add_theme_color_override("font_hover_color", ink)
+	button.add_theme_color_override("font_pressed_color", ink)
+	button.add_theme_color_override("font_hover_pressed_color", ink)
+	# A button can be disabled for another reason, such as a full room or an
+	# active promotion. The amount still communicates affordability, so retain
+	# the same green/red colour in the disabled state as well.
+	button.add_theme_color_override("font_disabled_color", ink)
+	return button
 
 static func cat_badges(parent: Control, cat: Dictionary, area: Rect2, pts := 21) -> void:
 	var tier := clampi(int(cat.tier), 1, TIER_COLORS.size())

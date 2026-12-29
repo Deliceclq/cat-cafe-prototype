@@ -2,6 +2,8 @@ extends RefCounted
 ## A single suggestion, derived from completed actions. Reopening the game,
 ## using bulk care, or doing a step early never consumes a second reward.
 
+const Progression = preload("res://scripts/progression.gd")
+
 const FEATURES := ["", "照护与营业", "繁育", "任务和图鉴", "家具装饰", "事件",
 	"派遣", "宠物市场", "菜单管理", "宣传活动", "领养委托"]
 
@@ -17,12 +19,27 @@ static func house_step(room: String) -> Dictionary:
 	var done: Array = data.house_steps
 	if "care" not in done:
 		return goal("care", "care", "去猫舍看看大家" if room == "cafe" else "查看今日照护", "检查饱腹、心情和健康")
+	if not _seen("health_item") and GameState.cats.any(func(cat): return int(cat.get("health", 100)) < 60 and not cat.get("sick", false)):
+		return _once("health_item", "health", "health", "准备营养护理包", "健康低于 60 还没生病时不能送治疗室，使用护理包可恢复健康")
 	if "clean" not in done:
 		return goal("house", "house", "检查猫舍环境", "在管理里点「清洁房间」")
 	if "clinic" not in done:
 		return goal("clinic", "clinic", "看看治疗室的床位", "没有病猫也可以检查")
 	if "decor" not in done and GameState.unlocked("decor"):
 		return goal("decor", "decor", "布置小猫的家", "试着移动猫砂盆，再保存布局")
+	return {}
+
+static func _building_upgrade_step() -> Dictionary:
+	if not GameState.unlocked("decor"):
+		return {}
+	if GameState.house_level < Progression.RELEASE_LEVEL and not _seen("upgrade_house"):
+		var house_cost := GameState.house_upgrade_cost()
+		if house_cost > 0 and GameState.coins >= house_cost:
+			return _once("upgrade_house", "house", "plus", "升级猫舍", "提高猫舍吸引力，并为更高品阶的猫咪准备空间")
+	if GameState.cafe_level < Progression.RELEASE_LEVEL and not _seen("upgrade_cafe"):
+		var cafe_cost := Progression.expansion_price(Progression.CAFE_BASE_COST, GameState.cafe_level)
+		if cafe_cost > 0 and GameState.coins >= cafe_cost:
+			return _once("upgrade_cafe", "cafe", "plus", "升级猫咖", "提高客流和营业位，让更多猫咪展示吸引力")
 	return {}
 
 static func first_dispatch() -> bool:
@@ -72,6 +89,9 @@ static func next(room: String) -> Dictionary:
 	var house := house_step(room)
 	if not house.is_empty():
 		return house
+	var building_upgrade := _building_upgrade_step()
+	if not building_upgrade.is_empty():
+		return building_upgrade
 	# Let the player see where food, toys and time-savers come from before the
 	# first longer dispatch timer. This is only a guided visit and never spends
 	# coins or stock.

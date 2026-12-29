@@ -36,6 +36,7 @@ var _scroll := ScrollContainer.new()
 var _feature_icon := Control.new()
 var _back_management: Button
 var _page := ""
+var _cat_profile_return_page := ""
 var _notices := {"breed": false, "dispatch": false}
 var notice_label: Label
 var _notice_timer := Timer.new()
@@ -59,6 +60,8 @@ var _enter: Button
 var art_zoom := 1.0
 var _pointers := {}
 var _panning := false
+var _cat_pointer := -1
+var _cat_mouse := false
 var editor := RoomEditor.new()
 var room_cats := preload("res://scripts/room_cats.gd").new()
 var _tools := Control.new()
@@ -424,6 +427,8 @@ func _follow_guide(step: Dictionary) -> void:
 			_open_cat_menu()
 		"care", "house", "clean", "clinic", "decor", "market", "competition":
 			open_house_action(step.action)
+		"health":
+			common_actions.open_shop(self, "health")
 		"dispatch":
 			if guide_key == "dispatch_history":
 				if scene_mode == "house":
@@ -522,6 +527,7 @@ func _open_cat_menu() -> void:
 		cat_roster = CatRosterScript.new()
 		hud.add_child(cat_roster)
 		cat_roster.hidden.connect(refresh_ui.call_deferred)
+		cat_roster.profile_closed.connect(_cat_profile_closed)
 		cat_roster.guide_chosen.connect(_follow_guide)
 		cat_roster.care_changed.connect(refresh_ui)
 		cat_roster.care_changed.connect(func():
@@ -535,8 +541,21 @@ func _open_cat_menu() -> void:
 	cat_roster.show_list()
 
 func open_cat_profile(id: int, show_bond := false) -> void:
+	# The roster is also used from the standalone "我的猫咪" entry.  Only
+	# records opened from the cafe shift sheet should return to that sheet.
+	_cat_profile_return_page = "shift" if _page == "shift" else ""
 	_open_cat_menu()
 	cat_roster.show_profile(id, show_bond)
+
+func _cat_profile_closed() -> void:
+	if _cat_profile_return_page != "shift":
+		return
+	_cat_profile_return_page = ""
+	# open_action deliberately ignores requests while the roster is visible.
+	# Hide it first, then rebuild the exact shift page that opened the record.
+	cat_roster.hide()
+	cafe_actions.open("shift", self)
+	refresh_ui()
 
 func _return_to_management() -> void:
 	open_action(scene_mode)
@@ -622,7 +641,7 @@ func _fit_sheet() -> void:
 	if not feature_panel.visible:
 		return
 	# Catalog, filters and quantity previews share one stationary sheet.
-	var shop := _page in ["shop", "market"]
+	var shop := _page in ["shop", "market", "bag"]
 	var intro := 48.0 if shop else maxf(48, feature_body.get_combined_minimum_size().y)
 	feature_body.size.y = intro
 	var gap := 0 if feature_actions.get_child_count() == 0 else 24
@@ -799,6 +818,9 @@ func _center_item(center: Vector2) -> void:
 func _reset_input() -> void:
 	_pointers.clear()
 	_panning = false
+	_cat_pointer = -1
+	_cat_mouse = false
+	room_cats.cancel_cat_press()
 
 func _art_scene_input(event: InputEvent) -> void:
 	if not logged_in or feature_panel.visible or editor.active_drag() or (is_instance_valid(cat_roster) and cat_roster.visible):
@@ -808,8 +830,15 @@ func _art_scene_input(event: InputEvent) -> void:
 	# to viewport space before comparing two successive touch events.
 	if event is InputEventScreenTouch:
 		if event.pressed:
-			_pointers[event.index] = art_scene.get_global_transform() * event.position
+			if room_cats.press_cat(event.position):
+				_cat_pointer = event.index
+			else:
+				_pointers[event.index] = art_scene.get_global_transform() * event.position
 		else:
+			if _cat_pointer == event.index:
+				room_cats.release_cat(event.position)
+				_cat_pointer = -1
+				return
 			_pointers.erase(event.index)
 	elif event is InputEventScreenDrag and _pointers.has(event.index):
 		var point: Vector2 = art_scene.get_global_transform() * event.position
@@ -821,14 +850,30 @@ func _art_scene_input(event: InputEvent) -> void:
 			_zoom_at(art_zoom * ratio, fixed)
 		elif _pointers.size() == 1:
 			_pan(point - previous)
+	elif event is InputEventScreenDrag and _cat_pointer == event.index:
+		room_cats.hold_cat(.05)
+		if room_cats.is_cat_dragging():
+			room_cats.drag_cat(event.position)
 	elif event is InputEventMouse and event.device != InputEvent.DEVICE_ID_EMULATION and _pointers.is_empty():
 		if event is InputEventMouseButton:
 			if event.button_index == MOUSE_BUTTON_LEFT:
-				_panning = event.pressed
+				if event.pressed:
+					_cat_mouse = room_cats.press_cat(event.position)
+					_panning = not _cat_mouse
+				else:
+					if _cat_mouse:
+						room_cats.release_cat(event.position)
+					_cat_mouse = false
+					_panning = false
 			elif event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 				_zoom_at(art_zoom + (.08 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -.08), event.global_position)
-		elif event is InputEventMouseMotion and _panning:
-			_pan(event.relative * art_zoom)
+			elif event is InputEventMouseMotion:
+				if _cat_mouse:
+					room_cats.hold_cat(.05)
+					if room_cats.is_cat_dragging():
+						room_cats.drag_cat(event.position)
+				elif _panning:
+					_pan(event.relative * art_zoom)
 
 func _pan(amount: Vector2) -> void:
 	art_scene.position += amount

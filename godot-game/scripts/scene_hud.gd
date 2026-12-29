@@ -20,8 +20,10 @@ const LABELS := {
 const Flat = preload("res://scripts/flat_ui.gd")
 const Preferences = preload("res://scripts/cafe_preferences.gd")
 const Guide = preload("res://scripts/first_steps.gd")
+const Progression = preload("res://scripts/progression.gd")
 signal guide_chosen(step: Dictionary)
 const PAPER_STRIP := preload("res://assets/ui/flat_hud/nav.png")
+const COMPETITION_ICON := preload("res://assets/ui/flat_hud/competition.svg")
 const INK := Flat.INK
 const PAPER := Flat.PAPER
 const YELLOW := Flat.YELLOW
@@ -30,6 +32,8 @@ var bottom_nav: Control
 var font: Font = Flat.font()
 var buttons := {}
 var _hints := {}
+var _recommendations := {}
+var _preference_group := {}
 var _switch: Button
 var _room := ""
 var _basket: Tween
@@ -49,6 +53,8 @@ var _care_info: Label
 var _preference: Button
 var _visitors: Label
 var _remaining: Label
+var _upgrade_dots := {}
+var _fold_upgrade_dots := {}
 
 func _ready() -> void:
 	name = "PortraitTopHud"
@@ -67,6 +73,10 @@ func _ready() -> void:
 		var arrow := image(fold, Flat.icon("fold"), Rect2(16, 14, 48, 48))
 		arrow.pivot_offset = arrow.size * .5
 		_folds[side] = arrow
+		var dot := plate(fold, Rect2(57, 8, 22, 22), Flat.CORAL, 11)
+		dot.name = "UpgradeDot"
+		dot.hide()
+		_fold_upgrade_dots[side] = dot
 	_build_switch()
 	_build_quick("income", YELLOW)
 	_build_quick("care", MINT)
@@ -123,12 +133,14 @@ func button(parent: Node, key: String, rect: Rect2, callback: Callable) -> Butto
 
 func _shortcut(key: String, pos: Vector2) -> void:
 	var node := _action_button(self, key, Rect2(pos, Vector2(116, 119)))
-	image(node, Flat.icon("heart_note" if key == "adoption" else ("star" if key == "competition" else key)), Rect2(14, -1, 88, 88)).name = "Icon"
+	image(node, COMPETITION_ICON if key == "competition" else Flat.icon("heart_note" if key == "adoption" else key), Rect2(14, -1, 88, 88)).name = "Icon"
 	var caption := text(node, LABELS[key], Rect2(0, 78, 116, 37), 23, INK)
 	caption.add_theme_color_override("font_outline_color", Color(PAPER))
 	caption.add_theme_constant_override("outline_size", 7)
 	if key in ["event", "shift", "clinic", "house", "market", "dispatch", "cafe", "adoption", "competition"]:
 		_badge(node, key, Vector2(114, -13) if key == "market" else Vector2(111, -8))
+	if key in ["event", "menu", "promo", "cafe", "adoption", "dispatch", "market", "competition", "shift", "clinic", "breed", "task", "care"]:
+		_recommend_badge(node, key)
 
 func _action_button(parent: Node, key: String, area: Rect2) -> Button:
 	var node := button(parent, key, area, chosen.emit.bind(key))
@@ -143,6 +155,20 @@ func _badge(node: Button, key: String, corner: Vector2) -> void:
 	alert.add_theme_stylebox_override("normal", Flat.box(fill, 17, PAPER, 3))
 	alert.hide()
 	_hints[key] = alert
+
+func _recommend_badge(node: Button, key: String) -> void:
+	# This badge is separate from red status badges and stays attached to the
+	# fixed HUD while the room panorama moves underneath.
+	var badge := Panel.new()
+	badge.name = "Recommend"
+	badge.add_theme_stylebox_override("panel", Flat.box("4f9278", 14, PAPER, 2))
+	var badge_width := 35.0
+	# Keep 荐 in the upper-right while leaving a row for status counts above it.
+	place(node, badge, Rect2(maxf(0.0, node.size.x - badge_width - 3.0), 28, badge_width, 30))
+	var caption := text(badge, "荐", Rect2(0, 0, badge_width, 30), 17, "fffdf6")
+	caption.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.hide()
+	_recommendations[key] = badge
 
 func panel_icon(parent: Node, key: String, area: Rect2) -> void:
 	image(parent, buttons[key].get_node("Icon").texture, area)
@@ -174,6 +200,7 @@ func _build_top() -> void:
 	_remaining = text(_preference, "", Rect2(11, 44, 217, 35), 20, "805238")
 
 func set_preference(group: Dictionary, clock: float, room: String) -> void:
+	_preference_group = group.duplicate(true)
 	_preference.visible = room == "cafe" and not group.is_empty() and GameState.manager_level() >= 3
 	if not _preference.visible:
 		return
@@ -187,6 +214,10 @@ func _build_switch() -> void:
 	image(_switch, null, Rect2(10, 12, 84, 84)).name = "Destination"
 	text(_switch, "", Rect2(90, 20, 96, 68), 29, INK).name = "Go"
 	image(_switch, Flat.icon("arrow"), Rect2(181, 27, 54, 54))
+	var dot := plate(_switch, Rect2(213, 0, 25, 25), Flat.CORAL, 13)
+	dot.name = "UpgradeDot"
+	dot.hide()
+	_upgrade_dots["switch"] = dot
 
 func _build_bottom() -> void:
 	image(self, PAPER_STRIP, Rect2(0, 1120, 720, 160))
@@ -256,6 +287,7 @@ func _build_quick(key: String, color: String) -> void:
 	else:
 		_care_info = line
 		_badge(node, key, Vector2(209, 0))
+		_recommend_badge(node, key)
 
 func _fold(side: String) -> void:
 	GameState.settings[side] = not GameState.settings[side]
@@ -291,6 +323,17 @@ func _update_sides() -> void:
 		# The atlas chevron points left. Both menus open vertically.
 		arrow.rotation_degrees = 90.0 if opened else -90.0
 		arrow.get_parent().tooltip_text = ("收起" if opened else "展开") + ("左侧" if side == "left" else "右侧")
+		_fold_upgrade_dots[side].visible = _upgrade_notice_for_side(side)
+
+func _upgrade_notice_for_side(side: String) -> bool:
+	if side == "right":
+		return (_room == "cafe" and _upgrade_ready("cafe")) or (_room == "house" and _upgrade_ready("house"))
+	return false
+
+func _upgrade_ready(room: String) -> bool:
+	if room == "cafe":
+		return GameState.cafe_level < 10 and GameState.coins >= Progression.expansion_price(Progression.CAFE_BASE_COST, GameState.cafe_level)
+	return GameState.house_level < 10 and GameState.coins >= GameState.house_upgrade_cost()
 
 func _hint(key: String, value: String) -> void:
 	var alert: Label = _hints[key]
@@ -346,6 +389,17 @@ func refresh(room: String, care: int, free_market: bool, reward: bool, notices: 
 	buttons.manager.tooltip_text = "店长经验 %d / %d   ·   %s%s" % [current, gap, building_name, funds]
 	buttons.care.visible = room == "house"
 	buttons.income.visible = room == "cafe"
+	var current_upgrade := _upgrade_ready(room)
+	var other_room := "house" if room == "cafe" else "cafe"
+	_upgrade_dots["switch"].visible = current_upgrade or _upgrade_ready(other_room)
+	# The current room's management shortcut and the outer fold arrow carry the
+	# same red reminder, so collapsing the shortcut rail never hides an upgrade.
+	if buttons.has(room):
+		var hint: Label = buttons[room].get_node_or_null("Hint")
+		if hint and current_upgrade:
+			hint.visible = true
+			hint.text = "!"
+	_update_sides()
 	if room == "cafe":
 		update_income()
 	else:
@@ -373,7 +427,51 @@ func refresh(room: String, care: int, free_market: bool, reward: bool, notices: 
 			breed = "可照护"
 	_hint("breed", breed)
 	_update_basket(notices.breed and GameState.unlocked("breed"))
+	_update_recommendations(room, notices, free_market, reward, care)
 	_refresh_guide()
+	# Restore the upgrade reminder after the ordinary status badges are updated.
+	# The room shortcut uses the same badge node for cleanliness and reports.
+	var upgrade_hint: Label = buttons[room].get_node_or_null("Hint") if buttons.has(room) else null
+	if upgrade_hint and _upgrade_ready(room):
+		upgrade_hint.visible = true
+		upgrade_hint.text = "!"
+
+func _update_recommendations(room: String, notices: Dictionary, free_market: bool, reward: bool, care: int) -> void:
+	# Clear first so a room switch never leaves a badge on a hidden button.
+	for badge in _recommendations.values():
+		badge.hide()
+	if not GameState.settings.badges:
+		return
+	var candidate := ""
+	# Pending events are available from either room and take priority over
+	# routine optimization suggestions.
+	var pending_events := GameState.events.filter(func(e): return e.get("status") == "待处理").size()
+	if pending_events > 0:
+		candidate = "event"
+	elif bool(GameState.adoptions.get("unread", false)) and _recommendations.has("adoption"):
+		candidate = "adoption"
+	elif room == "cafe":
+		# A rotating guest group is the clearest reason to change the menu.
+		if not _preference_group.is_empty() and _preference_group.has("menu") \
+			and String(GameState.cafe_operation.get("menu", "standard")) != String(_preference_group.menu):
+			candidate = "cafe"
+		# Otherwise point to an available promotion while the cafe can use it.
+		elif String(GameState.cafe_operation.get("promotion", "")).is_empty() \
+			and bool(GameState.cafe_operation.get("is_open", true)) \
+			and GameState.cafe_slots.any(func(id): return int(id) >= 0):
+			candidate = "cafe"
+	else:
+		# House activities are prioritized so one clear next action is shown.
+		if free_market:
+			candidate = "market"
+		elif bool(notices.get("dispatch", false)):
+			candidate = "dispatch"
+		elif care > 0:
+			candidate = "care" if _recommendations.has("care") else "clinic"
+	if candidate.is_empty() or not _recommendations.has(candidate):
+		return
+	if buttons.has(candidate) and buttons[candidate].visible and GameState.unlocked(candidate):
+		_recommendations[candidate].show()
 
 func _update_basket(ready_to_open: bool) -> void:
 	var icon: TextureRect = buttons.breed.get_node("Icon")

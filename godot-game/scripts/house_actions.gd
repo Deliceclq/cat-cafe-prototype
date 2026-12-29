@@ -15,6 +15,7 @@ const RESCUE_NAMES := [
 	"银星", "麦芽", "黑糖", "小雪", "奶茶"
 ]
 const Competition = preload("res://scripts/competition.gd")
+const CompetitionBracket = preload("res://scripts/competition_bracket.gd")
 
 var _ui
 var _timers: Array[Dictionary] = []
@@ -22,11 +23,16 @@ var _nursery := Nursery.new()
 var _adoption := preload("res://scripts/adoption_view.gd").new()
 var _shown_cleanliness := -1
 var _shown_wish := {}
+var _competition_playing := false
+var _competition_timer_pending := false
 
 func open(key: String, main, context: Dictionary = {}) -> void:
 	if not GameState.unlocked(key):
 		return
 	_ui = main
+	if key != "competition":
+		_competition_playing = false
+		_competition_timer_pending = false
 	_timers.clear()
 	match key:
 		"clinic": _clinic()
@@ -40,51 +46,137 @@ func open(key: String, main, context: Dictionary = {}) -> void:
 		"competition": _competition()
 
 func _competition() -> void:
+	# The competition panel can be opened from a stale shortcut while another
+	# modal is closing. Keep the page rebuild bounded and avoid holding a stale
+	# reference to the scene HUD.
+	if not is_instance_valid(_ui):
+		return
 	GameState.competition_reset_day()
+	# Saves created during the first competition prototype may contain a
+	# partial `competition` dictionary. Treat it as an empty run instead of
+	# trying to cast malformed bracket/match values while building the panel.
+	if not _competition_data_valid(GameState.competition):
+		GameState.competition = {}
+		GameState.save_game()
 	_ui.panel_start("competition", "猫咪大赛", "每日 3 次 · 8 猫淘汰赛 · 参赛不影响猫咖、繁育和派遣")
 	if not GameState.competition.is_empty():
 		var current: Dictionary = GameState.competition
 		var status := "已完成" if current.get("finished", false) else "正在进行：%s" % Competition.round_name(int(current.get("round", 0)))
 		_ui.panel_line("%s  ·  %s  ·  已击败 %d 只" % [String(current.get("cat_name", "我的猫")), status, int(current.get("beaten", 0))])
-		_show_competition_rounds(current)
-		if not current.get("finished", false):
-			_ui.add_feature_button("进行下一轮", _competition_round, false, "star", Flat.YELLOW)
-		else:
+		_competition_tree(current)
+		if current.get("finished", false):
 			var outcome := "赢下决赛" if current.get("eliminated", "") == "冠军" else "淘汰于" + String(current.get("eliminated", ""))
 			_ui.panel_line(outcome + " · 奖励已领取")
 			_ui.add_feature_button("选择另一只猫", _competition_replace, false, "back", Flat.MINT)
+		elif not _competition_playing:
+			_queue_competition_round()
 		return
 	_ui.panel_line("今日剩余 %d 次 · 选择一只猫参赛" % GameState.competition_available())
-	for cat in GameState.cats:
+	# A malformed/old save should never create an unbounded panel and make the
+	# local game appear frozen. Only owned cats can enter, and the roster is
+	# capped to the first 24 rows with a clear hint for the rest.
+	var visible_cats := mini(GameState.cats.size(), 24)
+	for index in visible_cats:
+		var cat: Dictionary = GameState.cats[index]
+		if cat.is_empty():
+			continue
 		var reason := "生病或治疗中" if cat.sick or cat.get("treatment", false) else ""
 		var label := "%s · %s · 吸引力 %s" % [cat.name, cat.breed, Economy.attraction_text(cat)]
 		if not reason.is_empty(): label += "\n不可参赛：" + reason
 		_ui.add_feature_button(label, _competition_start.bind(int(cat.id)), not reason.is_empty(), "star", Flat.MINT, Roster.coat_for(cat))
+	if GameState.cats.size() > visible_cats:
+		_ui.panel_line("还有 %d 只猫咪，请先从「我的猫咪」选择参赛猫" % (GameState.cats.size() - visible_cats))
 
 func _competition_start(id: int) -> void:
-	if GameState.start_competition(id): _competition()
+	if GameState.start_competition(id):
+		_competition_playing = true
+		_competition()
+		_queue_competition_round()
 	else: _ui.show_notice("今天的参赛次数已用完，或这只猫暂时不能参赛")
 
 func _competition_round() -> void:
+	_competition_timer_pending = false
 	var result := GameState.play_competition_round()
-	if result.is_empty(): return
+	if result.is_empty():
+		_competition_playing = false
+		return
 	_competition()
 	_ui.show_notice("%s：%s" % [result.round_name, "晋级" if result.won else "淘汰"])
+	if bool(result.get("finished", false)):
+		_competition_playing = false
+	else:
+		_queue_competition_round()
+
+func _queue_competition_round() -> void:
+	if _competition_timer_pending or not _competition_playing or not is_instance_valid(_ui) or _ui._page != "competition":
+		return
+	_competition_timer_pending = true
+	_ui.get_tree().create_timer(1.35).timeout.connect(_competition_round)
+
+func _competition_line(parent: Control, from: Vector2, to: Vector2) -> void:
+	var line := ColorRect.new()
+	line.color = Color("d5b47a")
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var delta := to - from
+	line.size = Vector2(delta.length(), 4)
+	line.position = (from + to) * 0.5
+	line.pivot_offset = Vector2(line.size.x * 0.5, 2)
+	line.rotation = delta.angle()
+	parent.add_child(line)
+
+func _competition_card(parent: Control, rect: Rect2, name: String, portrait: Texture2D, state: String, active := false) -> void:
+	var card: Panel = _ui.top_hud.plate(parent, rect, "d7f1e7" if active else "fff7e7", 18)
+	if portrait:
+		_ui.top_hud.image(card, portrait, Rect2(5, 5, 47, 47))
+	var title: Label = _ui.top_hud.text(card, name, Rect2(55, 5, rect.size.x - 61, 25), 16, Flat.INK)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	var note: Label = _ui.top_hud.text(card, state, Rect2(55, 30, rect.size.x - 61, 20), 14, "4f806c" if active else Flat.MUTED)
+	note.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+
+func _competition_tree(data: Dictionary) -> void:
+	var tree := CompetitionBracket.new()
+	tree.name = "CompetitionBracket"
+	var entrants: Array[String] = [String(data.get("cat_name", "我的猫"))]
+	var portraits: Array[Texture2D] = []
+	var player := GameState.get_cat(int(data.get("cat_id", -1)))
+	if not player.is_empty():
+		portraits.append(Roster.portrait_for(player, true))
+	var others := GameState.cats.filter(func(cat): return int(cat.id) != int(data.get("cat_id", -1)))
+	others.shuffle()
+	for i in range(1, 8):
+		if i - 1 < others.size():
+			entrants.append(String(others[i - 1].name))
+			portraits.append(Roster.portrait_for(others[i - 1], true))
+		else:
+			entrants.append("挑战者 %d" % (i + 1))
+			portraits.append(null)
+	var view_data := data.duplicate(true)
+	view_data["entrants"] = entrants
+	view_data["portraits"] = portraits
+	tree.setup(view_data)
+	_ui.feature_actions.add_child(tree)
 
 func _competition_replace() -> void:
 	GameState.competition = {}
 	GameState.save_game()
 	_competition()
 
-func _show_competition_rounds(data: Dictionary) -> void:
-	_ui.panel_line("晋级路径  8 强 → 4 强 → 决赛 → 冠军")
-	var matches: Array = data.get("matches", [])
-	for i in 3:
-		var state := "等待进行"
-		if i < matches.size():
-			var m: Dictionary = matches[i]
-			state = "%s  %d : %d  %s" % [m.opponent, m.player_score, m.opponent_score, "晋级" if m.won else "本轮淘汰"]
-		_ui.panel_line("%s · %s" % [Competition.round_name(i), state])
+func _competition_data_valid(data: Dictionary) -> bool:
+	if data.is_empty():
+		return true
+	if not data.has("cat_id") or not data.has("bracket") or not data.has("matches"):
+		return false
+	var bracket: Variant = data.get("bracket")
+	var matches: Variant = data.get("matches")
+	if not bracket is Array or bracket.size() < 3 or not matches is Array:
+		return false
+	for entry in bracket:
+		if not entry is Dictionary:
+			return false
+	for entry in matches:
+		if not entry is Dictionary:
+			return false
+	return true
 
 func refresh_adoption(new_day: bool) -> void:
 	_adoption.refresh(new_day)
@@ -166,7 +258,9 @@ func _clinic() -> void:
 	_inspection("clinic", "确认空床 %d 个" % (capacity - occupied))
 	if capacity < 5:
 		var cost := 300 + GameState.house_level * 250
-		_ui.add_feature_button("增设 1 个床位   ·   %d 金币" % cost, _expand_clinic, false, "clinic", Flat.YELLOW)
+		var expand: Button = _ui.add_feature_button("增设 1 个床位   ·   %d 金币" % cost, _expand_clinic,
+			GameState.coins < cost, "clinic", Flat.YELLOW)
+		Flat.price_button(expand, cost, GameState.coins)
 	else:
 		_ui.panel_line("治疗室已满级")
 
@@ -427,6 +521,8 @@ func _market(rescue := false) -> void:
 		Flat.skin(refresh, Flat.YELLOW, 22, 32)
 		refresh.disabled = count >= 10
 		refresh.text = "刷新次数已用完" if refresh.disabled else ("免费刷新一次" if free else "刷新  ·  %d 金币" % [100 * (count + 1)])
+		if not free and not refresh.disabled:
+			Flat.price_button(refresh, 100 * (count + 1), GameState.coins)
 		var grid := GridContainer.new()
 		grid.name = "MarketGrid"
 		grid.columns = 3
@@ -481,7 +577,8 @@ func _market_card(parent: Control, key: String, cat: Dictionary, action: Callabl
 		var width := Flat.font().get_string_size(str(price), HORIZONTAL_ALIGNMENT_LEFT, -1, 23).x
 		var x := floorf((w - width - 36) / 2)
 		hud.image(card, Flat.icon("coin"), Rect2(x, 295, 34, 34))
-		hud.text(card, str(price), Rect2(x + 34, 288, width + 5, 47), 23, "75431d").name = "Price"
+		hud.text(card, str(price), Rect2(x + 34, 288, width + 5, 47), 23,
+			Flat.price_color(price, GameState.coins)).name = "Price"
 
 func _refresh_offers(free: bool, count: int) -> void:
 	if GameState.market_unseen() or market_free() != free or count != GameState.market_refreshes:
@@ -541,7 +638,12 @@ func _offer_detail(offer: Dictionary, rescue_day := "") -> void:
 		var buy := "购买   ·   %d 金币" % price
 		if full or GameState.coins < price:
 			buy = ("暂无空位" if full else "金币不足") + "   ·   售价 %d 金币" % price
-		_ui.add_feature_button(buy, _purchase.bind(offer), full or GameState.coins < price, "coin", Flat.YELLOW).name = "BuyMarketCat"
+		var buy_button: Button = _ui.add_feature_button(buy, _purchase.bind(offer), full or GameState.coins < price, "coin", Flat.YELLOW)
+		# A full cattery is a capacity error, while a red amount specifically
+		# communicates that the price is above the current balance.
+		if not full:
+			Flat.price_button(buy_button, price, GameState.coins)
+		buy_button.name = "BuyMarketCat"
 		var lock_text := "解除锁定" if locked else "锁定这只猫"
 		if not held.is_empty() and not locked:
 			lock_text += "   ·   替换「%s」" % held.name
@@ -591,7 +693,10 @@ func _clean() -> void:
 	_ui.panel_line("猫舍 %d 级   ·   %d 只猫   ·   持有 %d 金币" % [GameState.house_level, GameState.cats.size(), GameState.coins])
 	_inspection("clean", "检查清洁度，不花金币")
 	var clean := GameState.room_cleanliness >= 100
-	_ui.add_feature_button("房间已经很干净了" if clean else "清洁至 100   ·   %d 金币" % GameState.cleaning_cost(), _clean_room, clean, "clean", Flat.MINT)
+	var clean_button: Button = _ui.add_feature_button("房间已经很干净了" if clean else "清洁至 100   ·   %d 金币" % GameState.cleaning_cost(), _clean_room,
+		clean or GameState.coins < GameState.cleaning_cost(), "clean", Flat.MINT)
+	if not clean:
+		Flat.price_button(clean_button, GameState.cleaning_cost(), GameState.coins)
 
 func _clean_room() -> void:
 	if GameState.room_cleanliness < 100:
@@ -661,7 +766,9 @@ func _house() -> void:
 			details += "\n市场新增%s品质" % GameState.quality_name(GameState.market_quality_limit(next))
 		_ui.panel_line(details)
 		_ui.meter("扩建资金   %d / %d" % [mini(cost, GameState.coins), cost], mini(cost, GameState.coins), cost, "coin")
-		_ui.add_feature_button("升级猫舍   ·   %d 金币" % cost, _upgrade_house.bind(level), false, "plus", Flat.YELLOW)
+		var upgrade: Button = _ui.add_feature_button("升级猫舍   ·   %d 金币" % cost, _upgrade_house.bind(level),
+			GameState.coins < cost, "plus", Flat.YELLOW)
+		Flat.price_button(upgrade, cost, GameState.coins)
 
 func _upgrade_house(level: int) -> void:
 	if level != GameState.house_level or level >= Progression.RELEASE_LEVEL:

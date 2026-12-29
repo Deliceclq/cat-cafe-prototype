@@ -20,6 +20,29 @@ var _ui
 var _visitors := preload("res://scripts/visitor_view.gd").new()
 var _shop := preload("res://scripts/shop_view.gd").new()
 var _weekly := false
+var _event_index := 0
+var _bag_room := "house"
+var _bag_category := "furniture"
+
+# The inventory deliberately follows the shop taxonomy.  Keep the stock key
+# next to the presentation data so adding a new consumable does not require a
+# second, long inventory row in the panel.
+const BAG_CATEGORIES := {
+	"furniture": "家具",
+	"food": "食物",
+	"health": "护理",
+	"toy": "玩具",
+	"boost": "加速道具",
+}
+const BAG_GOODS := {
+	"food": {"name": "普通猫粮", "icon": "food", "stock": "food_stock", "unit": "份", "hint": "饱腹 +20 · 心情 +3 · 健康 +2"},
+	"premium": {"name": "高级猫粮", "icon": "bowl", "stock": "premium_food", "unit": "份", "hint": "饱腹 +40 · 自然消耗减半"},
+	"health": {"name": "营养护理包", "icon": "health", "stock": "health_items", "unit": "份", "hint": "使用后恢复 25 点健康"},
+	"toy": {"name": "普通玩具", "icon": "wand", "stock": "toy_uses", "unit": "次", "hint": "每次陪玩增加 12 点心情"},
+	"premium_toys": {"name": "高级玩具", "icon": "wand", "stock": "premium_toys", "unit": "次", "hint": "每次陪玩增加更多心情"},
+	"breed": {"name": "繁育加速", "icon": "breed", "stock": "breed_boosts", "unit": "份", "hint": "减少本窝繁育等待时间"},
+	"clinic": {"name": "治疗加速", "icon": "clinic", "stock": "treatment_boosts", "unit": "份", "hint": "缩短治疗室等待时间"},
+}
 
 func open(key: String, main) -> void:
 	if not GameState.unlocked(key):
@@ -102,24 +125,141 @@ func _toggle_badges() -> void:
 	_manager()
 
 func _bag() -> void:
-	_ui.panel_start("bag", "我的物品", "猫粮 %d 份    ·    玩具剩余 %d 次" % [GameState.food_stock, GameState.toy_uses])
-	var supplies := "高级猫粮 ×%d   ·   高级玩具 ×%d\n" % [GameState.premium_food, GameState.premium_toys]
+	if _ui.scene_mode in ROOM_NAMES:
+		_bag_room = _ui.scene_mode
+	_bag_view(_bag_room, _bag_category)
+
+func _bag_view(room: String, category: String) -> void:
+	_bag_room = room if ROOM_NAMES.has(room) else "house"
+	var allowed := _bag_categories_for(_bag_room)
+	_bag_category = category if category in allowed else String(allowed[0])
+	var total := _bag_total_items()
+	_ui.panel_start("bag", "我的物品", "已拥有 %d 类物品 · 选择分类查看库存，家具可直接进入装饰" % total)
+	var hud = _ui.top_hud
+	var tabs := Control.new()
+	tabs.name = "BagTabs"
+	tabs.position = Vector2.ZERO
+	tabs.size = Vector2(578, 154)
+	tabs.custom_minimum_size = Vector2(578, 154)
+	tabs.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	hud.plate(tabs, Rect2(0, 0, 578, 154), Flat.SOFT, 28)
+	for i in 2:
+		var target := "house" if i == 0 else "cafe"
+		var tab: Button = hud.button(tabs, "BagRoom_" + target, Rect2(i * 289, 0, 289, 68), _bag_view.bind(target, "furniture"))
+		Flat.skin(tab, Flat.MINT if target == _bag_room else Flat.PAPER, 24, 30)
+		tab.text = ROOM_NAMES[target] + "用品"
+		if not GameState.unlocked("decor"):
+			tab.disabled = true
+	for i in allowed.size():
+		var key := String(allowed[i])
+		var width := floorf(578.0 / allowed.size())
+		var tab: Button = hud.button(tabs, "BagCategory_" + key, Rect2(i * width, 76, width - 6, 62), _bag_view.bind(_bag_room, key))
+		Flat.skin(tab, Flat.YELLOW if key == _bag_category else Flat.PAPER, 19, 25)
+		tab.text = BAG_CATEGORIES[key]
+	_ui.feature_tabs.add_child(tabs)
+	if _bag_category == "furniture":
+		if GameState.unlocked("decor"):
+			_render_bag_furniture(_bag_room)
+		else:
+			_ui.empty_note("店长 4 级开放家具和装饰", "decor")
+	else:
+		_render_bag_goods(_bag_category)
+
+func _bag_categories_for(room: String) -> Array:
+	if room == "cafe":
+		return ["furniture"]
+	var result: Array = ["furniture", "food", "health", "toy"]
 	if GameState.unlocked("breed"):
-		supplies += "繁育加速 ×%d   ·   " % GameState.breed_boosts
-	_ui.panel_line(supplies + "治疗加速 ×%d" % GameState.treatment_boosts)
-	if not GameState.unlocked("decor"):
-		_ui.empty_note("店长 4 级开放家具和装饰", "decor")
-		return
+		result.append("boost")
+	return result
+
+func _bag_total_items() -> int:
+	var count := 0
 	for room in ROOM_NAMES:
-		var owned: Array = ROOMS[room].filter(func(k): return GameState.furniture.get(k, 0) > 0)
-		var heading: Label = _ui.panel_line(ROOM_NAMES[room] + "家具")
-		heading.add_theme_color_override("font_color", Color(Flat.INK))
-		heading.add_theme_font_size_override("font_size", 28)
-		if owned.is_empty():
-			_ui.panel_line("暂无家具")
-		for key in owned:
-			_furniture_line(key, int(GameState.furniture[key]), _stock_text(key, room), true)
-	_ui.add_feature_button("装饰当前%s" % ROOM_NAMES[_ui.scene_mode], _decor, false, "decor", Flat.YELLOW)
+		for key in ROOMS[room]:
+			if int(GameState.furniture_counts.get(key, 0)) > 0:
+				count += 1
+	for group in ["food", "health", "toy", "boost"]:
+		for key in _bag_goods_for(group):
+			if int(GameState.get(String(BAG_GOODS[key].stock))) > 0:
+				count += 1
+	return count
+
+func _bag_goods_for(category: String) -> Array:
+	match category:
+		"food": return ["food", "premium"]
+		"health": return ["health"]
+		"toy": return ["toy", "premium_toys"]
+		"boost": return ["breed", "clinic"]
+	return []
+
+func _render_bag_goods(category: String) -> void:
+	var grid := GridContainer.new()
+	grid.name = "BagGoodsGrid"
+	grid.columns = 3
+	grid.custom_minimum_size.x = 578
+	grid.add_theme_constant_override("h_separation", 13)
+	grid.add_theme_constant_override("v_separation", 14)
+	_ui.feature_actions.add_child(grid)
+	for key in _bag_goods_for(category):
+		_bag_goods_card(grid, key)
+
+func _bag_goods_card(grid: GridContainer, key: String) -> void:
+	var data: Dictionary = BAG_GOODS[key]
+	var card := Control.new()
+	card.name = "BagItem_" + key
+	card.custom_minimum_size = Vector2(184, 228)
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	grid.add_child(card)
+	_ui.top_hud.plate(card, Rect2(0, 0, 184, 228), "f6efdf", 26)
+	_ui.top_hud.plate(card, Rect2(37, 10, 110, 110), "ffedc0" if key in ["food", "premium"] else "f7dfd4", 55)
+	_ui.top_hud.image(card, Flat.icon(String(data.icon)), Rect2(43, 16, 98, 98))
+	_ui.top_hud.text(card, String(data.name), Rect2(5, 121, 174, 31), 21)
+	var amount := int(GameState.get(String(data.stock)))
+	_ui.top_hud.text(card, "已拥有 ×%d %s" % [amount, data.unit], Rect2(5, 154, 174, 29), 18, Flat.INK if amount > 0 else Flat.MUTED)
+	_ui.top_hud.text(card, String(data.hint), Rect2(7, 184, 170, 34), 14, Flat.MUTED)
+
+func _render_bag_furniture(room: String) -> void:
+	var grid := GridContainer.new()
+	grid.name = "BagFurnitureGrid"
+	grid.columns = 3
+	grid.custom_minimum_size.x = 578
+	grid.add_theme_constant_override("h_separation", 13)
+	grid.add_theme_constant_override("v_separation", 14)
+	_ui.feature_actions.add_child(grid)
+	for key in ROOMS[room]:
+		_bag_furniture_card(grid, key, room)
+
+func _bag_furniture_card(grid: GridContainer, key: String, room: String) -> void:
+	var card := Control.new()
+	card.name = "BagFurniture_" + key
+	card.custom_minimum_size = Vector2(184, 282)
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	grid.add_child(card)
+	_ui.top_hud.plate(card, Rect2(0, 0, 184, 282), "f6efdf", 26)
+	_ui.top_hud.plate(card, Rect2(34, 9, 116, 116), "deefe6", 58)
+	_ui.top_hud.image(card, load("res://assets/ui/room_furniture/%s.png" % key), Rect2(33, 8, 118, 118))
+	_ui.top_hud.text(card, NAMES[key], Rect2(5, 128, 174, 30), 21)
+	var owned := int(GameState.furniture_counts.get(key, 0))
+	var placed := GameState.furniture_placed_count(room, key)
+	_ui.top_hud.text(card, "已拥有 ×%d" % owned, Rect2(6, 160, 86, 27), 17, Flat.INK if owned > 0 else Flat.MUTED)
+	_ui.top_hud.text(card, "已摆放 %d" % placed, Rect2(94, 160, 84, 27), 16, Flat.MUTED)
+	var detail: Button = _ui.top_hud.button(card, "Detail", Rect2(8, 196, 78, 63), _furniture_detail.bind(key))
+	Flat.skin(detail, Flat.PAPER, 18, 22)
+	detail.text = "详情"
+	var decorate: Button = _ui.top_hud.button(card, "Decorate", Rect2(96, 196, 80, 63), _decorate_room.bind(room))
+	Flat.skin(decorate, Flat.YELLOW, 18, 22)
+	decorate.text = "装饰"
+	decorate.disabled = owned <= 0
+
+func _decorate_room(room: String) -> void:
+	if not GameState.unlocked("decor"):
+		return
+	_ui._close_page()
+	if _ui.scene_mode == room:
+		_ui.open_action("decor")
+	else:
+		_ui._go_to_room(room, "decor")
 
 func _album() -> void:
 	# Several breeds share an animation sheet. Collection progress follows the
@@ -246,26 +386,52 @@ func _back_to_rare(offset: int) -> void:
 	rare_album(_ui)
 	_ui._scroll.set_deferred("scroll_vertical", offset)
 
-func _events() -> void:
+func _event_page_nav(total: int, index: int) -> void:
+	if total <= 1:
+		return
+	var row := Control.new()
+	row.name = "EventPager"
+	row.custom_minimum_size = Vector2(0, 68)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ui.feature_actions.add_child(row)
+	var previous: Button = _ui.top_hud.button(row, "PreviousEvent", Rect2(0, 0, 180, 68), _events.bind(index - 1))
+	Flat.skin(previous, Flat.SOFT, 21, 28)
+	previous.text = "‹  上一件"
+	previous.disabled = index <= 0
+	var counter: Label = _ui.top_hud.text(row, "%d / %d" % [index + 1, total], Rect2(190, 0, 198, 68), 22, Flat.MUTED)
+	counter.name = "EventCounter"
+	var next: Button = _ui.top_hud.button(row, "NextEvent", Rect2(398, 0, 180, 68), _events.bind(index + 1))
+	Flat.skin(next, Flat.MINT, 21, 28)
+	next.text = "下一件  ›"
+	next.disabled = index >= total - 1
+
+func _events(index := -1) -> void:
 	var pending := GameState.events.filter(func(item): return item.get("status") == "待处理")
 	var friends := GameState.cats.filter(func(cat): return not Regulars.profile(cat).is_empty())
 	_ui.panel_start("event", "事件列表", "待处理 %d 件    ·    常客 %d 位" % [pending.size(), friends.size()])
 	if not pending:
+		_event_index = 0
 		_ui.add_guide_link(["task", "play", "dispatch", "shift", "done"])
 		_ui.empty_note("邀请和来信都处理好了。\n有猫上岗营业时，每隔 3～6 分钟会有新邀请。", "moon")
-	for item in pending:
-		if item.get("kind") == "visit":
-			_visitors.card(_ui, item)
-			continue
-		if item.get("kind") == "adoption":
-			_photo(item)
-			continue
-		if item.get("kind") == "regular":
-			_letter(item)
-			continue
+		return
+	_event_index = clampi(index if index >= 0 else _event_index, 0, pending.size() - 1)
+	_event_page_nav(pending.size(), _event_index)
+	# Present one event per page. Resolving it removes it from the pending list,
+	# and rebuilding at the same index naturally advances to the next event.
+	var item: Dictionary = pending[_event_index]
+	if item.get("kind") == "visit":
+		_visitors.card(_ui, item)
+	elif item.get("kind") == "adoption":
+		_photo(item)
+	elif item.get("kind") == "regular":
+		_letter(item)
+	else:
 		_ui.panel_line("%s\n%s" % [item.title, item.description])
 		_ui.add_feature_button("接受   ·   获得 %d 金币" % item.reward, _resolve.bind(item, true), false, "check", Flat.MINT)
 		_ui.add_feature_button("婉拒", _resolve.bind(item, false), false, "close")
+	return
+	# Kept below the event page for the empty-state view only.
 	if not friends.is_empty():
 		_ui.panel_line("常客手记    ·    指名互动后可获得额外小费")
 	for cat in friends:
@@ -281,6 +447,11 @@ func _events() -> void:
 			caption += "期待下次见面    ·    小费 +%d" % record.tips
 		var button: Button = _ui.add_feature_button(caption, _ui.open_cat_profile.bind(int(cat.id)), false, "", "e5f1e8", Roster.coat_for(cat))
 		Roster.tint_button_icon(button, cat)
+
+## Reopen the event sheet without resetting the current page. Resolving an
+## event calls this so the next pending invitation is shown immediately.
+func refresh_events() -> void:
+	_events(_event_index)
 
 func _photo(item: Dictionary) -> void:
 	var photo := Control.new()
@@ -303,7 +474,7 @@ func _photo(item: Dictionary) -> void:
 
 func _read_photo(id: int) -> void:
 	GameState.resolve_event(id)
-	_events()
+	refresh_events()
 	_ui.refresh_ui()
 
 func _letter(item: Dictionary) -> void:
@@ -356,11 +527,11 @@ func _resolve(item: Dictionary, accept: bool, offer := "") -> void:
 			var blocked := Regulars.outing_blocked(GameState, cat)
 			if not blocked.is_empty():
 				_ui.show_notice(blocked)
-				_events()
+				refresh_events()
 				return
 			if offer != Regulars.outing_quote(GameState, cat, item):
 				_ui.show_notice("猫咪状态变化，已更新预计奖励")
-				_events()
+				refresh_events()
 				return
 		if GameState.resolve_event(int(item.id), accept):
 			var message := "已回信，期待下次见面"
@@ -375,12 +546,12 @@ func _resolve(item: Dictionary, accept: bool, offer := "") -> void:
 				message = "已将明信片收进猫咪档案"
 			_ui.show_notice(message)
 			_ui.refresh_ui()
-		_events()
+		refresh_events()
 		return
 	if item.status == "待处理" and GameState.resolve_event(int(item.id), accept):
 		_ui.show_notice("获得 %d 金币" % item.reward if accept else "已婉拒")
 		_ui.refresh_ui()
-	_events()
+	refresh_events()
 
 func tick_day() -> void:
 	if Tasks.roll(GameState):
@@ -572,6 +743,7 @@ func _furniture_detail(key: String) -> void:
 		if GameState.coins < cost:
 			label += "（金币不足）"
 		var upgrade: Button = _ui.add_feature_button(label, _upgrade_furniture.bind(key), GameState.coins < cost, "coin", Flat.YELLOW)
+		Flat.price_button(upgrade, cost, GameState.coins)
 		upgrade.name = "UpgradeFurniture"
 	else:
 		_ui.panel_line("已达到最高等级")

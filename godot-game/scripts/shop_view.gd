@@ -4,12 +4,14 @@ extends RefCounted
 
 const Flat = preload("res://scripts/flat_ui.gd")
 const Layout = preload("res://scripts/room_editor.gd")
-const FILTERS := {"all": "全部", "food": "猫粮", "toy": "玩具", "boost": "加速", "house": "家具"}
+const FILTERS := {"all": "全部", "food": "猫粮", "health": "护理", "toy": "玩具", "boost": "加速", "house": "家具"}
 const GOODS := {
 	"food": {"name": "普通猫粮", "icon": "food", "stock": "food_stock", "group": "food", "unit": "份",
 		"effect": "饱腹 +20，心情 +3，健康 +2"},
 	"premium": {"name": "高级猫粮", "icon": "bowl", "stock": "premium_food", "group": "food", "unit": "份",
 		"effect": "饱腹 +40，心情 +3，健康 +2\n1 小时内自然饱腹消耗减半"},
+	"health": {"name": "营养护理包", "icon": "health", "stock": "health_items", "group": "health", "unit": "份",
+		"effect": "使用后健康 +25。健康低于 60 时可使用，不能替代治疗室"},
 	"toy": {"name": "普通玩具", "icon": "wand", "stock": "toy_uses", "group": "toy", "unit": "次",
 		"effect": "每次陪玩增加 12 点心情，也可用于繁育照护"},
 	"breed": {"name": "繁育加速", "icon": "breed", "stock": "breed_boosts", "group": "boost", "unit": "份",
@@ -17,7 +19,7 @@ const GOODS := {
 	"clinic": {"name": "治疗加速", "icon": "clinic", "stock": "treatment_boosts", "group": "boost", "unit": "份",
 		"effect": "给治疗中的猫咪使用 1 份，立即康复"}
 }
-const TINT := {"food": "ffedc0", "toy": "fce0d8", "boost": "e8e4f6", "house": "deefe6", "cafe": "e2edf4"}
+const TINT := {"food": "ffedc0", "health": "f7dfd4", "toy": "fce0d8", "boost": "e8e4f6", "house": "deefe6", "cafe": "e2edf4"}
 const ACTIVITIES := {
 	"cat_tree": "摆好后，猫咪会跳上顶层探头张望",
 	"coffee_table": "摆好后，猫咪会跳上桌垫舔爪洗脸",
@@ -43,7 +45,7 @@ func open(main, category: String, names: Dictionary, effect: Callable) -> void:
 func _products() -> Array:
 	var products: Array
 	if _category == "all":
-		products = ["food", "premium", "toy"] + Layout.ROOMS.house + GameState.BOOST_PRICES.keys()
+		products = ["food", "premium", "health", "toy"] + Layout.ROOMS.house + GameState.BOOST_PRICES.keys()
 	elif _category in Layout.ROOMS:
 		products = Layout.ROOMS[_category]
 	else:
@@ -59,6 +61,7 @@ func _price(key: String) -> int:
 	match key:
 		"food": return GameState.FOOD_PRICE
 		"premium": return GameState.PREMIUM_FOOD_PRICE
+		"health": return GameState.HEALTH_ITEM_PRICE
 		"toy": return GameState.TOY_PRICE
 		"breed", "clinic": return GameState.boost_price(key)
 	return GameState.FURNITURE_PRICE
@@ -165,11 +168,13 @@ func _card(grid: GridContainer, key: String) -> void:
 	hud.image(card, item.art, Rect2(32, 8, 120, 120)).name = "Art"
 	hud.text(card, item.name, Rect2(2, 124, 180, 37), 25)
 	hud.text(card, "已有 %d %s" % [item.owned, item.unit], Rect2(3, 161, 178, 30), 19, Flat.MUTED).name = "Stock"
-	var price := str(_price(key))
+	var price_value := _price(key)
+	var price := str(price_value)
 	var width := Flat.font().get_string_size(price, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
 	var left := floorf((184 - width - 39) / 2)
 	hud.image(card, Flat.icon("coin"), Rect2(left, 193, 36, 36))
-	hud.text(card, price, Rect2(left + 36, 190, width + 8, 40), 24, "8f4b25").name = "Price"
+	hud.text(card, price, Rect2(left + 36, 190, width + 8, 40), 24,
+		Flat.price_color(price_value, GameState.coins)).name = "Price"
 	var buy: Button = hud.button(card, "Buy_" + key, Rect2(10, 231, 164, 62), _preview.bind(key))
 	Flat.skin(buy, Flat.YELLOW, 24, 31)
 	buy.text = "购买"
@@ -195,7 +200,9 @@ func _detail(key: String, count: int) -> void:
 	var preview := _row("Preview", 326)
 	hud.plate(preview, Rect2(0, 0, 578, 326), TINT[item.group], 32)
 	hud.image(preview, item.art, Rect2(163, 12, 252, 245))
-	hud.text(preview, "单价 %d 金币 / %s" % [unit_price, item.unit], Rect2(8, 258, 562, 50), 25)
+	var unit_price_label: Label = hud.text(preview, "单价 %d 金币 / %s" % [unit_price, item.unit],
+		Rect2(8, 258, 562, 50), 25, Flat.price_color(unit_price, GameState.coins))
+	unit_price_label.name = "UnitPrice"
 	var activity: String = ACTIVITIES.get(key, "")
 	var effect: Label = _ui.panel_line(item.effect)
 	effect.custom_minimum_size.y = 204 if activity.is_empty() else 135
@@ -216,6 +223,7 @@ func _detail(key: String, count: int) -> void:
 	if total > GameState.coins:
 		label += "（金币不足）"
 	var confirm: Button = _ui.add_feature_button(label, _confirm.bind(key, count, unit_price), total > GameState.coins, "coin", Flat.YELLOW)
+	Flat.price_button(confirm, total, GameState.coins)
 	confirm.name = "Confirm" + prefix
 	_ui.add_feature_button("返回商店", back, false, "back").name = "BackToShop"
 	_ui._fit_sheet()
@@ -235,6 +243,7 @@ func _confirm(key: String, count: int, unit_price: int) -> void:
 	match key:
 		"food", "premium": bought = GameState.buy_food(count, key == "premium")
 		"toy": bought = GameState.buy_toys(count)
+		"health": bought = GameState.buy_health_items(count)
 		"breed", "clinic": bought = GameState.buy_boost(key, count)
 		_:
 			bought = GameState.buy_furniture(key, count)

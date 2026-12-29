@@ -59,8 +59,9 @@ func tick(main = _ui) -> void:
 				for index in GameState.cafe_slots.size():
 					var cat := GameState.cafe_cat_at(index)
 					if not cat.is_empty():
-						var button: Button = main.feature_actions.get_node("CafeSlot%d" % index)
-						button.text = _shift_cat(main.cafe_service, index, cat)
+						var row: Control = main.feature_actions.get_node("CafeSlot%d" % index)
+						var details: Label = row.get_node("DetailsText")
+						details.text = _shift_cat(main.cafe_service, index, cat)
 			else:
 				main.feature_body.text = _assign_summary(main.cafe_service, _slot)
 		"cafe":
@@ -87,8 +88,8 @@ func _shift_summary(service) -> String:
 
 func _shift_cat(service, index: int, cat: Dictionary) -> String:
 	var stats: Dictionary = service.cat_stats(int(cat.id))
-	return "%d 号位   %s  Lv.%d  ·  %s   撤下\n吸引力 %s   ·   今日互动 %d 金币%s" % [
-		index + 1, cat.name, Economy.level(cat), cat.quality, Economy.attraction_text(cat), stats.fees, _matching_note(cat)]
+	return "%d 号位   %s  Lv.%d\n吸引力 %s   ·   今日互动 %d 金币%s" % [
+		index + 1, cat.name, Economy.level(cat), Economy.attraction_text(cat), stats.fees, _matching_note(cat)]
 
 func _matching_note(cat: Dictionary) -> String:
 	if not Preferences.matches(_group, cat):
@@ -134,17 +135,38 @@ func _shift(main, slot := -1) -> void:
 		else:
 			var caption := _shift_cat(main.cafe_service, index, cat)
 			var fill := "d7f1e7" if Preferences.matches(_group, cat) else "f6e9cc"
-			_watch = main.add_feature_button(caption, _remove.bind(main, index, int(cat.id)), false, "", fill, Roster.coat_for(cat))
-			Roster.tint_button_icon(_watch, cat)
-		_watch.name = "CafeSlot%d" % index
+			# The cat information and the destructive action have separate hit
+			# areas. Tapping the cat opens its full profile, while only the right
+			# button takes it off shift.
+			var row := Control.new()
+			row.name = "CafeSlot%d" % index
+			row.custom_minimum_size = Vector2(0, 99)
+			row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			main.feature_actions.add_child(row)
+			main.top_hud.plate(row, Rect2(0, 0, 578, 99), fill, 32)
+			var detail: Button = main.top_hud.button(row, "CatDetails", Rect2(0, 0, 452, 99), main.open_cat_profile.bind(int(cat.id)))
+			detail.mouse_filter = Control.MOUSE_FILTER_PASS
+			main.top_hud.image(row, Roster.portrait_for(cat), Rect2(18, 7, 84, 84))
+			var detail_text: Label = main.top_hud.text(row, caption, Rect2(112, 7, 210, 84), 20, Flat.INK)
+			detail_text.name = "DetailsText"
+			detail_text.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			detail_text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			Flat.cat_badges(row, cat, Rect2(330, 8, 112, 34), 16)
+			var remove: Button = main.top_hud.button(row, "RemoveCat", Rect2(455, 10, 113, 79), _remove.bind(main, index, int(cat.id)))
+			Flat.skin(remove, "ffd8c9", 21, 30, "7d3429")
+			remove.text = "撤下"
+			_watch = remove
 	for cat in main.cafe_service.active_cats():
 		if int(cat.satiety) < 15:
 			main.add_feature_button("喂食%s  ·  消耗 1 份猫粮" % cat.name, _feed.bind(main, int(cat.id)),
 				GameState.food_stock + GameState.premium_food < 1, "bowl", Flat.YELLOW).name = "CafeFeed%d" % cat.id
 	if GameState.room_cleanliness < 20:
 		var cost := GameState.cleaning_cost()
-		main.add_feature_button("清洁房间  ·  %d 金币" % cost, _clean.bind(main),
-			GameState.coins < cost, "clean", Flat.MINT).name = "CafeClean"
+		var clean_button: Button = main.add_feature_button("清洁房间  ·  %d 金币" % cost, _clean.bind(main),
+			GameState.coins < cost, "clean", Flat.MINT)
+		Flat.price_button(clean_button, cost, GameState.coins)
+		clean_button.name = "CafeClean"
 	if _group.has("menu") and GameState.unlocked("menu"):
 		main.add_feature_button("调整菜单  ·  " + _group.target + Preferences.bonus_label(_group),
 			open.bind("menu", main), false, "menu", "ffedb8")
@@ -204,6 +226,21 @@ func _menu(main) -> void:
 		var choice: Button = main.add_feature_button(caption, _select_menu.bind(main, key), current == key, icon,
 			"ffedb8" if preferred else Flat.SOFT)
 		choice.name = "CafeMenu_" + key
+		if preferred and GameState.settings.badges:
+			# The rotating guest preference is an actionable recommendation. Keep
+			# the badge on the card itself so it is visible without opening details.
+			var recommend := Panel.new()
+			recommend.name = "Recommend"
+			recommend.add_theme_stylebox_override("panel", Flat.box("4f9278", 14, Flat.PAPER, 2))
+			recommend.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			recommend.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+			recommend.offset_left = -48
+			recommend.offset_top = 8
+			recommend.offset_right = -10
+			recommend.offset_bottom = 39
+			choice.add_child(recommend)
+			var recommend_text: Label = main.top_hud.text(recommend, "荐", Rect2(0, 0, 38, 31), 17, "fffdf6")
+			recommend_text.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		if current == key:
 			_watch = choice
 			choice.add_theme_stylebox_override("disabled", choice.get_theme_stylebox("pressed").duplicate())
@@ -244,6 +281,8 @@ func _promo(main) -> void:
 		_watch = main.add_feature_button("%s    ·    %d 金币" % [item.label, item.cost],
 			_start_promotion.bind(main, key), not ready or GameState.coins < int(item.cost),
 			"camera" if key == "photo_day" else "note", Flat.YELLOW)
+		if ready:
+			Flat.price_button(_watch, int(item.cost), GameState.coins)
 
 func _start_promotion(main, key: String) -> void:
 	var service = main.cafe_service
@@ -336,7 +375,9 @@ func _manage(main) -> void:
 		extra += "\n" + "    ·    ".join(gains)
 	main.panel_line(extra)
 	main.meter("扩建资金   %d / %d" % [mini(cost, GameState.coins), cost], mini(cost, GameState.coins), cost, "coin")
-	main.add_feature_button("扩张猫咖    ·    %d 金币" % cost, _expand.bind(main), GameState.coins < cost, "plus", Flat.YELLOW)
+	var expand: Button = main.add_feature_button("扩张猫咖    ·    %d 金币" % cost, _expand.bind(main),
+		GameState.coins < cost, "plus", Flat.YELLOW)
+	Flat.price_button(expand, cost, GameState.coins)
 
 func _toggle(main) -> void:
 	var opened: bool = main.cafe_service.toggle_open()

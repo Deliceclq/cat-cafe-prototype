@@ -36,7 +36,15 @@ static func play_round(store) -> Dictionary:
 		return {}
 	var c: Dictionary = store.competition
 	var index := int(c.get("round", 0))
-	var opponent: Dictionary = c.bracket[index]
+	var raw_bracket: Variant = c.get("bracket", [])
+	if not raw_bracket is Array or index < 0 or index >= raw_bracket.size():
+		# A partially written old save must leave the panel usable. The caller
+		# can start a fresh run instead of indexing an invalid round.
+		return {}
+	var raw_opponent: Variant = raw_bracket[index]
+	if not raw_opponent is Dictionary:
+		return {}
+	var opponent: Dictionary = raw_opponent
 	var player_score := int(c.get("player_score", 0)) + index * 3
 	var opponent_score := int(opponent.get("opponent_score", 92))
 	var won := player_score >= opponent_score
@@ -58,6 +66,7 @@ static func play_round(store) -> Dictionary:
 		var placement := 1 if c.eliminated == "冠军" else (2 if c.wins == 2 else (4 if c.wins == 1 else 8))
 		reward = 150 + store.house_level * 50 + int(c.beaten) * 100
 		store.coins += reward
+		c.reward = reward
 		store.competition_history.push_front({"date": store.competition_date, "cat_name": c.cat_name, "wins": c.wins, "beaten": c.beaten, "placement": placement, "eliminated": c.eliminated, "reward": reward, "matches": c.matches.duplicate(true)})
 	store.competition = c
 	store.save_game()

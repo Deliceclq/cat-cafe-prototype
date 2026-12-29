@@ -438,6 +438,7 @@ func show_cat(id: int) -> void:
 					show_cat(id), "CafeClean")
 			_button_icon(clean, Flat.icon("clean"), 60)
 			clean.disabled = service.store.coins < cost
+			Flat.price_button(clean, cost, service.store.coins)
 		_action("撤下猫咖", func() -> void:
 			var slot: int = service.store.cafe_slots.find(id)
 			if slot >= 0:
@@ -474,6 +475,7 @@ func show_promotions() -> void:
 				refresh()
 				show_promotions(), "CafePromo_%s" % key)
 		node.disabled = not active.is_empty() or service.store.coins < int(promotion["cost"])
+		Flat.price_button(node, int(promotion["cost"]), service.store.coins)
 
 func show_report() -> void:
 	_open("猫咖营业报告", Flat.icon("report"))

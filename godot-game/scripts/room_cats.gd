@@ -38,6 +38,13 @@ var _recent_bytes := 0
 var _motion_requests := {}
 var _motion_attempts := {}
 var _motion_retry_at := {}
+var _press_cat_id := -1
+var _drag_cat_id := -1
+var _drag_offset := Vector2.ZERO
+var _drag_target := Vector2.ZERO
+var _hold_time := 0.0
+const HOLD_SECONDS := 0.34
+const DRAG_SPEED := 1320.0
 
 func _ready() -> void:
 	mouse_filter = MOUSE_FILTER_IGNORE
@@ -53,6 +60,7 @@ func _ready() -> void:
 
 func refresh(room: String, furniture: Array[Dictionary]) -> void:
 	if _room != room or _items != furniture:
+		_cancel_cat_drag()
 		var changed := _room != room
 		_room = room
 		_items = furniture
@@ -121,6 +129,113 @@ func refresh(room: String, furniture: Array[Dictionary]) -> void:
 		_visible_cats.append(cat)
 	_sync_motion()
 	queue_redraw()
+
+func cat_at(point: Vector2) -> Dictionary:
+	var best := {}
+	var distance := 78.0
+	for cat in _visible_cats:
+		if cat.waiting or cat.unwell:
+			continue
+		var d := point.distance_to(cat.pos)
+		if d < distance:
+			distance = d
+			best = cat
+	return best
+
+func press_cat(point: Vector2) -> bool:
+	var cat := cat_at(point)
+	if cat.is_empty() or not cat.route.is_empty() or not cat.perch.is_empty():
+		return false
+	_press_cat_id = int(cat.id)
+	_drag_offset = point - cat.pos
+	_drag_target = cat.pos
+	_hold_time = 0.0
+	return true
+
+func hold_cat(delta: float) -> void:
+	if _press_cat_id < 0 or _drag_cat_id >= 0:
+		return
+	_hold_time += delta
+	if _hold_time < HOLD_SECONDS:
+		return
+	var cat := _actor(_press_cat_id)
+	if cat.is_empty():
+		_cancel_cat_drag()
+		return
+	_drag_cat_id = _press_cat_id
+	_press_cat_id = -1
+	_stop(cat)
+	cat.perch = {}
+	cat.partner = -1
+	cat.action = "grab"
+	cat.phase = 0.0
+	cat.pause = 0.0
+	queue_redraw()
+
+func drag_cat(point: Vector2) -> bool:
+	if _drag_cat_id < 0:
+		return false
+	var cat := _actor(_drag_cat_id)
+	if cat.is_empty():
+		_cancel_cat_drag()
+		return false
+	# Keep the pointer as a destination. The actor advances toward it in
+	# advance(), giving the player a visible hand-held follow instead of a
+	# teleport on every touch/mouse event.
+	_drag_target = _nav.nearest(point - _drag_offset)
+	cat.goal = _drag_target
+	cat.action = "grab"
+	queue_redraw()
+	return true
+
+func release_cat(point: Vector2 = Vector2.ZERO) -> bool:
+	var was_dragging := _drag_cat_id >= 0
+	if was_dragging:
+		drag_cat(point)
+		var cat := _actor(_drag_cat_id)
+		if not cat.is_empty():
+			# Finish at the latest valid pointer destination, then let the normal
+			# standing transition settle the cat at that exact floor position.
+			cat.pos = _drag_target
+			cat.goal = cat.pos
+			cat.action = "stand"
+			cat.phase = 0.0
+			cat.resting = "sit"
+			cat.pose_left = _rng.randf_range(2.0, 3.5)
+			cat.pause = _rng.randf_range(28.0, 52.0)
+	_cancel_cat_drag()
+	queue_redraw()
+	return was_dragging
+
+func cancel_cat_press() -> void:
+	_cancel_cat_drag()
+
+func is_cat_dragging() -> bool:
+	return _drag_cat_id >= 0
+
+func is_cat_pressing() -> bool:
+	return _press_cat_id >= 0
+
+func _actor(id: int) -> Dictionary:
+	for cat in _visible_cats:
+		if int(cat.id) == id:
+			return cat
+	return {}
+
+func _cancel_cat_drag() -> void:
+	_press_cat_id = -1
+	_drag_cat_id = -1
+	_hold_time = 0.0
+	_drag_offset = Vector2.ZERO
+	_drag_target = Vector2.ZERO
+
+func _advance_drag(cat: Dictionary, dt: float) -> void:
+	var distance: float = cat.pos.distance_to(_drag_target)
+	if distance > 0.1:
+		cat.pos = cat.pos.move_toward(_drag_target, minf(distance, DRAG_SPEED * dt))
+	cat.goal = _drag_target
+	cat.action = "grab"
+	cat.phase = fposmod(cat.phase + dt, 1.0)
 
 # Actors with the same breed and quality share a single texture. Keep only
 # visible pages in memory, including when a cat is sold or transferred.
@@ -596,9 +711,13 @@ func _process(delta: float) -> void:
 
 func advance(dt: float) -> void:
 	_time += dt
+	hold_cat(dt)
 	if _room == "cafe":
 		_sync_guests(dt)
 	for cat in _visible_cats:
+		if int(cat.id) == _drag_cat_id:
+			_advance_drag(cat, dt)
+			continue
 		if cat.waiting:
 			continue
 		if not cat.perch.is_empty() and _use_furniture(cat, dt):
@@ -683,6 +802,10 @@ func _draw() -> void:
 		var baseline := origin + Vector2(44, 33)
 		draw_string_outline(ThemeDB.fallback_font, baseline, value, HORIZONTAL_ALIGNMENT_LEFT, -1, 29, 7, Color("6a341b") * tint)
 		draw_string(ThemeDB.fallback_font, baseline, value, HORIZONTAL_ALIGNMENT_LEFT, -1, 29, Color("ffef9e") * tint)
+	if _drag_cat_id >= 0:
+		var held := _actor(_drag_cat_id)
+		if not held.is_empty():
+			_draw_grabbing_hand(held.pos, _zoom_at(held.pos))
 
 var _regular_badge := Flat.box("fff7e9f0", 19, "f6c5a3", 2)
 
@@ -692,4 +815,27 @@ func _shadow(pos: Vector2, radius: float, opacity := 1.0) -> void:
 	color.a *= opacity
 	for i in 4:
 		draw_circle(Vector2.ZERO, radius - i * 5, color, true, -1, true)
+	draw_set_transform(Vector2.ZERO)
+
+## A small human hand is drawn directly so it reads as the player's hand,
+## rather than the paw icon used by the care buttons. It stays above the cat
+## while the cat follows the drag target with a short, smooth lag.
+func _draw_grabbing_hand(cat_pos: Vector2, zoom: float) -> void:
+	var scale := clampf(zoom * 1.08, .82, 1.18)
+	var palm := cat_pos + Vector2(36, -169 * zoom)
+	var skin := Color("f3b18f")
+	var highlight := Color("ffd2ae")
+	var outline := Color("74463f")
+	# Wrist and palm.
+	draw_set_transform(palm, 0.0, Vector2.ONE * scale)
+	draw_rect(Rect2(-10, -2, 24, 35), skin, true)
+	draw_circle(Vector2(2, 4), 18, skin, true, -1, true)
+	# Four curled fingers around the cat's scruff.
+	for i in 4:
+		var x := -17.0 + i * 10.0
+		draw_line(Vector2(x, -7), Vector2(x + 2, -25), outline, 8.0, true)
+		draw_line(Vector2(x, -8), Vector2(x + 2, -25), highlight, 5.0, true)
+	# Thumb crossing the front makes the grip legible at phone scale.
+	draw_line(Vector2(-11, 11), Vector2(14, 4), outline, 10.0, true)
+	draw_line(Vector2(-11, 11), Vector2(14, 4), skin, 7.0, true)
 	draw_set_transform(Vector2.ZERO)

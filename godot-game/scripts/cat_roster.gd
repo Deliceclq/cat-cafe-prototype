@@ -3,6 +3,10 @@ extends Control
 
 signal care_changed
 signal guide_chosen(step: Dictionary)
+# Emitted when the profile's own back button closes the record.  The caller
+# can restore the page that opened the profile instead of always landing on
+# the general cat list.
+signal profile_closed
 const Guide = preload("res://scripts/first_steps.gd")
 
 const Portrait := preload("res://scripts/cat_portrait.gd")
@@ -404,6 +408,7 @@ func _back() -> void:
 		return
 	if _profile.visible:
 		_show_page(false)
+		profile_closed.emit()
 	else:
 		hide()
 
@@ -876,6 +881,16 @@ func _draw_extra(cat: Dictionary, states: Array) -> void:
 		line.name = "Keepsake%d" % i
 		if i == 0 and not lineage.is_empty():
 			line.add_theme_color_override("font_color", Color("80513b"))
+	# Health below 60 is a care warning, but the cat is not sick yet and
+	# therefore cannot be sent to the clinic. Offer a direct recovery item here
+	# so the warning always has an actionable next step.
+	if int(cat.get("health", 100)) < 100:
+		var health_button := _button(_extra, "HealthCare", Rect2(65, 345, 590, 60), _health_care)
+		_plate(health_button, Rect2(0, 0, 590, 60), "f7dfd4", 30)
+		_icon(health_button, "health", 35, 30, 38)
+		var stock := GameState.health_items
+		_text(health_button, "营养护理包  ·  健康 +25   ·   持有 %d" % stock,
+			Rect2(65, 0, 500, 60), 22, "8a4639")
 	_draw_upgrade(cat)
 	if lines.is_empty():
 		var tip := "互动效率 %d%%   ·   小费 %+d%%   ·   查看照护加成" % [CafeEconomy.efficiency(cat), CafeEconomy.tip_bonus(cat)]
@@ -1053,7 +1068,8 @@ func _draw_upgrade(cat: Dictionary) -> void:
 	_text(_extra, "下级吸引力  %s" % CafeEconomy.attraction_text(cat, 1), Rect2(76, 467, 294, 43), 24, "28594b").name = "NextAttraction"
 	var upgrade := _button(_extra, "UpgradeCat", Rect2(380, 432, 257, 76), _upgrade.bind(int(cat.id), level))
 	_plate(upgrade, Rect2(0, 0, 257, 76), UI.YELLOW if GameState.coins >= cost else "e7dfcf", 38)
-	_text(upgrade, "升级  ·  %d 金币" % cost, Rect2(4, 4, 249, 36), 23)
+	var upgrade_ink := "23634f" if GameState.coins >= cost else "a83b35"
+	_text(upgrade, "升级  ·  %d 金币" % cost, Rect2(4, 4, 249, 36), 23, upgrade_ink)
 	var next_fee := CafeEconomy.interaction_fee(cat, 1)
 	_text(upgrade, "互动 %d → %d 金币/次" % [fee, next_fee], Rect2(4, 39, 249, 30), 18, UI.MUTED).name = "NextFee"
 
@@ -1069,6 +1085,23 @@ func _upgrade(id: int, level: int) -> void:
 	else:
 		_tell("金币不足，暂时无法升级")
 	refresh()
+
+func _health_care() -> void:
+	var cat := GameState.get_cat(_current)
+	if cat.is_empty() or int(cat.get("health", 100)) >= 100:
+		_tell("健康已经满了")
+		return
+	if GameState.health_items <= 0:
+		var main = get_parent().get_parent()
+		if main and main.has_method("open_action"):
+			hide()
+			main.common_actions.open_shop(main, "health")
+		return
+	var before := int(cat.get("health", 100))
+	if GameState.use_health_item(_current):
+		care_changed.emit()
+		refresh()
+		_tell("健康 +%d   ·   剩余护理包 %d" % [int(cat.health) - before, GameState.health_items])
 
 func _choose_supply(food: bool) -> void:
 	var cat := GameState.get_cat(_current)

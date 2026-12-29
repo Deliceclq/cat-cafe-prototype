@@ -12,6 +12,7 @@ const BOOST_PRICES := {"breed": 450, "clinic": 120}
 const FOOD_PRICE := 30
 const PREMIUM_FOOD_PRICE := 80
 const TOY_PRICE := 60
+const HEALTH_ITEM_PRICE := 90
 
 const SAVE_PATH := "user://cat_cafe_save.json"
 const APP_VERSION := "godot-0.1.0"
@@ -60,6 +61,7 @@ var food_stock: int = 12
 var toy_uses: int = 5
 var premium_food := 0
 var premium_toys := 0
+var health_items := 0
 var breed_boosts := 0
 var treatment_boosts := 2
 var needs_tick := 0.0
@@ -148,6 +150,7 @@ func reset_for_new_game() -> void:
 	toy_uses = 5
 	premium_food = 0
 	premium_toys = 0
+	health_items = 0
 	breed_boosts = 0
 	treatment_boosts = 2
 	needs_tick = 0.0
@@ -981,6 +984,23 @@ func cat_attraction(cat: Dictionary) -> float:
 func competition_available() -> int:
 	return Competition.remaining(self)
 
+## Convert a cat's current care and cafe performance into the score used by
+## the daily competition.  Competition.gd calls this through the GameState
+## singleton, so keeping the calculation here also makes it available to
+## future result previews without duplicating the attraction formula.
+func competition_score(cat: Dictionary) -> int:
+	if cat.is_empty():
+		return 0
+	var attraction := CafeEconomy.attraction(cat)
+	var health := clampi(int(cat.get("health", 100)), 0, 100)
+	var mood := clampi(int(cat.get("mood", 70)), 0, 100)
+	var bond := clampi(int(cat.get("bond", 0)), 0, 100)
+	var level := clampi(int(cat.get("level", 1)), 1, CafeEconomy.MAX_LEVEL)
+	# Attraction is the main signal. Care stats and bond provide a modest
+	# reason to look after the chosen competitor without eclipsing its quality.
+	var score := 70.0 + attraction * 1.5 + health * 0.08 + mood * 0.10 + bond * 0.05 + (level - 1) * 2.0
+	return clampi(roundi(score), 1, 220)
+
 func start_competition(cat_id: int) -> bool:
 	return Competition.start(self, cat_id)
 
@@ -1297,6 +1317,25 @@ func buy_toys(amount: int = 3) -> bool:
 	_save_now()
 	return true
 
+func buy_health_items(amount: int = 1) -> bool:
+	if amount <= 0 or amount > coins / HEALTH_ITEM_PRICE:
+		return false
+	coins -= amount * HEALTH_ITEM_PRICE
+	health_items += amount
+	_save_now()
+	return true
+
+func use_health_item(cat_id: int) -> bool:
+	if health_items <= 0:
+		return false
+	var cat := get_cat(cat_id)
+	if cat.is_empty() or bool(cat.get("treatment", false)) or int(cat.get("health", 100)) >= 100:
+		return false
+	health_items -= 1
+	cat.health = mini(100, int(cat.get("health", 100)) + 25)
+	_save_now()
+	return true
+
 func _save_now() -> void:
 	record_owned_breeds()
 	last_saved_at = Time.get_unix_time_from_system()
@@ -1316,6 +1355,7 @@ func _save_now() -> void:
 	payload["legacy_house_spaces"] = _legacy_house_spaces
 	payload["premium_food"] = premium_food
 	payload["premium_toys"] = premium_toys
+	payload["health_items"] = health_items
 	payload["breed_boosts"] = breed_boosts
 	payload["treatment_boosts"] = treatment_boosts
 	payload["needs_tick"] = needs_tick
@@ -1365,6 +1405,7 @@ func load_game() -> bool:
 	toy_uses = int(data.get("toy_uses", toy_uses))
 	premium_food = maxi(0, int(data.get("premium_food", 0)))
 	premium_toys = maxi(0, int(data.get("premium_toys", 0)))
+	health_items = maxi(0, int(data.get("health_items", 0)))
 	breed_boosts = maxi(0, int(data.get("breed_boosts", 0)))
 	treatment_boosts = maxi(0, int(data.get("treatment_boosts", 2)))
 	needs_tick = clampf(float(data.get("needs_tick", 0)), 0.0, 59.999999)

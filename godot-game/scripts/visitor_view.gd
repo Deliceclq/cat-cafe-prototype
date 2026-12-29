@@ -23,6 +23,14 @@ var _show_quote := 0
 func card(main, item: Dictionary) -> void:
 	_ui = main
 	var key: String = item.offer
+	# Fixed-choice invitations fit directly on the event page. Only invitations
+	# that require selecting one or more cats open a second sheet.
+	if key in ["market", "table", "dessert"]:
+		_item = item
+		_key = key
+		_ids.clear()
+		_inline_fixed(item)
+		return
 	var summary: String = SUMMARY[key]
 	if int(item.reward) > 0:
 		summary = summary % int(item.reward)
@@ -30,6 +38,23 @@ func card(main, item: Dictionary) -> void:
 	var button: Button = main.add_feature_button(title, _open.bind(item), false, Visits.OFFERS[key][1], "ffedc8")
 	button.name = "Visit%d" % item.id
 	button.custom_minimum_size.y = 108
+
+func _inline_fixed(item: Dictionary) -> void:
+	_ui.panel_line("%s\n%s" % [item.title, item.description])
+	match _key:
+		"market":
+			_ui.panel_line("现有 %d 金币    ·    普通粮 %d 份    ·    玩具 %d 次" % [GameState.coins, GameState.food_stock, GameState.toy_uses])
+			_choice("普通粮 3 份    ·    45 金币", "food", GameState.coins < 45)
+			_choice("普通玩具 3 次    ·    90 金币", "yarn", GameState.coins < 90, 1)
+		"table":
+			_choice("请师傅    ·    30 金币    ·    声望 +2", "decor", GameState.coins < 30)
+			_choice("自己修    ·    免费    ·    声望 +1", "paw", false, 1)
+		"dessert":
+			var ready: bool = GameState.cafe_operation.is_open and not _ui.cafe_service.active_cats().is_empty()
+			if not ready:
+				_ui.panel_line("先让猫咪上岗并开始营业")
+			_choice("使用甜点菜单    ·    获得 %d 金币" % _item.reward, "cake", not ready)
+	_ui.add_feature_button("婉拒邀请", _finish.bind(true, 0), false, "close", "f6dfd4").name = "DeclineVisit%d" % item.id
 
 func _open(item: Dictionary) -> void:
 	_item = item
@@ -58,7 +83,16 @@ func _draw() -> void:
 	_ui.add_feature_button("婉拒邀请", _finish.bind(true, 0), false, "close", "f6dfd4").name = "DeclineVisit"
 
 func _choice(title: String, glyph: String, disabled: bool, option := 0) -> void:
-	_ui.add_feature_button(title, _finish.bind(false, option), disabled, glyph, Flat.MINT).name = "AcceptVisit%d" % option
+	var choice: Button = _ui.add_feature_button(title, _finish.bind(false, option), disabled, glyph, Flat.MINT)
+	# Event choices that spend coins use the same green/ red price language as
+	# the shop. Rewards and free choices intentionally keep the regular ink.
+	var cost := 0
+	match _key:
+		"market": cost = 45 if option == 0 else 90
+		"table": cost = 30 if option == 0 else 0
+	if cost > 0:
+		Flat.price_button(choice, cost, GameState.coins)
+	choice.name = "AcceptVisit%d" % option
 
 func _pick_cats() -> void:
 	var total := Visits.needed(_key)
@@ -67,7 +101,9 @@ func _pick_cats() -> void:
 	if _key == "play":
 		label = "陪玩一次    ·    普通玩具 −1"
 		if GameState.toy_uses < 1:
-			_ui.add_feature_button("补充玩具 1 次    ·    %d 金币" % GameState.TOY_PRICE, _restock, GameState.coins < GameState.TOY_PRICE, "yarn", Flat.YELLOW)
+			var restock: Button = _ui.add_feature_button("补充玩具 1 次    ·    %d 金币" % GameState.TOY_PRICE,
+				_restock, GameState.coins < GameState.TOY_PRICE, "yarn", Flat.YELLOW)
+			Flat.price_button(restock, GameState.TOY_PRICE, GameState.coins)
 	elif _key == "show":
 		label = "派去展会    ·    回程额外 %d 金币" % amount
 		if not _ids.is_empty():
@@ -138,5 +174,5 @@ func _finish(decline: bool, option: int) -> void:
 			"market": note = "已收到普通粮 3 份" if option == 0 else "已收到普通玩具 3 次"
 			_: note = "完成邀请，获得 %d 金币" % (GameState.coins - before)
 	_ui.cafe_service.refresh_configuration()
-	_ui.open_action("event")
+	_ui.common_actions.refresh_events()
 	_ui.show_notice(note)

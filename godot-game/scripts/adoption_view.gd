@@ -102,7 +102,10 @@ func _board() -> void:
 		var amount := "+%d" % int(order.paid) if complete else "+%d" % reward
 		if not complete and not count and order.has("minute_rate"):
 			amount += "起"
-		_text(row, amount, Rect2(456, 12, 110, 43), 25, GREEN if complete else PEACH, true)
+		# This is always an amount the player will receive.  Keep rewards green
+		# even when the order is still waiting for a matching cat.  Red is
+		# reserved for prices the player cannot afford.
+		_text(row, amount, Rect2(456, 12, 110, 43), 25, GREEN, true)
 		var badge := "零点刷新" if complete else "%d 只可选" % count if count else "查看要求"
 		if in_basket:
 			badge = "猫篮可选"
