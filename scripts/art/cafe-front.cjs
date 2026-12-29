@@ -6,12 +6,15 @@ const sharp = require('sharp');
 const root = path.resolve(__dirname, '../../godot-game');
 const layout = fs.readFileSync(path.join(root, 'scripts/cafe_layout.gd'), 'utf8');
 function anchor(name) {
-  const m = layout.match(new RegExp(`^const ${name} := Vector2\\((\\d+), (\\d+)\\)`, 'm'));
+  const m = layout.match(new RegExp(`^const ${name} := Vector2\\((-?\\d+), (-?\\d+)\\)`, 'm'));
   if (!m) throw new Error('Missing panorama anchor: ' + name);
   return [+m[1], +m[2]];
 }
 const [tillX, tillY] = anchor('REGISTER');
 const [doorX, doorY] = anchor('DOOR');
+const [matX, matY] = anchor('MAT');
+const [sx, sy] = anchor('SILL');
+const opening = [anchor('TOP_LEFT'), anchor('TOP_RIGHT'), [sx, sy], [-sx, -sy]].join(' ');
 const repeat = (n, f) => Array.from({length: n}, (_, i) => f(i)).join('');
 const defs = `
 <defs>
@@ -125,65 +128,36 @@ const checkout = `
   </g>
 </g>`;
 
-// A glass entrance lobby at the front-left edge of the floor. The rear pane
-// and doormat stay in the panorama; the sliding leaf is a separate texture.
-const lobby = `
-<g transform="translate(${doorX} ${doorY})" stroke-linejoin="round" stroke="#70432e" stroke-width="2.5">
-  <ellipse cx="-54" cy="22" rx="256" ry="70" fill="url(#shadow)" stroke="none"/>
-  <ellipse cx="-218" cy="83" rx="161" ry="128" fill="url(#shadow)" stroke="none"/>
-  <!-- The vestibule projects into the shop. Its return and skylight give
-       the glass a real depth when the camera is panned to the far left. -->
-  <path d="M-341-154L-287-115L-288 165L-341 116Z" fill="url(#wood)"/>
-  <path d="M-332-127L-296-105V94L-332 63Z" fill="#a0ccc3"/>
-  <path d="M-331-66L-296-43M-331 18L-296 46" stroke="#8d5b39" stroke-width="6"/>
-  <path d="M-341-154L-66-308L58-281L-294-124Z" fill="#477d69"/>
-  <path d="M-323-156L-66-298L30-278L-294-139Z" fill="url(#jade)"/>
-  <path d="M-254-197L-199-175M-169-243L-103-215M-99-282L-7-258" stroke="#417367" stroke-width="6"/>
-  <path d="M-341-154L-296-128L58-282" stroke="#f7d498" stroke-width="4" fill="none"/>
-  <path d="M-75-28L43-52L227 20L102 101Z" fill="#fff6b1" opacity=".3" stroke="none"/>
-  <g transform="translate(111 22) matrix(1 -.3 .68 .55 0 0)">
-    <rect x="-79" y="-54" width="158" height="112" rx="27" fill="#934a2e"/>
-    <rect x="-79" y="-57" width="158" height="109" rx="26" fill="#49977e"/>
-    <rect x="-71" y="-49" width="142" height="93" rx="21" fill="#71b5a1" stroke="#fff0c6" stroke-width="2" stroke-dasharray="6 4"/>
-    <use href="#paw" transform="scale(2.05)"/>
+// Fit the frame over the painted door between the curtain and the back wall.
+// The view outside stays fixed behind the separate sliding glass texture.
+const entrance = `
+<g transform="translate(${doorX} ${doorY})" stroke="#75432c" stroke-width="2.5">
+  <path d="M-64 61L62-60L257 25L152 146Z" fill="#fff1af" opacity=".26" stroke="none"/>
+  <path d="M-178-252L-19-317L68-65L-72 69Z" fill="#603521" opacity=".25" stroke="none"/>
+  <path d="M-171-256L-18-319L68-65L-68 66Z" fill="url(#wood)"/>
+  <path d="M-166-252L-21-313M-161-238L-67 54M-17-293L62-64" stroke="#ffdfa5" stroke-width="3"/>
+  <clipPath id="outside"><polygon points="${opening}"/></clipPath>
+  <g clip-path="url(#outside)" stroke="none">
+    <path d="M-155-300H65V60H-155Z" fill="url(#sky)"/>
+    <path d="M-153-162Q-134-184-113-180Q-102-216-75-193Q-54-204-46-188Q-25-192-15-171L-155-163Z" fill="#fffbea"/>
+    <path d="M-150-125Q-119-161-68-129Q-20-164 60-138V-54H-150Z" fill="#b7cc78"/>
+    ${repeat(8,i=>`<use href="#leaves" transform="translate(${-115+22*i} ${-118+12*Math.sin(i*5)}) scale(.7)"/>`)}
+    <path d="M-120-61L57-102V60H-120Z" fill="#ffe4b1"/>
   </g>
-  <!-- Glazed return wall and a continuous sill down to the front cutaway. -->
-  <path d="M-298-127L-56-234L-56 26L-299 180Z" fill="url(#wood)"/>
-  <path d="M-287-117L-68-218V22L-287 150Z" fill="url(#sky)"/>
-  <path d="M-287 28Q-244-36-218-25Q-193-53-169-32Q-107-121-68-103V16L-286 152Z"
-    fill="#b2c974" stroke="none"/>
-  ${repeat(7,i=>`<use href="#leaves" transform="translate(${-255+28*i} ${14-i*15}) scale(.93)"/>`)}
-  <path d="M-287-117L-68-218V22L-287 150Z" fill="url(#glass)"/>
-  <path d="M-171-168L-140-182L-287 38V-5ZM-124-190L-115-194L-278 62L-283 49Z" stroke="none" fill="#fff" opacity=".38"/>
-  ${repeat(4,i=>`<path d="M${-286+55*i} ${-119-25*i}v${266-6*i}" stroke="#865031" stroke-width="9"/>`)}
-  <path d="M-293 51L-58-85M-293-129L-61-235" stroke="#875033" stroke-width="9"/>
-  <path d="M-293 48L-58-88M-293-132L-61-238" stroke="#f3bd77" stroke-width="3"/>
-  <path d="M-342 117L-298 153L-349 366H-392Z" fill="#804729"/>
-  <path d="M-300 147L-60 9L-44 23L-100 370H-353Z" fill="#9b5734"/>
-  <path d="M-300 158L-57 21L-113 363H-349Z" fill="#d49a61"/>
-  <path d="M-295 171L-82 52L-136 363H-346Z" fill="#9ba24b"/>
-  ${repeat(36,i=>`<use href="#leaves" transform="translate(${-272+(i*29)%158} ${191+((i*61)%224)-(i*29)%158*.57}) scale(${.9+i%4*.27})"/>`)}
-  <path d="M-116 367L-57 18L-41 12L-88 365Z" fill="url(#wood)"/>
-  <path d="M-109 367L-52 27" stroke="#ffe3ac"/>
-  <!-- Bright view through the doorway. Local opening is 112 by 216. -->
-  <g transform="matrix(1 -.37 0 1 0 0)">
-    <path d="M-69-238H66V0H-69Z" fill="url(#wood)"/>
-    <path d="M-57-219H57V0H-57Z" fill="url(#sky)"/>
-    <path d="M-55-139Q-44-144-39-141Q-22-177-6-151Q12-157 17-142L55-143V-108H-55Z" fill="#fffbe4" stroke="none"/>
-    <path d="M-55-122L55-97V-38H-55Z" fill="#96b65f" stroke="none"/>
-    <path d="M-56-55L56-85V-2H-56Z" fill="#ffe1aa" stroke="none"/>
-    ${repeat(5,i=>`<use href="#leaves" transform="translate(${-43+21*i} ${-104+12*Math.sin(i*5)}) scale(.6)"/>`)}
-    <path d="M-71-229V0H-56V-217H56V0H69V-233Z" fill="url(#wood)"/>
-    <path d="M-67-224V-7M59-217V-8" stroke="#ffe9ad" stroke-width="3"/>
-    <path d="M-69-4H69L78 6H-62Z" fill="#f2c685"/>
-    <path d="M-62 6H78V11H-62Z" fill="#99613c"/>
-    <path d="M-80-222L-59-262H56L78-222Z" fill="#f8e6b9"/>
-    ${repeat(7,i=>`<path d="M${-59+i*16.43}-261h16.43L${-80+(i+1)*22.57}-221v6q-11 16-22.57 0v-6Z"
-        fill="${i%2 ? '#ffefc9':'#5a9e86'}" stroke="#72462e" stroke-width="1.8"/>`)}
-    <path d="M-59-261H56" stroke-width="6"/>
-    <path d="M-10-215q11-15 22 0v10l6 7h-33l5-7Z" fill="url(#brass)"/>
-    <circle cy="-196" r="4" fill="#db8742"/>
+  <polygon points="${opening}" fill="none" stroke-width="4"/>
+  <path d="M-68 66L68-65L80-61L-56 72Z" fill="#f8cd8e"/>
+  <path d="M-56 72L80-61V-56L-56 78Z" fill="#995937"/>
+  <g transform="matrix(1 -.42 .32 1 -171 -256)">
+    <rect x="-4" y="-6" width="161" height="9" rx="4" fill="url(#wood)"/>
+    ${repeat(7,i=>`<path d="M${i*22} 3h22v12q-11 14-22 0Z" fill="${i%2 ? '#ffefc9':'#5a9e86'}" stroke-width="1.8"/>`)}
   </g>
+</g>
+<g transform="translate(${matX} ${matY}) matrix(.74 -.7 .88 .37 0 0)" stroke="#75432c" stroke-width="2.5">
+  <ellipse cy="7" rx="111" ry="79" fill="url(#shadow)" stroke="none"/>
+  <rect x="-79" y="-50" width="158" height="108" rx="24" fill="#934a2e"/>
+  <rect x="-79" y="-56" width="158" height="108" rx="24" fill="#49977e"/>
+  <rect x="-71" y="-48" width="142" height="92" rx="18" fill="#71b5a1" stroke="#fff0c6" stroke-width="2" stroke-dasharray="6 4"/>
+  <use href="#paw" transform="scale(2.05)"/>
 </g>`;
 const door = `
 <g stroke="#70442d" stroke-width="2.2">
@@ -208,6 +182,6 @@ function png(view, width, height, body) {
 async function bake() {
   const pngDoor = await png('0 0 112 216',224,432,door);
   fs.writeFileSync(path.join(root,'assets/ui/cafe_door.png'),pngDoor);
-  process.stdout.write(await png('0 0 2275.556 1280',2816,1584,checkout+lobby));
+  process.stdout.write(await png('0 0 2275.556 1280',2816,1584,checkout+entrance));
 }
 bake().catch(e => { console.error(e); process.exitCode=1; });

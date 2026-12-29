@@ -867,13 +867,13 @@ func _art_scene_input(event: InputEvent) -> void:
 					_panning = false
 			elif event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 				_zoom_at(art_zoom + (.08 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -.08), event.global_position)
-			elif event is InputEventMouseMotion:
-				if _cat_mouse:
-					room_cats.hold_cat(.05)
-					if room_cats.is_cat_dragging():
-						room_cats.drag_cat(event.position)
-				elif _panning:
-					_pan(event.relative * art_zoom)
+		elif event is InputEventMouseMotion:
+			if _cat_mouse:
+				room_cats.hold_cat(.05)
+				if room_cats.is_cat_dragging():
+					room_cats.drag_cat(event.position)
+			elif _panning:
+				_pan(event.relative * art_zoom)
 
 func _pan(amount: Vector2) -> void:
 	art_scene.position += amount

@@ -762,6 +762,10 @@ func _draw() -> void:
 		var pos: Vector2 = obj.pos
 		var zoom := _zoom_at(pos)
 		var feline := obj.has("coat")
+		var opacity := 1.0
+		if not feline and (obj.mode == "entrance" or (obj.mode == "exit" and obj.route.size() == 1)):
+			# Fade the guest and their shadow together on the outdoor side of the sill.
+			opacity = smoothstep(0.0, Layout.OUTSIDE.distance_to(Layout.DOOR), Layout.OUTSIDE.distance_to(pos))
 		var elevated: bool = feline and not obj.perch.is_empty() and obj.perch.stage != "approach"
 		if elevated:
 			zoom = _zoom_at(obj.perch.launch)
@@ -769,7 +773,7 @@ func _draw() -> void:
 			if lift < 1.0:
 				_shadow(pos + Vector2.DOWN * lift * 10.0, (48.0 - 22.0 * lift) * zoom, 1.0 - lift)
 		else:
-			_shadow(pos, (53 if feline else 42) * zoom)
+			_shadow(pos, (53 if feline else 42) * zoom, opacity)
 		if feline:
 			if obj.waiting:
 				Cat.paint_preview(self, pos, obj.preview, obj.facing, zoom)
@@ -782,9 +786,6 @@ func _draw() -> void:
 				draw_texture_rect_region(ICONS, Rect2(center - Vector2.ONE * r, Vector2.ONE * r * 2),
 					IconMap.region("love"))
 		else:
-			var opacity := 1.0
-			if obj.mode == "entrance" or (obj.mode == "exit" and obj.route.size() == 1):
-				opacity = smoothstep(Layout.OUTSIDE.y, Layout.DOOR.y, pos.y)
 			Guest.paint(self, pos, obj.kind, obj.action, obj.facing, obj.phase, zoom, opacity)
 	for guest in _guests.values():
 		if not guest.regular.is_empty() and guest.state in ["seating", "watching", "interacting", "consuming"]:

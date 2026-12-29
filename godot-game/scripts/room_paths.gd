@@ -23,7 +23,7 @@ func setup(room: String, footprints: Array[Rect2]) -> void:
 	_obstacles.clear()
 	var areas: Array[Rect2] = footprints.duplicate()
 	if _cafe:
-		areas.append_array(Layout.FIXTURES)
+		areas.append(Layout.COUNTER)
 	var pad := Vector2(46, 13) * ACTOR_SCALE
 	for area: Rect2 in areas:
 		# Expand by half a scaled actor footprint. AABB provides a segment
@@ -57,7 +57,7 @@ func setup(room: String, footprints: Array[Rect2]) -> void:
 				if open.erase(next):
 					group.append(next)
 			index += 1
-		if _cafe and group.has(_cell(Layout.DOOR)):
+		if _cafe and group.has(_cell(Layout.MAT)):
 			largest = group
 			break
 		if not _cafe and group.size() > largest.size():
@@ -112,8 +112,9 @@ func clear_at(point: Vector2) -> bool:
 	return _on_floor(point) and not _floor.is_empty() and _straight(point, _anchor(point))
 
 func service_accessible() -> bool:
-	# clear_at only accepts points on the component containing the door.
-	for point: Vector2 in [Layout.DOOR, Layout.MAT, Layout.PAY_AT, Layout.PAY_RIGHT] + Layout.QUEUE:
+	# Guests cross the wall to the mat by animation. Only the mat and the
+	# destinations beyond it belong to the indoor navigation grid.
+	for point: Vector2 in [Layout.MAT, Layout.PAY_AT, Layout.PAY_RIGHT] + Layout.QUEUE:
 		if not clear_at(point):
 			return false
 	return _straight(Layout.DOOR, Layout.MAT)

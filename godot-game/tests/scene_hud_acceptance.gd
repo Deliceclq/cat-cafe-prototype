@@ -249,6 +249,21 @@ func _pan() -> void:
 	await _touch(anchor, false)
 	_check(main.art_zoom == 1.0 and main.art_scene.get_global_rect().encloses(get_viewport().get_visible_rect()),
 		"Pinching inward never exposes the scene edges")
+	const Layout = preload("res://scripts/cafe_layout.gd")
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = start - main.art_scene.position
+	main._art_scene_input(press)
+	var drag := InputEventMouseMotion.new()
+	drag.relative = Vector2(800, 0)
+	main._art_scene_input(drag)
+	press.pressed = false
+	main._art_scene_input(press)
+	_check(not main._panning and main.art_scene.position.x == 0
+		and get_viewport().get_visible_rect().has_point(main.art_scene.get_global_transform() * Layout.DOOR),
+		"Mouse dragging reaches the left wall entrance and stops on release")
+	main.art_scene.position = background
 
 
 func _income() -> void:
@@ -748,19 +763,27 @@ func _room_navigation() -> void:
 	for item in main.editor.furnishings():
 		fixtures.append(item.footprint)
 	nav.setup("cafe", fixtures)
-	_check(nav.service_accessible() and not nav.clear_at(Layout.OUTSIDE), "The indoor floor starts at the sill and connects to all service positions")
-	for point in [Layout.MAT, Layout.PAY_AT] + Layout.QUEUE:
-		var route: PackedVector2Array = nav.route(Layout.DOOR, point)
-		_check(not route.is_empty() and route[-1] == point, "Walk from the shop threshold to " + str(point))
+	_check((Layout.DOOR * (1584.0 / 1280.0)).distance_to(Vector2(468, 532)) < 2.0
+		and Layout.OUTSIDE.x < Layout.DOOR.x and Layout.DOOR.x < Layout.MAT.x,
+		"Cross the original doorway on the left wall into the shop")
+	_check(nav.service_accessible() and not nav.clear_at(Layout.OUTSIDE) and not nav.clear_at(Layout.DOOR)
+		and nav.clear_at(Layout.MAT), "Keep indoor navigation on the shop side of the animated crossing")
+	for point in Layout.TILL_PLACES + Layout.QUEUE:
+		var route: PackedVector2Array = nav.route(Layout.MAT, point)
+		_check(not route.is_empty() and route[-1] == point, "Walk from the welcome mat to " + str(point))
+	_check(nav.clear_at(Vector2(690, 834)) and nav.clear_at(Vector2(625, 967)),
+		"The former lobby and return wall are walkable floor")
 	var meetings: Array = nav.cafe_pairs(7)
 	_check(meetings.size() == 7, "The starter layout remains usable at full expansion")
 	for seats in meetings:
 		_check(not Layout.reserved(Rect2(seats[0], seats[1] - seats[0]).abs().grow(8)), "Keep guest interactions off the service route")
-	nav.setup("cafe", [Rect2(100, 700, 2100, 36)])
-	_check(not nav.service_accessible(), "Reject a layout separating the till from the entrance")
+	nav.setup("cafe", [Rect2(740, 310, 36, 800)])
+	_check(nav.clear_at(Layout.MAT) and not nav.service_accessible(), "Reject a layout separating the till from the entrance")
+	nav.setup("cafe", [Rect2(396, 436, 8, 8)])
+	_check(nav.clear_at(Layout.MAT) and not nav.service_accessible(), "Reject a blocked crossing even if the mat is reachable")
 	nav.setup("house", [])
-	_check(nav.clear_at(Vector2(1040, 385)) and nav.clear_at(Layout.OUTSIDE) and not nav.clear_at(Vector2(1040, 270)),
-		"The cafe register and porch do not block the house")
+	_check(nav.clear_at(Vector2(1040, 385)) and nav.clear_at(Layout.MAT) and not nav.clear_at(Vector2(1040, 270)),
+		"The cafe register does not block the house")
 	_check(nav.route(Vector2(1160, 820), goal) == PackedVector2Array([goal]),
 		"Cafe obstacles do not carry over into an empty cattery")
 
@@ -772,16 +795,18 @@ func _service_zones() -> void:
 	var original := GameState.room_layouts.duplicate(true)
 	var stock := GameState.furniture_counts.duplicate()
 	GameState.furniture_counts.plant = 1
-	var obstruction := {"coffee_table": [8, 6], "plant": [8, 9], "window": [11, 5]}
+	var obstruction := {"coffee_table": [8, 6], "plant": [3, 2], "window": [11, 5]}
 	editor.setup("cafe", obstruction)
-	_check(editor.adjusted and editor._cell("plant") != Vector2i(8, 9)
+	_check(editor.adjusted and editor._cell("plant") != Vector2i(3, 2)
 		and editor._cell("coffee_table") == Vector2i(8, 6) and editor._cell("window") == Vector2i(11, 5),
 		"Preview a clear entrance in an old save while preserving the two unaffected placements")
-	_check(editor.service_accessible() and editor.remaining("plant") == 0 and obstruction.plant == [8, 9],
+	_check(editor.service_accessible() and editor.remaining("plant") == 0 and obstruction.plant == [3, 2],
 		"Restore a displaced item once without rewriting the player's saved layout")
 	editor.begin_edit()
-	for cell in [Vector2i(7, 9), Vector2i(8, 9), Vector2i(10, 2), Vector2i(10, 4), Vector2i(7, 4)]:
+	for cell in [Vector2i(3, 2), Vector2i(4, 2), Vector2i(10, 2), Vector2i(10, 4), Vector2i(7, 4)]:
 		_check(not editor._fits("plant", cell), "Protect the door, mat, checkout, aisle and waiting bay at " + str(cell))
+	_check(editor._fits("plant", Vector2i(7, 9)) and editor._fits("plant", Vector2i(8, 9)),
+		"Release the two former lobby cells for decoration")
 	_check(editor._fits("window", Vector2i(11, 5)) and not editor._fits("window", Vector2i(13, 7))
 		and editor._fits("window", Vector2i(15, 2)), "Keep a legacy bench but restrict new placements to the back and sides")
 	editor.finish_edit(false)
@@ -790,7 +815,7 @@ func _service_zones() -> void:
 	GameState.furniture_counts = stock
 	editor.setup("cafe", original.cafe)
 	main.begin_decor()
-	editor._draft.coffee_table = [8, 8]
+	editor._draft.coffee_table = [3, 2]
 	main._end_decor(true)
 	_check(main._editing and GameState.room_layouts == original, "Saving a blocked entrance leaves the draft open and the save untouched")
 	main._end_decor(false)

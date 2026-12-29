@@ -1062,9 +1062,11 @@ func _recovery_and_ui() -> void:
 		var cat: Dictionary = room._visible_cats[0]
 		if first_guest < 0 and cat.id == 2:
 			first_guest = service.clock - start_clock
-		if not entered and visitor.mode == "entrance" and visitor.pos.y >= Layout.DOOR.y and room._door_open > .9:
+		if not entered and visitor.mode == "entrance" and visitor.pos.x >= Layout.DOOR.x and room._door_open > .9:
 			entered = true
+			main._center_item(Layout.DOOR)
 			await _capture("cafe-enter.png")
+			main._center_item(main.PANORAMA_VIEW_SIZE * .5)
 		if not at_till and visitor.action == "pay":
 			at_till = visitor.pos == Layout.PAY_AT and visitor.facing > 0
 			await _capture("cafe-checkout.png")
@@ -1073,7 +1075,9 @@ func _recovery_and_ui() -> void:
 			await _capture("cafe-receipt.png")
 		if not exited and visitor.mode == "exit" and visitor.pos.distance_to(Layout.DOOR) < 40 and room._door_open > .9:
 			exited = true
+			main._center_item(Layout.DOOR)
 			await _capture("cafe-exit.png")
+			main._center_item(main.PANORAMA_VIEW_SIZE * .5)
 		if not met_cat and guest.state == "interacting" and cat.action == "pet" and visitor.action == "pet":
 			met_cat = true
 			var offset: Vector2 = cat.pos - visitor.pos
