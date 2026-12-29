@@ -809,7 +809,7 @@ func care_count() -> int:
 	return GameState.cats.filter(_needs_care).size()
 
 func _care() -> void:
-	_ui.panel_start("care", "今日照护", "需要照护 %d 只   ·   猫粮 %d 份   ·   玩具 %d 次" % [care_count(), GameState.food_stock + GameState.premium_food, GameState.toy_uses + GameState.premium_toys])
+	_ui.panel_start("care", "今日照护", "需要照护 %d 只   ·   猫粮 %d 份   ·   玩具 %d 次   ·   护理包 %d 份" % [care_count(), GameState.food_stock + GameState.premium_food, GameState.toy_uses + GameState.premium_toys, GameState.health_items])
 	if not GameState.cats.is_empty() and "care" not in GameState.manager.house_steps and (GameState.guide_active() or not GameState.manager.legacy):
 		_ui.panel_line("全员最低值    饱腹 %d    心情 %d    健康 %d" % [
 			GameState.cats.map(func(cat): return cat.satiety).min(),
@@ -830,10 +830,15 @@ func _care() -> void:
 	feed.name = "CareFeedAll"
 	var play: Button = _ui.add_feature_button("一键陪玩", func(): _done("care", GameState.play_all()), false, "wand", Flat.MINT)
 	play.name = "CarePlayAll"
+	var health: Button = _ui.add_feature_button("一键护理", _health_all, false, "health", "d9efe8")
+	health.name = "CareHealthAll"
 	for action: Button in [feed, play]:
 		action.reparent(row)
 		action.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		action.alignment = HORIZONTAL_ALIGNMENT_CENTER
+	health.reparent(row)
+	health.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	health.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	var amount := GameState.play_needs().size()
 	if amount > 0:
 		var regular := mini(amount, GameState.toy_uses)
@@ -862,3 +867,28 @@ func _feed_all() -> void:
 		_ui.common_actions.open_shop(_ui, "food")
 		return
 	_done("care", Roster.feed_all())
+
+func _health_all() -> void:
+	var waiting := GameState.cats.filter(func(cat: Dictionary) -> bool:
+		return not bool(cat.get("treatment", false)) and int(cat.get("health", 100)) < 100)
+	waiting.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if int(a.health) == int(b.health):
+			return int(a.id) < int(b.id)
+		return int(a.health) < int(b.health))
+	if waiting.is_empty():
+		_done("care", "没有需要护理的猫咪")
+		return
+	if GameState.health_items <= 0:
+		_ui.common_actions.open_shop(_ui, "health")
+		return
+	var used := 0
+	for cat in waiting:
+		if GameState.health_items <= 0:
+			break
+		if GameState.use_health_item(int(cat.id)):
+			used += 1
+	var remaining := waiting.size() - used
+	var message := "已护理 %d 只猫咪" % used
+	if remaining > 0:
+		message += "，护理包不足，还有 %d 只未护理" % remaining
+	_done("care", message)
