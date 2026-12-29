@@ -3,6 +3,7 @@ extends Control
 signal hint(message: String)
 signal focus_requested(center: Vector2)
 signal placement_changed(kind: String)
+signal selection_changed(kind: String, angle: int)
 
 # All coordinates are local to the panorama. The HUD and the camera stay in main.
 const CELL := Vector2(92, 58)
@@ -17,8 +18,8 @@ const FOOTPRINT := {
 	"litter_box": Vector2i(2, 1), "cat_tree": Vector2i(2, 2), "bed": Vector2i(3, 2),
 	"coffee_table": Vector2i(3, 2), "window": Vector2i(3, 1), "plant": Vector2i(1, 1)
 }
-# The stored cell and its lower edge stay fixed when the artwork changes.
-# Only the physical base needs to block cats and determine take-off points.
+# Every upright view is anchored to the lower edge of its occupied cells.
+# Only the physical base blocks cats and determines take-off points.
 const FURNITURE_SCALE := .64
 const WIDTH := {
 	"litter_box": 208, "cat_tree": 296, "bed": 292,
@@ -38,6 +39,7 @@ var _masks: Dictionary = {}
 var _surfaces: Dictionary = {}
 var _bounds: Dictionary = {}
 var _upgrading := {}
+var _web_files
 var _editing := false
 var _selected := ""
 var _pointer := NO_POINTER
@@ -60,6 +62,47 @@ func _valid_instance(key: String) -> bool:
 	var number := 1 if key == kind else key.get_slice("#", 1).to_int()
 	return number >= 1 and number <= int(GameState.furniture_counts.get(kind, 0)) and key == _instance_key(kind, number)
 
+# Keep the original [x, y] format for front views. Each rotated instance
+# has a third value in degrees; JSON may decode all three as floats.
+static func _angle(placement: Array) -> int:
+	if placement.size() == 3 and (placement[2] is int or placement[2] is float):
+		var value := float(placement[2])
+		if value in [90.0, 180.0, 270.0]:
+			return int(value)
+	return 0
+
+static func _placement(cell: Vector2i, angle: int) -> Array:
+	return [cell.x, cell.y, angle] if angle else [cell.x, cell.y]
+
+func _direction(key: String) -> int:
+	return _angle(_draft.get(key, []))
+
+func _extent(key: String, angle := -1) -> Vector2i:
+	if angle < 0:
+		angle = _direction(key)
+	var size_cells: Vector2i = FOOTPRINT[_kind(key)]
+	return Vector2i(size_cells.y, size_cells.x) if angle % 180 else size_cells
+
+func _art_key(key: String, angle := -1) -> String:
+	if angle < 0:
+		angle = _direction(key)
+	return _kind(key) + ("_%d" % angle if angle else "")
+
+func _ensure_art(kind: String, angle: int) -> bool:
+	var art := _art_key(kind, angle)
+	if not _textures.has(art):
+		var path := "res://assets/ui/room_furniture/%s.png" % art
+		if not ResourceLoader.exists(path):
+			return false
+		var texture := load(path) as Texture2D
+		if not texture:
+			return false
+		_textures[art] = ImageTexture.create_from_image(texture.get_image()) if _web_files != null else texture
+		_update_mask(kind, angle)
+	if _web_files != null and not _upgrading.has(art):
+		_upgrade_furniture(kind, angle, str(_web_files[art]))
+	return true
+
 func setup(scene: String, placements: Dictionary) -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -70,36 +113,35 @@ func setup(scene: String, placements: Dictionary) -> void:
 	_pointer = NO_POINTER
 	_draft = {}
 	adjusted = false
-	var files = JavaScriptBridge.get_interface("catFurniture") if scene == "house" and OS.has_feature("web") else null
-	for key: String in ROOMS.get(scene, []):
-		var path := "res://assets/ui/room_furniture/%s.png" % key
-		if not _textures.has(key) and ResourceLoader.exists(path):
-			var texture := load(path) as Texture2D
-			if texture:
-				_textures[key] = ImageTexture.create_from_image(texture.get_image()) if files != null else texture
-				_update_mask(key)
-		if files != null and _textures.has(key) and not _upgrading.has(key):
-			_upgrade_furniture(key, str(files[key]))
+	_web_files = JavaScriptBridge.get_interface("catFurniture") if OS.has_feature("web") else null
+	for kind: String in ROOMS.get(scene, []):
+		_ensure_art(kind, 0)
 	var displaced := {}
 	for key in placements:
 		if not key is String or not _valid_instance(key):
 			continue
 		var raw: Variant = placements[key]
-		if not raw is Array or raw.size() != 2:
+		if not raw is Array or raw.size() not in [2, 3]:
 			continue
 		if not (raw[0] is float or raw[0] is int) or not (raw[1] is float or raw[1] is int):
 			continue
 		var cell := Vector2i(int(raw[0]), int(raw[1]))
-		if _fits(key, cell):
-			_draft[key] = [cell.x, cell.y]
+		var angle := _angle(raw)
+		if angle and not _ensure_art(_kind(key), angle):
+			angle = 0
+		if _fits(key, cell, angle):
+			_draft[key] = _placement(cell, angle)
 		elif _room == "cafe":
-			displaced[key] = cell
+			displaced[key] = _placement(cell, angle)
 	# Place undisturbed items first. Only the preview changes until Save;
 	# anything without a free location remains in the player's inventory.
 	for key: String in displaced:
-		var nearby := _best_cell(key, _base_rect(key, displaced[key]).get_center())
+		_draft[key] = displaced[key]
+		var nearby := _best_cell(key, _base_rect(key, _cell(key)).get_center())
 		if nearby.x >= 0:
-			_draft[key] = [nearby.x, nearby.y]
+			_draft[key] = _placement(nearby, _direction(key))
+		else:
+			_draft.erase(key)
 		adjusted = true
 	if _room == "cafe":
 		# Reserve room for future expansions as well as today's seats.
@@ -109,13 +151,14 @@ func setup(scene: String, placements: Dictionary) -> void:
 	_saved = _draft.duplicate(true)
 	queue_redraw()
 
-func _update_mask(key: String) -> void:
+func _update_mask(kind: String, angle := 0) -> void:
+	var key := _art_key(kind, angle)
 	var pixels: Image = _textures[key].get_image()
 	var mask := BitMap.new()
 	mask.create_from_image_alpha(pixels, 0.15)
 	_masks[key] = mask
 	var bounds := Rect2(pixels.get_used_rect())
-	var ratio := float(WIDTH[key]) * FURNITURE_SCALE / pixels.get_width()
+	var ratio := float(WIDTH[kind]) * FURNITURE_SCALE / pixels.get_width()
 	_bounds[key] = Rect2(bounds.position * ratio, bounds.size * ratio)
 	# A drop must hit the furniture itself, excluding its translucent floor
 	# shadow. Keep the same shared object when the Web texture gains detail.
@@ -131,10 +174,11 @@ func _update_mask(key: String) -> void:
 			rim.append(rim[0])
 			surface.edges.append(rim)
 
-func _upgrade_furniture(key: String, url: String) -> void:
+func _upgrade_furniture(kind: String, angle: int, url: String) -> void:
+	var key := _art_key(kind, angle)
 	_upgrading[key] = true
 	if await WebArt.upgrade(url, _textures[key], Vector2i(512, 512)):
-		_update_mask(key)
+		_update_mask(kind, angle)
 		queue_redraw()
 	else:
 		_upgrading.erase(key)
@@ -142,6 +186,11 @@ func _upgrade_furniture(key: String, url: String) -> void:
 func begin_edit() -> void:
 	_editing = true
 	mouse_filter = Control.MOUSE_FILTER_STOP
+	_select("")
+
+func _select(key: String) -> void:
+	_selected = key
+	selection_changed.emit(_kind(key), _direction(key))
 	queue_redraw()
 
 func remaining(kind: String) -> int:
@@ -170,9 +219,8 @@ func select_item(kind: String) -> void:
 			return
 		if key == _selected and number < count:
 			next = _instance_key(kind, number + 1)
-	_selected = next
+	_select(next)
 	focus_requested.emit(_base_rect(next, _cell(next)).get_center())
-	queue_redraw()
 
 func _place_new(key: String) -> void:
 	var center := get_global_transform_with_canvas().affine_inverse() * get_viewport_rect().get_center()
@@ -181,10 +229,26 @@ func _place_new(key: String) -> void:
 		hint.emit("没有足够的空位，请先收起其他家具")
 		return
 	_draft[key] = [best.x, best.y]
-	_selected = key
+	_select(key)
 	placement_changed.emit(_kind(key))
 	focus_requested.emit(_base_rect(key, best).get_center())
-	queue_redraw()
+
+func rotate_selected() -> void:
+	if not _editing or _selected.is_empty() or active_drag():
+		return
+	var key := _selected
+	var angle := (_direction(key) + 90) % 360
+	# Rotate about the same grid centre. For half-cell differences keep
+	# the upper-left cell stable, so a full turn restores the exact layout.
+	var cell := _cell(key) + (_extent(key) - _extent(key, angle)) / 2
+	if not _fits(key, cell, angle):
+		hint.emit("旋转后放不下，请先移动家具")
+		return
+	if not _ensure_art(_kind(key), angle):
+		hint.emit("暂时无法载入这件家具")
+		return
+	_draft[key] = _placement(cell, angle)
+	_select(key)
 
 func _best_cell(key: String, center: Vector2, suggest := false) -> Vector2i:
 	var best_score := INF
@@ -217,8 +281,7 @@ func remove_selected() -> void:
 		return
 	_draft.erase(_selected)
 	placement_changed.emit(_kind(_selected))
-	_selected = ""
-	queue_redraw()
+	_select("")
 
 func finish_edit(save: bool) -> Dictionary:
 	if save and _editing:
@@ -235,8 +298,8 @@ func finish_edit(save: bool) -> Dictionary:
 func active_drag() -> bool:
 	return _pointer != NO_POINTER
 
-func _feet(key: String, cell: Vector2i) -> Rect2:
-	var base := _base_rect(key, cell)
+func _feet(key: String, cell: Vector2i, angle := -1) -> Rect2:
+	var base := _base_rect(key, cell, angle)
 	var size_on_floor := base.size * FURNITURE_SCALE
 	return Rect2(Vector2(base.get_center().x - size_on_floor.x * .5, base.end.y - size_on_floor.y), size_on_floor)
 
@@ -258,10 +321,12 @@ func furnishings() -> Array[Dictionary]:
 	var items: Array[Dictionary] = []
 	for key: String in _saved:
 		var kind := _kind(key)
-		if _textures.has(kind):
+		var angle := _angle(_saved[key])
+		var art := _art_key(key, angle)
+		if _textures.has(art):
 			var cell := Vector2i(_saved[key][0], _saved[key][1])
-			items.append({"key": key, "kind": kind, "texture": _textures[kind], "rect": _sprite_rect(key, cell),
-				"footprint": _feet(key, cell), "surface": _surfaces[kind]})
+			items.append({"key": key, "kind": kind, "angle": angle, "texture": _textures[art],
+				"rect": _sprite_rect(key, cell, angle), "footprint": _feet(key, cell, angle), "surface": _surfaces[art]})
 	return items
 
 func _cell(key: String) -> Vector2i:
@@ -269,24 +334,24 @@ func _cell(key: String) -> Vector2i:
 		return _candidate
 	return Vector2i(_draft[key][0], _draft[key][1])
 
-func _base_rect(key: String, cell: Vector2i) -> Rect2:
-	return Rect2(ORIGIN + Vector2(cell) * CELL, Vector2(FOOTPRINT[_kind(key)]) * CELL)
+func _base_rect(key: String, cell: Vector2i, angle := -1) -> Rect2:
+	return Rect2(ORIGIN + Vector2(cell) * CELL, Vector2(_extent(key, angle)) * CELL)
 
-func _sprite_rect(key: String, cell: Vector2i) -> Rect2:
-	var base := _base_rect(key, cell)
+func _sprite_rect(key: String, cell: Vector2i, angle := -1) -> Rect2:
+	var base := _base_rect(key, cell, angle)
 	var side := float(WIDTH[_kind(key)]) * FURNITURE_SCALE
 	return Rect2(Vector2(base.get_center().x - side * 0.5, base.end.y - side * 0.90), Vector2.ONE * side)
 
 # Prefer an unobscured first preview near the visible center. Manual drags
 # still allow objects to overlap in perspective when their feet don't collide.
 func _placement_score(key: String, cell: Vector2i, center: Vector2) -> float:
-	var box: Rect2 = _bounds[_kind(key)]
+	var box: Rect2 = _bounds[_art_key(key)]
 	box.position += _sprite_rect(key, cell).position
 	var score := _base_rect(key, cell).get_center().distance_squared_to(center)
 	for other: String in _draft:
-		var kind := _kind(other)
-		if _bounds.has(kind):
-			var occupied: Rect2 = _bounds[kind]
+		var art := _art_key(other)
+		if other != key and _bounds.has(art):
+			var occupied: Rect2 = _bounds[art]
 			occupied.position += _sprite_rect(other, _cell(other)).position
 			score += box.intersection(occupied).get_area() * 4.0
 	return score
@@ -299,22 +364,26 @@ func _floor_cell(cell: Vector2i) -> bool:
 	var margin := maxi(0, ceili((350.0 - cell.y * 34.0) / CELL.x))
 	return cell.x >= margin and cell.x < COLS - margin
 
-func _fits(key: String, cell: Vector2i) -> bool:
-	var footprint := Rect2i(cell, FOOTPRINT[_kind(key)])
+func _fits(key: String, cell: Vector2i, angle := -1) -> bool:
+	var footprint := Rect2i(cell, _extent(key, angle))
 	if not _floor_cell(cell) or not _floor_cell(footprint.end - Vector2i.ONE):
 		return false
 	if not _floor_cell(Vector2i(footprint.end.x - 1, cell.y)):
 		return false
 	if _room == "cafe":
-		if Layout.reserved(_feet(key, cell)):
+		if Layout.reserved(_feet(key, cell, angle)):
 			return false
 		# Existing freestanding window benches may stay where the player
 		# put them. New ones follow the back or sloping side walls.
-		if _kind(key) == "window" and cell.y > 3 and cell.x > 3 and footprint.end.x < COLS - 3:
-			if _editing and _saved.get(key, []) != [cell.x, cell.y]:
+		if _editing and _kind(key) == "window" and cell.y > 3 and cell.x > 3 and footprint.end.x < COLS - 3:
+			if not _saved.has(key):
+				return false
+			var old: Array = _saved[key]
+			var saved_cell := Vector2i(old[0], old[1])
+			if saved_cell * 2 + _extent(key, _angle(old)) != cell * 2 + footprint.size:
 				return false
 	for other: String in _draft:
-		if other != key and footprint.intersects(Rect2i(_cell(other), FOOTPRINT[_kind(other)])):
+		if other != key and footprint.intersects(Rect2i(_cell(other), _extent(other))):
 			return false
 	return true
 
@@ -351,7 +420,7 @@ func _draw() -> void:
 	var invalid := not _selected.is_empty() and not _fits(_selected, _cell(_selected))
 	var tint := Color("df4c41") if invalid else Color("409e53")
 	if not _selected.is_empty():
-		var extent: Vector2i = FOOTPRINT[_kind(_selected)]
+		var extent := _extent(_selected)
 		for y in extent.y:
 			for x in extent.x:
 				var cell := _cell(_selected) + Vector2i(x, y)
@@ -359,10 +428,10 @@ func _draw() -> void:
 				draw_rect(tile, Color(tint, 0.55))
 				draw_rect(tile, tint, false, 4)
 	for key: String in _draw_order():
-		var kind := _kind(key)
-		if _textures.has(kind):
+		var art := _art_key(key)
+		if _textures.has(art):
 			var color := Color("ffb0a5ce") if key == _selected and invalid else Color.WHITE
-			draw_texture_rect(_textures[kind], _sprite_rect(key, _cell(key)), false, color)
+			draw_texture_rect(_textures[art], _sprite_rect(key, _cell(key)), false, color)
 	if not _selected.is_empty():
 		# The lower rim remains visible even when the object covers the cells.
 		var base := _base_rect(_selected, _cell(_selected))
@@ -374,10 +443,10 @@ func _item_at(point: Vector2) -> String:
 	var keys := _draw_order()
 	keys.reverse()
 	for key: String in keys:
-		var kind := _kind(key)
+		var art := _art_key(key)
 		var rect := _sprite_rect(key, _cell(key))
-		if rect.has_point(point) and _masks.has(kind):
-			var mask: BitMap = _masks[kind]
+		if rect.has_point(point) and _masks.has(art):
+			var mask: BitMap = _masks[art]
 			var pixel := Vector2i((point - rect.position) / rect.size * Vector2(mask.get_size()))
 			if mask.get_bitv(pixel):
 				return key
@@ -404,7 +473,7 @@ func _pointer_button(id: int, point: Vector2, pressed: bool, canceled: bool) -> 
 		var key := _item_at(point)
 		if key.is_empty():
 			return
-		_selected = key
+		_select(key)
 		_candidate = _cell(key)
 		_grab_offset = point - _base_rect(key, _candidate).position
 		_pointer = id
@@ -413,7 +482,7 @@ func _pointer_button(id: int, point: Vector2, pressed: bool, canceled: bool) -> 
 		if not canceled:
 			_move_candidate(point)
 			if _fits(_selected, _candidate):
-				_draft[_selected] = [_candidate.x, _candidate.y]
+				_draft[_selected] = _placement(_candidate, _direction(_selected))
 			elif _room == "cafe" and Layout.reserved(_feet(_selected, _candidate)):
 				hint.emit("请留出入口、等位区和收银通道")
 			elif _room == "cafe" and _kind(_selected) == "window":

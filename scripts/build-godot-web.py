@@ -25,9 +25,9 @@ PROFILE_PAGES = [f"cat_roster/profiles/profile-{i}.png" for i in range(10)]
 PROFILE_SIZE = (1920, 2688)
 PORTRAITS = {f"p{i}": f"profile-{i}" for i in range(len(MOTION))}
 STARTERS = {0, 16, 5}  # Ordinary Shorthair, good Ragdoll, ordinary Orange
-FURNITURE = {
-    key: f"room_furniture/{key}.png" for key in ("bed", "litter_box", "cat_tree")
-}
+KINDS = ("bed", "litter_box", "cat_tree", "coffee_table", "window", "plant")
+FURNITURE = {kind + suffix: f"room_furniture/{kind}{suffix}.png"
+             for kind in KINDS for suffix in ("", "_90", "_180", "_270")}
 
 
 def configure_export(project):
@@ -148,8 +148,19 @@ def stage_previews(project, site):
         path = ui / image
         with Image.open(path) as original:
             full = original.convert("RGBA")
-        files[key] = lossless_preview(site, path.stem, full, 6)
-        full.resize((full.width // 4, full.height // 4), Image.Resampling.LANCZOS).save(path)
+        files[key] = lossless_preview(site, path.stem, full, 3)
+        # Keep every direction usable on the first tap, before its HD sprite
+        # arrives. Restrict the palette only on the embedded thumbnails.
+        thumb = full.resize((full.width // 4, full.height // 4), Image.Resampling.LANCZOS)
+        if key not in KINDS:
+            thumb = thumb.quantize(colors=128, method=Image.Quantize.FASTOCTREE,
+                                   dither=Image.Dither.NONE).convert("RGBA")
+            # This placeholder is already close to the displayed size.
+            # WebArt builds a fresh mip chain when it receives the full view.
+            meta = path.with_suffix(".png.import")
+            text = meta.read_text(encoding="utf-8")
+            meta.write_text(text.replace("mipmaps/generate=true", "mipmaps/generate=false"), encoding="utf-8")
+        thumb.save(path)
     # This tiny poster can paint before the engine script arrives. The actual
     # login screen keeps its full 792 x 1408 texture and native Godot controls.
     with Image.open(ui / "main_menu.png") as cover:

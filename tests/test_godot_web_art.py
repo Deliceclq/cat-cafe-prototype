@@ -43,6 +43,7 @@ class WebArtTest(unittest.TestCase):
         for name in [*web.FURNITURE.values(), "main_menu.png"]:
             (ui / name).parent.mkdir(parents=True, exist_ok=True)
             fixture.save(ui / name)
+            (ui / name).with_suffix(".png.import").write_text("mipmaps/generate=true\n", encoding="utf8")
         # Exercise each column, row and the tier boundary with distinct pixels
         # at opposite edges of the body, rare colour and odd-eye layers.
         pages = web.PROFILE_PAGES[:2]
@@ -65,6 +66,8 @@ class WebArtTest(unittest.TestCase):
             with Image.open(io.BytesIO(data)) as full, Image.open(ui / path) as thumb:
                 self.assertEqual(full.tobytes(), fixture.tobytes())
                 self.assertEqual(thumb.size, (15, 21))
+            meta = (ui / path).with_suffix(".png.import").read_text(encoding="utf8")
+            self.assertEqual("mipmaps/generate=true" in meta, key in web.KINDS)
         for page in pages:
             with Image.open(ui / page) as thumb:
                 self.assertEqual(thumb.size, (320, 448))
@@ -155,7 +158,11 @@ class WebArtTest(unittest.TestCase):
         cfg, _ = json.JSONDecoder().raw_decode(html.split("const config = ", 1)[1])
         assets = cfg["motionFiles"]
         self.assertEqual(set(assets), {f"{key}{i}" for key in "mpi" for i in range(150)})
-        self.assertEqual(set(cfg["houseFiles"]), {"bed", "cat_tree", "litter_box"})
+        for kind in ("bed", "cat_tree", "litter_box", "window", "coffee_table", "plant"):
+            for suffix in ("", "_90", "_180", "_270"):
+                name = kind + suffix
+                self.assertRegex(cfg["houseFiles"][name], rf"^{name}-[0-9a-f]{{16}}\.webp$")
+        self.assertEqual(len(cfg["houseFiles"]), 24)
         for key, name in assets.items():
             stem = {"m": "pose", "p": "profile", "i": "idle"}[key[0]]
             self.assertRegex(name, rf"^{stem}-{key[1:]}-[0-9a-f]{{16}}\.webp$")

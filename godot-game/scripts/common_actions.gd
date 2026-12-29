@@ -767,7 +767,7 @@ func _decor() -> void:
 	if not GameState.unlocked("decor"):
 		return
 	var room: String = _ui.scene_mode
-	var prompt := "选择已拥有的家具，拖动到合适的位置，保存后生效。"
+	var prompt := "选中家具后可拖动或旋转，每次旋转 90°。保存布局后生效。"
 	if room == "house" and "decor" not in GameState.manager.house_steps:
 		prompt = "试着把猫砂盆拖到绿格，也可以保留原位。\n点「保存布局」生效，首次 +%d 经验。" % GameState.Manager.HOUSE_XP.decor
 	_ui.panel_start("decor", "%s装饰" % ROOM_NAMES[room], prompt)

@@ -2,12 +2,15 @@ extends RefCounted
 ## Cat furniture is a visual activity. Reservations belong to the actors in
 ## the current room, never to the save, the service clock or the floor grid.
 const Cat := preload("res://scripts/cat_sprite.gd")
-# Mat centres in the 256-unit viewBox of scripts/art/room-furniture.cjs.
+# Mat centres in the 256-unit viewBox of scripts/art/room-furniture.cjs,
+# in the same order as the editor: front, right, back, left.
 const MATS := {
-	"cat_tree": Vector2(141, 38), "coffee_table": Vector2(125, 108),
-	"bed": Vector2(128, 147), "window": Vector2(104, 111)
+	"cat_tree": [Vector2(141, 38), Vector2(137, 34), Vector2(115, 38), Vector2(119, 42)],
+	"coffee_table": [Vector2(125, 108), Vector2(139, 99), Vector2(139, 101), Vector2(117, 99)],
+	"bed": [Vector2(128, 147), Vector2(137, 141), Vector2(128, 136), Vector2(119, 141)],
+	"window": [Vector2(104, 111), Vector2(141, 102), Vector2(151, 101), Vector2(115, 77)]
 }
-const STEP := Vector2(64, 119)
+const TREE_STEPS := [Vector2(64, 119), Vector2(88, 130), Vector2(192, 117), Vector2(168, 101)]
 const CROUCH := .17
 const IMPACT := .09
 const STAYS := {
@@ -15,9 +18,9 @@ const STAYS := {
 	"window": Vector2(26, 43), "bed": Vector2(42, 66)
 }
 
-static func _taken(key: String, cats: Array) -> bool:
+static func _taken(key: String, cat: Dictionary, cats: Array) -> bool:
 	for other in cats:
-		if other.perch.get("key", "") == key:
+		if other.id != cat.id and other.perch.get("key", "") == key:
 			return true
 	return false
 
@@ -50,11 +53,13 @@ static func choose(cat: Dictionary, items: Array, nav, cats: Array, guests: Dict
 	var best := INF
 	for item in items:
 		var kind: String = item.get("kind", "")
-		if not MATS.has(kind) or _taken(item.key, cats):
+		if not MATS.has(kind) or _taken(item.key, cat, cats):
 			continue
 		var box: Rect2 = item.rect
 		var feet: Rect2 = item.footprint
-		var top: Vector2 = box.position + box.size * MATS[kind] / 256.0
+		var view := int(item.get("angle", 0)) / 90
+		var top: Vector2 = box.position + box.size * MATS[kind][view] / 256.0
+		var step_side := signf(TREE_STEPS[view].x - 128) if kind == "cat_tree" else 0.0
 		# Take off from clear floor in front of the furniture. If a second
 		# object blocks both sides, the cat simply goes for a walk instead.
 		for side in [-1, 1]:
@@ -67,16 +72,38 @@ static func choose(cat: Dictionary, items: Array, nav, cats: Array, guests: Dict
 				score += 210.0
 			if item.key == cat.last_perch:
 				score += 800.0
-			if kind == "cat_tree" and side == 1:
+			if kind == "cat_tree" and side != step_side:
 				score += 235.0
 			if score >= best:
 				continue
 			best = score
 			result = {"key": item.key, "kind": kind, "launch": launch, "top": top,
 				"depth": feet.end.y + 2, "stage": "approach", "lift": 0.0, "leave": false}
-			if kind == "cat_tree" and side == -1:
-				result.step = box.position + box.size * STEP / 256.0
+			if side == step_side:
+				result.step = box.position + box.size * TREE_STEPS[view] / 256.0
 	return result
+
+# A resting cat can stay on its own mat when the layout is saved. Recheck
+# the exit against the new floor and other reservations before committing.
+static func reanchor(cat: Dictionary, items: Array, nav, cats: Array) -> bool:
+	var previous: Dictionary = cat.perch
+	if previous.get("stage") != "rest":
+		return false
+	for item in items:
+		if item.key != previous.key:
+			continue
+		var choice := choose(cat, [item], nav, cats, {})
+		if choice.is_empty():
+			return false
+		choice.stage = "rest"
+		choice.elapsed = previous.elapsed
+		choice.stay = previous.stay
+		choice.leave = previous.leave
+		cat.perch = choice
+		cat.pos = choice.top
+		cat.goal = choice.top
+		return true
+	return false
 
 static func cancel(cat: Dictionary) -> void:
 	if cat.perch.stage != "approach":

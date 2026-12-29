@@ -40,6 +40,7 @@ static func run(main, check: Callable) -> void:
 	main.switch_scene("cafe")
 	_reach(main, check, Vector2(104, 111))
 	_drag_targets(main, check)
+	_rotated_layouts(main, check)
 	check.call(service.clock == clock and GameState.cafe_pending == pending,
 		"Perching never advances the cafe clock or pays for a visit")
 
@@ -67,7 +68,7 @@ static func _drag_targets(main, check: Callable) -> void:
 			view._stop(cat)
 			var start: Vector2 = cat.pos - Vector2(0, 38)
 			var point: Vector2 = item.rect.get_center()
-			var mat: Vector2 = item.rect.position + item.rect.size * Perch.MATS[item.kind] / 256.0
+			var mat: Vector2 = item.rect.position + item.rect.size * Perch.MATS[item.kind][0] / 256.0
 			if not check.call(view.press_cat(start), "Start dragging towards " + item.key):
 				return
 			view.drag_cat(point)
@@ -140,6 +141,84 @@ static func _drag_targets(main, check: Callable) -> void:
 			check.call(view._hover_perch.is_empty() and cat.perch.is_empty() and not view.is_cat_dragging(),
 				"Cancelling a drag removes the highlight without reserving the furniture")
 	check.call(GameState.room_layouts == saved, "Dropping a cat never moves the saved furniture")
+
+static func _rotated_layouts(main, check: Callable) -> void:
+	var editor = main.editor
+	var view = main.room_cats
+	var cells := {"cat_tree": [10, 5], "litter_box": [9, 4], "bed": [10, 5],
+		"coffee_table": [8, 6], "window": [11, 5], "plant": [16, 4]}
+	for room in ["house", "cafe"]:
+		main.switch_scene(room)
+		for kind in editor.ROOMS[room]:
+			GameState.furniture_counts[kind] = 1
+			var initial := {}
+			initial[kind] = cells[kind]
+			editor.setup(room, initial)
+			var textures := []
+			for index in 4:
+				editor.begin_edit()
+				editor.select_item(kind)
+				editor.rotate_selected()
+				var angle := ((index + 1) % 4) * 90
+				if not check.call(editor._direction(kind) == angle and editor.service_accessible(),
+						"Turn a clear %s to %d degrees without blocking service" % [kind, angle]):
+					editor.finish_edit(false)
+					break
+				var layout: Dictionary = editor.finish_edit(true)
+				editor.setup(room, JSON.parse_string(JSON.stringify(layout)))
+				var items: Array[Dictionary] = editor.furnishings()
+				if not check.call(items.size() == 1 and items[0].angle == angle, "Reload the facing of " + kind):
+					break
+				var item: Dictionary = items[0]
+				var extent: Vector2i = editor.FOOTPRINT[kind]
+				if angle % 180:
+					extent = Vector2i(extent.y, extent.x)
+				check.call(item.footprint.size.is_equal_approx(Vector2(extent) * editor.CELL * editor.FURNITURE_SCALE)
+					and item.texture not in textures and not item.surface.edges.is_empty(),
+					"Match the visible view, outline and collision base: %s %d" % [kind, angle])
+				textures.append(item.texture)
+				if not POSES.has(kind):
+					continue
+				view.refresh(room, items)
+				var cat: Dictionary = view._visible_cats[0]
+				if room == "house":
+					var other: Dictionary = view._visible_cats[1]
+					other.pos = Vector2(1690, 788)
+					view._stop(other)
+					other.pause = 120
+				var mat: Vector2 = item.rect.position + item.rect.size * Perch.MATS[kind][angle / 90] / 256.0
+				check.call(Perch.under_pointer(mat, items).get("key") == kind
+					and editor._item_at(mat) == kind, "Both tap masks include the rotated mat: %s %d" % [kind, angle])
+				if cat.perch.get("stage") == "rest":
+					check.call(cat.pos == mat and view._nav.clear_at(cat.perch.launch),
+						"A resting cat follows its rotated mat and keeps an exit")
+					Perch.cancel(cat)
+				cat.pos = Vector2(1110, 973)
+				view._stop(cat)
+				view.press_cat(cat.pos)
+				view.advance(.4)
+				view.drag_cat(mat)
+				check.call(view._hover_perch.get("top") == mat, "Highlight points to the turned " + kind)
+				view.release_cat(mat)
+				for tick in 25:
+					view.advance(DT)
+				if not check.call(cat.perch.get("stage") == "rest" and cat.pos == mat, "Drop onto " + kind):
+					return
+				if kind == "cat_tree":
+					var step: Vector2 = item.rect.position + item.rect.size * Perch.TREE_STEPS[angle / 90] / 256.0
+					check.call(cat.perch.get("step") == step and Perch.under_pointer(step, items).get("key") == kind,
+						"The selected climbing side has a visible intermediate step")
+					Perch.cancel(cat)
+					view._stop(cat)
+					view._try_perch(cat)
+					var reached := false
+					for tick in 180:
+						view.advance(DT)
+						reached = reached or cat.pos.is_equal_approx(step)
+						if cat.perch.get("stage") == "rest":
+							break
+					check.call(reached and cat.pos == mat, "Climb using the correct step and top at %d degrees" % angle)
+			check.call(editor._draft == initial, "Four turns preserve the exact original cells for " + kind)
 
 # Run the same update path as the game. Refresh saved placements once a
 # second to catch a jump restarted or silently cancelled by a HUD refresh.
