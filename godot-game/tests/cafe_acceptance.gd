@@ -796,7 +796,8 @@ func _seed_restart() -> void:
 	var state := fresh()
 	state.cats[0].name = "奶糖"
 	state.cats[1].name = "团子"
-	state.coins = 777
+	# Keep the shared management badge free of the expansion reminder.
+	state.coins = 577
 	state.cafe_pending = 17
 	state.cafe_operation = Service.default_operation()
 	state.cafe_operation["menu"] = "dessert"
@@ -816,7 +817,7 @@ func _seed_restart() -> void:
 
 func _restart_and_ui() -> void:
 	var state: Node = get_node("/root/GameState")
-	check(state.coins == 777 and state.cafe_pending == 17, "a new Godot process restores coins and pending money")
+	check(state.coins == 577 and state.cafe_pending == 17, "a new Godot process restores coins and pending money")
 	check(state.manager_level() >= 10 and not state.guide_active() and state.unlocked("adoption"),
 		"Existing players keep their full set of features without a new-player prompt")
 	check(String(state.cafe_operation["menu"]) == "dessert", "menu selection survives a real process restart")
@@ -896,7 +897,7 @@ func _restart_and_ui() -> void:
 	main.refresh_ui()
 	await _tap(buttons.cafe)
 	await _tap(actions.get_node("CafePreference"))
-	check(main._page == "shift" and actions.get_node("CafeSlot0").text.contains("亲子客喜欢"),
+	check(main._page == "shift" and actions.get_node("CafeSlot0/DetailsText").text.contains("亲子客喜欢"),
 		"preference shortcut opens the shift and marks the matching cat")
 	await _capture("cafe-family.png")
 	await _tap(actions.get_node("CafeSlot2"))
@@ -945,7 +946,7 @@ func _restart_and_ui() -> void:
 	await _tap(buttons.income)
 	check(state.coins == coins + pending and state.cafe_pending == 0, "visible collect control transfers revenue exactly once")
 	await _tap(buttons.shift)
-	await _tap(actions.get_node("CafeSlot0"))
+	await _tap(actions.get_node("CafeSlot0/RemoveCat"))
 	check(not state.get_cat(1)["at_cafe"] and not service.cat_actors.has(1), "visible cat removal releases its scene actor")
 	service.clock = Time.get_unix_time_from_system() - 900
 	state.cafe_operation.last_settled_at = service.clock

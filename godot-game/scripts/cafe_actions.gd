@@ -132,6 +132,7 @@ func _shift(main, slot := -1) -> void:
 		var cat := GameState.cafe_cat_at(index)
 		if cat.is_empty():
 			_watch = main.add_feature_button("%d 号位    ＋  安排猫咪" % (index+1), _shift.bind(main, index), false, "cat_head", "e0f1e8")
+			_watch.name = "CafeSlot%d" % index
 		else:
 			var caption := _shift_cat(main.cafe_service, index, cat)
 			var fill := "d7f1e7" if Preferences.matches(_group, cat) else "f6e9cc"

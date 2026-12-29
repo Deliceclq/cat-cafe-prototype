@@ -230,7 +230,8 @@ func _room_bounds(room: String) -> void:
 
 
 func _pan() -> void:
-	var start := get_viewport().get_visible_rect().get_center()
+	# Drag open floor, away from the resting cats' long-press targets.
+	var start := Vector2(360, 760)
 	var background: Vector2 = main.art_scene.position
 	var shared: Vector2 = buttons.event.global_position
 	var shortcut: Vector2 = buttons.cafe.global_position
@@ -409,15 +410,15 @@ func _shift() -> void:
 		return
 	var working_attraction := CafeEconomy.attraction_text(GameState.get_cat(2))
 	_check("总吸引力 %s" % working_attraction in main.feature_body.text and "预计每分钟" in main.feature_body.text
-		and "今日互动" in main.feature_actions.get_child(0).text, "Show team forecast and actual interaction revenue")
-	await _tap(main.feature_actions.get_child(1))
+		and "今日互动" in main.feature_actions.get_node("CafeSlot0/DetailsText").text, "Show team forecast and actual interaction revenue")
+	await _tap(main.feature_actions.get_node("CafeSlot1"))
 	var first: Button = main.feature_actions.get_node("CafeAssign1")
 	var working: Button = main.feature_actions.get_node("CafeAssign2")
 	var first_attraction := CafeEconomy.attraction_text(GameState.get_cat(1))
 	_check(("吸引力 %s" % first_attraction) in first.text and "Lv.1" in first.text and ("互动 %s 金币/次" % str(CafeEconomy.interaction_fee(GameState.get_cat(1)))) in first.text
 		and working.disabled and ("吸引力 %s" % working_attraction) in working.text and "已上岗" in working.text,
 		"Compare level, attraction, fee and availability in the assignment list")
-	await _tap(main.feature_actions.get_child(1))
+	await _tap(first)
 	var total_after := CafeEconomy.attraction_text(GameState.get_cat(1))
 	var expected_total := String.num(CafeEconomy.attraction(GameState.get_cat(1)) + CafeEconomy.attraction(GameState.get_cat(2)), 2).trim_suffix(".0")
 	_check("总吸引力 %s" % expected_total in main.feature_body.text, "The roster total updates on assignment")
@@ -430,7 +431,7 @@ func _shift() -> void:
 	await _tap(buttons.switch)
 	if not await _open("shift"):
 		return
-	await _tap(main.feature_actions.get_child(1))
+	await _tap(main.feature_actions.get_node("CafeSlot1/RemoveCat"))
 	_check(GameState.cafe_slots[1] == -1 and _room_ids() == [2], "Remove cat from panorama on clock-out")
 	await _close()
 
@@ -507,11 +508,11 @@ func _reminders() -> void:
 	_check(main._page == "clinic" and GameState.treatment_boosts == 1 and GameState.coins == coins - GameState.BOOST_PRICES.clinic,
 		"Buy one treatment boost at the listed price and return without spending the boost")
 	await _close()
+	GameState.coins = 2000
 	await _open("clinic")
 	await _action("立即康复")
 	_check(not GameState.get_cat(1).sick and _room_ids() == [1, 3] and GameState.treatment_boosts == 0,
 		"Use one boost and return the recovered cat to the floor")
-	GameState.coins = 2000
 	await _action("增设")
 	_check(GameState.coins == 1450 and GameState.treatment_capacity() == 4 and GameState.house_level == 1,
 		"Adding a bed increases actual capacity without changing the cattery level")
@@ -1190,8 +1191,9 @@ func _shop() -> void:
 	var bounds := _shop_bounds()
 	var filters: Rect2 = main.feature_tabs.get_node("ShopFilters").get_global_rect()
 	var first: Vector2 = grid.get_child(0).global_position
-	_check(grid.columns == 3 and grid.get_child_count() == 8 and grid.get_child(3).position.x == grid.get_child(0).position.x
-		and grid.get_child(3).position.y > grid.get_child(2).position.y, "Eight cattery products in three columns")
+	_check(grid.columns == 3 and grid.get_child_count() == 9 and grid.has_node("Item_health")
+		and grid.get_child(3).position.x == grid.get_child(0).position.x
+		and grid.get_child(3).position.y > grid.get_child(2).position.y, "Nine cattery products including health supplies in three columns")
 	for item in grid.get_children():
 		var buy: Button = item.find_child("Buy_*", true, false)
 		_check(buy.text == "购买" and item.get_node("Art").texture != null and item.get_node("Price").text.is_valid_int()
@@ -1265,7 +1267,7 @@ func _shop() -> void:
 	_check(actions.get_node("ShopGrid").get_child_count() == 3 and not main.feature_tabs.has_node("ShopFilters")
 		and actions.find_child("Buy_plant", true, false) != null, "Switch to cafe furniture without switching scenes")
 	await _tap(main.feature_tabs.find_child("Shop_all", true, false))
-	_check(actions.get_node("ShopGrid").get_child_count() == 8 and main.scene_mode == "cafe", "Return to all cattery supplies")
+	_check(actions.get_node("ShopGrid").get_child_count() == 9 and main.scene_mode == "cafe", "Return to all cattery supplies")
 	await _close()
 	GameState.coins = coins
 	GameState.food_stock = food
@@ -1320,10 +1322,11 @@ func _furniture() -> void:
 	await _close()
 	if not await _open("bag"):
 		return
-	var item: Button = main.feature_actions.get_node("Furniture_coffee_table")
-	_check("1 / 3" in item.text and not main.feature_actions.has_node("UpgradeFurniture"),
+	var item: Control = main.feature_actions.get_node("BagFurnitureGrid/BagFurniture_coffee_table")
+	var counts := item.find_children("*", "Label", true, false).map(func(node): return node.text)
+	_check("已摆放 1" in counts and "已拥有 ×3" in counts and not main.feature_actions.has_node("UpgradeFurniture"),
 		"The bag lists placed and owned counts, with upgrades inside the details")
-	await _tap(item)
+	await _tap(item.get_node("Detail"))
 	var upgrade: Button = main.feature_actions.get_node("UpgradeFurniture")
 	var labels: Array = main.feature_actions.find_children("*", "Label", true, false).map(func(node): return node.text)
 	_check("440" in upgrade.text and labels.any(func(s): return "+8%" in s) and labels.any(func(s): return "+12%" in s),
@@ -1347,7 +1350,7 @@ func _furniture_limits() -> void:
 		"Stop charging for upgrades at level five")
 	if not await _open("bag"):
 		return
-	await _tap(main.feature_actions.get_node("Furniture_coffee_table"))
+	await _tap(main.feature_actions.get_node("BagFurnitureGrid/BagFurniture_coffee_table/Detail"))
 	_check(not main.feature_actions.has_node("UpgradeFurniture"), "Hide the upgrade action at max level")
 	await _close()
 	if not await _open("shop"):
@@ -1642,9 +1645,18 @@ func _cattery_guide(card: BaseButton) -> void:
 	await _tap(actions.get_node_or_null("GuideNext"))
 	await _tap(actions.get_node_or_null("CafeSlot1"))
 	await _tap(actions.get_node_or_null("CafeAssign1"))
-	_check(main._page == "shift" and main.top_hud._step.action == "done" and GameState.dispatches.size() == 1,
-		"Finish the tour after staffing without waiting for the crew to return")
-	await _tap(actions.get_node_or_null("GuideNext"))
+	_check(main._page == "shift" and main.top_hud._step.action == "album" and GameState.dispatches.size() == 1,
+		"Continue the feature tour after staffing without waiting for the crew to return")
+	await _close()
+	for page in ["album", "bag", "manager", "market", "menu", "promo", "adoption"]:
+		await _tap(card)
+		_check(main._page == page, "Visit the next guide page: " + page)
+		if page == "manager":
+			GameState.manager.xp = GameState.Manager.threshold(10)
+		await _close()
+	await _tap(card)
+	await _tap(main.cat_roster.find_child("CloseRoster", true, false))
+	await _tap(card)
 	_check(not GameState.guide_active() and main._page == "manager", "The two-room guide can finish normally")
 	# Prior releases stopped the guide at this point. Re-enable without
 	# replacing the cats, resetting the cafe, or replaying the introduction.
@@ -1672,6 +1684,9 @@ func _cattery_guide(card: BaseButton) -> void:
 	await _tap(actions.get_node_or_null("Inspect_clinic"))
 	await _tap(actions.get_node_or_null("StartDecor"))
 	await _tap(main._tools.get_node("Save"))
+	await _tap(card)
+	_check(main._page == "shop" and GameState.coins == 0, "The new shop stop requires no purchase")
+	await _close()
 	_check(GameState.manager_xp() == 120 and main.top_hud._step.action == "dispatch" and GameState.coins == 0,
 		"A former level-five save can reach dispatch without stock, money or another kitten")
 	GameState.manager = GameState.Manager.restore({"guide": true, "birth": 0, "shift": 0, "xp": 20, "collect": 1}, 0)

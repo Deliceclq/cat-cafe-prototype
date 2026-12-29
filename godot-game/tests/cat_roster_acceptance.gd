@@ -742,6 +742,10 @@ func _house_progression(main) -> void:
 		var list := "、".join(GameState.breeds_at_tier(next))
 		_check(str(cost) in upgrade.text and main.feature_actions.get_children().any(func(n): return n is Label and list in n.text),
 			"Show the next three breeds and the exact price before upgrading")
+		if GameState.coins < cost:
+			_check(upgrade.disabled and not GameState.upgrade_house(GameState.house_level),
+				"Disable the unaffordable upgrade and refuse to spend beyond the balance")
+			continue
 		if not await _press(upgrade, "Request an upgrade from the house panel"):
 			return
 	_check(GameState.coins == 0 and GameState.house_level == 3 and GameState.house_capacity() == 5,
