@@ -40,6 +40,10 @@
     progress::-moz-progress-bar {background:#84b34c}
     #message {max-width:22em; margin:0; white-space:pre-line}
     a {color:inherit; padding:10px 22px; background:#ffce57; border-radius:24px; text-decoration:none}
+    #name-input {position:fixed; z-index:1; margin:0; border:0; padding:0 2px; outline:none;
+      background:transparent; color:#272524; caret-color:#347666; font:700 19px system-ui,sans-serif;
+      -webkit-appearance:none; -webkit-user-select:text; user-select:text; touch-action:manipulation}
+    #name-input::selection {color:#272524; background:#b9e7d3}
   </style>
   $GODOT_HEAD_INCLUDE
 </head>
@@ -57,6 +61,80 @@
     </section>
   </div>
   </main>
+  <input id="name-input" hidden autocomplete="off" spellcheck="false" enterkeyhint="done" placeholder="请输入新名字">
+  <script>
+    // Native text selection and IME inside the Godot dialog. The game owns
+    // validation and saving; the DOM field is discarded when the dialog closes.
+    window.catNameInput = (() => {
+      const input = document.getElementById('name-input');
+      const canvas = document.getElementById('canvas');
+      let notify, place, composing = false;
+      function changed() { if (notify) notify('input', input.value, composing); }
+      input.addEventListener('input', changed);
+      input.addEventListener('compositionstart', () => { composing = true; changed(); });
+      input.addEventListener('compositionend', () => { composing = false; changed(); });
+      input.addEventListener('keydown', event => {
+        event.stopPropagation();
+        if (event.isComposing || composing || event.keyCode === 229 || !notify) return;
+        if (event.key === 'Escape' || event.key === 'Enter') {
+          event.preventDefault();
+          notify(event.key === 'Escape' ? 'cancel' : 'save');
+        }
+      });
+      return {
+        get value() { return input.value; },
+        get composing() { return composing; },
+        open(label, value, x, y, w, h, callback) {
+          notify = callback;
+          input.setAttribute('aria-label', label);
+          input.value = value;
+          input.hidden = false;
+          place = () => {
+            const bounds = canvas.getBoundingClientRect();
+            const scale = bounds.width / 720;
+            Object.assign(input.style, {
+              left: bounds.x + x * scale + 'px', top: bounds.y + y * scale + 'px',
+              width: w * scale + 'px', height: h * scale + 'px',
+              fontSize: Math.max(16, 38 * scale) + 'px'
+            });
+          };
+          place();
+          window.addEventListener('resize', place);
+          input.focus({preventScroll:true});
+          input.select();
+        },
+        clear() {
+          input.value = '';
+          composing = false;
+          input.focus({preventScroll:true});
+        },
+        close() {
+          window.removeEventListener('resize', place);
+          notify = place = null;
+          input.hidden = true;
+          input.value = '';
+          composing = false;
+          canvas.focus({preventScroll:true});
+        }
+      };
+    })();
+
+    // Rasterize only the name characters absent from the packaged UI font.
+    // No user text is sent to a font service or included in a URL.
+    window.catNameGlyphs = {
+      render(chars, size) {
+        const strip = document.createElement('canvas');
+        strip.width = Array.from(chars).length * size;
+        strip.height = size;
+        const ctx = strip.getContext('2d');
+        ctx.font = `700 ${size * .9}px "PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif`;
+        ctx.fillStyle = '#fff';
+        ctx.textAlign = 'center';
+        Array.from(chars).forEach((char, i) => ctx.fillText(char, (i + .5) * size, .84 * size, size));
+        return ctx.getImageData(0, 0, strip.width, size).data;
+      }
+    };
+  </script>
   <script>
     // Set up recovery before the engine script itself can stall.
     const loader = document.getElementById('loader');

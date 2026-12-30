@@ -2,6 +2,7 @@ extends Control
 ## A window portrait with a scrollable shelf of owned cats and a separate record card.
 
 signal care_changed
+signal rename_requested(cat_id: int)
 signal guide_chosen(step: Dictionary)
 # Emitted when the profile's own back button closes the record.  The caller
 # can restore the page that opened the profile instead of always landing on
@@ -107,6 +108,7 @@ var _empty: Label
 var _profile: Control
 var _current := -1
 var _detail: Control
+var _rename: Button
 var _stats: Control
 var _extra: Control
 var _feedback: Label
@@ -294,6 +296,9 @@ func _build_detail() -> void:
 	_put(_list, _detail, Rect2(0, CONTENT_Y, 720, 429))
 	_stats = Control.new()
 	_put(_detail, _stats, Rect2(0, 0, 720, 328))
+	# Keep this touch target alive when the one-second refresh rebuilds the stats.
+	_rename = _button(_detail, "RenameCat", Rect2(), _request_rename)
+	_art(_rename, UI.FEATHER, Rect2(0, 0, 34, 34)).name = "Feather"
 	var feed := _button(_detail, "FeedCat", Rect2(57, 906 - CONTENT_Y, 293, 78), _feed_one)
 	_plate(feed, Rect2(0, 0, 293, 78), UI.YELLOW, 39)
 	_icon(feed, "bowl", 103, 39, 58)
@@ -377,6 +382,11 @@ func _show_page(viewing: bool) -> void:
 
 func _open_current() -> void:
 	show_profile(_current)
+
+func _request_rename() -> void:
+	_cancel_gesture()
+	_feedback.hide()
+	rename_requested.emit(_current)
 
 func show_profile(id: int, show_bond := false) -> void:
 	if GameState.get_cat(id).is_empty():
@@ -640,9 +650,10 @@ func _draw_row(row: Button, cat: Dictionary, current: bool, state: Array) -> voi
 		_plate(row, Rect2(16, 29, 100, 100), UI.PAPER, 50)
 	_stand(row, cat, Rect2(17, 27, 98, 98), true)
 	var label := str(cat.name)
-	if UI.font().get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x > 124:
+	var pts := 20 if label.length() == GameState.Names.LIMIT else 22
+	if UI.font().get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, pts).x > 124:
 		label = label.left(4) + "…"
-	_text(row, label, Rect2(2, 138, 128, 36), 22, UI.INK if current else UI.MUTED).name = "CatName"
+	_text(row, label, Rect2(2, 138, 128, 36), pts, UI.INK if current else UI.MUTED).name = "CatName"
 	if state[0] != "moon" or int(cat.satiety) < 60:
 		var hungry: bool = state[0] == "moon"
 		_plate(row, Rect2(90, 25, 38, 38), UI.YELLOW if hungry else UI.MINT, 19)
@@ -687,22 +698,26 @@ func _draw_selected(cat: Dictionary, states: Array, wish: Dictionary) -> void:
 	if viewing:
 		title += " · " + str(cat.breed)
 	var pts := 40 if viewing else 51
-	var limit := 594 if viewing else 325
+	var limit := 550 if viewing else 228
 	while pts > 22 and _display.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, pts).x > limit:
 		pts -= 1
-	var nameplate := _text(_stats, title, Rect2(360 - limit * .5, (465 if viewing else 601) - CONTENT_Y, limit, 69), pts)
+	var name_y := (465 if viewing else 601) - CONTENT_Y
+	var nameplate := _text(_stats, title, Rect2(360 - limit * .5, name_y, limit + 2, 69), pts)
+	nameplate.name = "SelectedName"
 	nameplate.add_theme_font_override("font", _display)
+	var half := minf(limit, _display.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, pts).x) * .5
+	var span := maxf(91, half + 47)
+	_rename.position = Vector2(360 - span, name_y - 10)
+	_rename.size = Vector2(span * 2, 90)
+	_rename.get_node("Feather").position = Vector2(span + half + 10, 28)
 	var badge := Rect2(156, (171 if viewing else 101) - CONTENT_Y, 90, 42)
 	var level := _text(_stats, "Lv.%d" % CafeEconomy.level(cat), badge, 22, "70502c")
 	level.name = "CatLevel" if viewing else "WindowLevel"
 	level.add_theme_stylebox_override("normal", UI.box("ffedbd", 21))
 	if not viewing:
 		_draw_traits(cat)
-	if not viewing and title.length() <= 4:
-		var half := _display.get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, pts).x * .5
-		for sign_x in [-1, 1]:
-			var mark := _icon(_stats, "paw", 360 + sign_x * (half + 38), 638 - CONTENT_Y, 33)
-			mark.self_modulate = Color("cbcbcb80")
+		var mark := _icon(_stats, "paw", 360 - half - 30, 638 - CONTENT_Y, 33)
+		mark.self_modulate = Color("cbcbcb80")
 	_draw_meta(cat, states)
 	for i in STATS.size():
 		var stat: Array = STATS[i]

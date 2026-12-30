@@ -122,6 +122,29 @@ def stage_lift_art(project):
     source.with_suffix(".png.import").unlink()
 
 
+def stage_fixed_art(project):
+    """Bound fixed-size decorations in the mobile pack to their on-screen needs."""
+    from PIL import Image
+    # The roster is 720x620. Allow room for the panorama's 1.35x maximum zoom
+    # on both fortune sprites, which draw at 96x108 and 62x43 before zooming.
+    for asset, bounds in (("flat_hud/window.png", (720, 620)),
+                          ("fortune/maneki_cat.png", (156, 174)),
+                          ("fortune/tutorial_arrow.png", (96, 68))):
+        path = project / "assets/ui" / asset
+        with Image.open(path) as source:
+            image = source.convert("RGBA")
+        # The 2x flat window scales by an exact factor of two. Box filtering
+        # keeps its solid colours clean and avoids ringing around the line art.
+        if asset == "flat_hud/window.png":
+            image = image.resize(bounds, Image.Resampling.BOX)
+            meta = path.with_suffix(".png.import")
+            text = meta.read_text(encoding="utf-8")
+            meta.write_text(text.replace("mipmaps/generate=true", "mipmaps/generate=false"), encoding="utf-8")
+        else:
+            image.thumbnail(bounds, Image.Resampling.LANCZOS)
+        image.save(path)
+
+
 def stage_previews(project, site):
     # Keep all thumbnails in the scratch project. Only the three starting
     # portraits also ship in full size for an immediate first roster.
@@ -363,6 +386,7 @@ def build(godot, site, game, archive=None, mobile_login=False, mobile_art=False)
             mobile_login_art(project, godot, tmp)
         if mobile_art:
             stage_lift_art(project)
+            stage_fixed_art(project)
         previews = stage_previews(project, site) if mobile_art else {}
         configure_export(project)
         cmd = [godot, "--headless", "--path", str(project)]

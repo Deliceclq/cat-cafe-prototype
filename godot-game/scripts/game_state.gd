@@ -7,6 +7,7 @@ const Adoption = preload("res://scripts/adoption.gd")
 const Visits = preload("res://scripts/visitor_events.gd")
 const Tasks = preload("res://scripts/tasks.gd")
 const Manager = preload("res://scripts/manager_progress.gd")
+const Names = preload("res://scripts/display_name.gd")
 const Competition = preload("res://scripts/competition.gd")
 const BOOST_PRICES := {"breed": 450, "clinic": 120}
 const FOOD_PRICE := 30
@@ -126,6 +127,30 @@ func manager_xp() -> int:
 
 func manager_level() -> int:
 	return Manager.level_for(manager_xp())
+
+func rename_manager(value: String) -> bool:
+	return _rename(manager, value)
+
+func rename_cat(cat_id: int, value: String) -> bool:
+	return _rename(get_cat(cat_id), value)
+
+func _rename(record: Dictionary, value: String) -> bool:
+	var display_name := Names.clean(value)
+	if record.is_empty() or not Names.error(display_name).is_empty() or display_name == record.name:
+		return false
+	var original: String = record.name
+	record.name = display_name
+	# A live bracket follows this cat. Finished matches keep their original names.
+	var in_match: bool = record.has("id") and int(competition.get("cat_id", -1)) == int(record.id) \
+		and not competition.get("finished", false)
+	if in_match:
+		competition.cat_name = display_name
+	if _save_now():
+		return true
+	record.name = original
+	if in_match:
+		competition.cat_name = original
+	return false
 
 func unlocked(key: String) -> bool:
 	return manager.legacy or manager_level() >= Manager.required(key)
@@ -1465,7 +1490,7 @@ func use_health_item(cat_id: int) -> bool:
 	_save_now()
 	return true
 
-func _save_now() -> void:
+func _save_now() -> bool:
 	record_owned_breeds()
 	last_saved_at = Time.get_unix_time_from_system()
 	var payload := {"version": APP_VERSION, "coins": coins, "reputation": reputation, "house_level": house_level,
@@ -1506,8 +1531,7 @@ func _save_now() -> void:
 	payload["tap_income_last_at"] = tap_income_last_at
 	payload["tap_income_intro_count"] = tap_income_intro_count
 	var file := FileAccess.open(SAVE_PATH, FileAccess.WRITE)
-	if file:
-		file.store_string(JSON.stringify(payload))
+	return file != null and file.store_string(JSON.stringify(payload))
 
 func load_game() -> bool:
 	if not FileAccess.file_exists(SAVE_PATH):

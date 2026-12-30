@@ -3,6 +3,7 @@ extends Node2D
 const Flat = preload("res://scripts/flat_ui.gd")
 const CafeServiceScript = preload("res://scripts/cafe_service.gd")
 const CatRosterScript = preload("res://scripts/cat_roster.gd")
+const NameDialog = preload("res://scripts/name_dialog.gd")
 const SceneHUD = preload("res://scripts/scene_hud.gd")
 const HouseActions = preload("res://scripts/house_actions.gd")
 const CafeActions = preload("res://scripts/cafe_actions.gd")
@@ -21,6 +22,7 @@ var login_panel: PanelContainer
 var logged_in := false
 var cafe_service := CafeServiceScript.new()
 var cat_roster: CatRosterScript
+var _name_dialog: NameDialog
 var house_actions := HouseActions.new()
 var cafe_actions := CafeActions.new()
 var common_actions := CommonActions.new()
@@ -70,6 +72,10 @@ var _editing := false
 
 func _ready() -> void:
 	RenderingServer.set_default_clear_color(Color("#faf4e9"))
+	if OS.has_feature("web"):
+		Flat.prepare_name_glyphs(GameState.manager.name)
+		for cat in GameState.cats:
+			Flat.prepare_name_glyphs(cat.name)
 	GameState.Tasks.roll(GameState)
 	# An older save can return with hours of business but no visitor timer yet.
 	GameState.Visits.initialize(GameState.cafe_operation)
@@ -113,6 +119,8 @@ func _ready() -> void:
 
 func _settlement_overlay() -> void:
 	_reset_input()
+	if is_instance_valid(_name_dialog):
+		_name_dialog.cancel()
 	room_cats.set_process(false)
 	if is_instance_valid(cat_roster):
 		cat_roster.set_process_input(false)
@@ -570,7 +578,7 @@ func logout() -> void:
 	switch_scene("cafe")
 
 func open_action(key: String, context: Dictionary = {}) -> void:
-	if not logged_in or _editing or (is_instance_valid(cat_roster) and cat_roster.visible):
+	if not logged_in or _editing or is_instance_valid(_name_dialog) or (is_instance_valid(cat_roster) and cat_roster.visible):
 		return
 	if not _can_open(key):
 		return
@@ -635,6 +643,7 @@ func _open_cat_menu() -> void:
 		cat_roster.hidden.connect(refresh_ui.call_deferred)
 		cat_roster.profile_closed.connect(_cat_profile_closed)
 		cat_roster.guide_chosen.connect(_follow_guide)
+		cat_roster.rename_requested.connect(open_rename)
 		cat_roster.care_changed.connect(refresh_ui)
 		cat_roster.care_changed.connect(func():
 			if _page == "care":
@@ -645,6 +654,39 @@ func _open_cat_menu() -> void:
 				house_actions.open("breed", self))
 	_reset_input()
 	cat_roster.show_list()
+
+func open_rename(cat_id := -1) -> void:
+	if not logged_in or is_instance_valid(_name_dialog) or cafe_service.settling_offline:
+		return
+	var is_manager := cat_id == -1
+	var record := GameState.manager if is_manager else GameState.get_cat(cat_id)
+	if record.is_empty():
+		return
+	notice_label.hide()
+	if not is_manager:
+		cat_roster.set_process_input(false)
+	_name_dialog = NameDialog.new()
+	hud.add_child(_name_dialog)
+	_name_dialog.closed.connect(_rename_closed.bind(is_manager))
+	var portrait := Flat.icon("manager") if is_manager else CatRosterScript.portrait_for(record)
+	var save := GameState.rename_manager
+	if not is_manager:
+		save = func(value: String) -> bool: return GameState.rename_cat(cat_id, value)
+	_name_dialog.open(top_hud, "店长" if is_manager else "猫咪", record.name, portrait, save)
+
+func _rename_closed(value: String, is_manager: bool) -> void:
+	_name_dialog = null
+	if not is_manager:
+		cat_roster.set_process_input(true)
+	if value.is_empty():
+		return
+	Flat.prepare_name_glyphs(value)
+	if is_manager:
+		common_actions.open("manager", self)
+		refresh_ui()
+	else:
+		cat_roster.care_changed.emit()
+	show_notice("已改名为「%s」" % value)
 
 func open_cat_profile(id: int, show_bond := false) -> void:
 	# The roster is also used from the standalone "我的猫咪" entry.  Only
@@ -735,8 +777,8 @@ func panel_start(key: String, title: String, description: String) -> void:
 		child.queue_free()
 	_back_management.visible = key in SceneHUD.MANAGEMENT[scene_mode]
 	_feature_icon.visible = not _back_management.visible
-	if key == "return":
-		top_hud.image(_feature_icon, Flat.icon("report"), Rect2(0, 0, 106, 106))
+	if key in ["return", "rescue_story"]:
+		top_hud.image(_feature_icon, Flat.icon("report" if key == "return" else "heart_note"), Rect2(0, 0, 106, 106))
 	elif _feature_icon.visible:
 		top_hud.panel_icon(_feature_icon, key, Rect2(0, 0, 106, 106))
 	_scroll.scroll_vertical = 0
@@ -781,14 +823,15 @@ func empty_note(value: String, glyph: String) -> void:
 	feature_actions.add_child(art)
 	panel_line(value)
 
-func meter(value: String, current: int, target: int, glyph: String) -> void:
+func meter(value: String, current: int, target: int, glyph: String) -> Control:
 	var row := Control.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.custom_minimum_size = Vector2(0, 97)
 	feature_actions.add_child(row)
 	top_hud.image(row, Flat.icon(glyph), Rect2(5, 18, 68, 68))
-	var label := top_hud.text(row, value, Rect2(92, 6, 486, 51), 23, Flat.INK)
-	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	if not value.is_empty():
+		var label := top_hud.text(row, value, Rect2(92, 6, 486, 51), 23, Flat.INK)
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	var progress := ProgressBar.new()
 	progress.show_percentage = false
 	progress.max_value = target
@@ -796,6 +839,7 @@ func meter(value: String, current: int, target: int, glyph: String) -> void:
 	progress.add_theme_stylebox_override("background", Flat.box("e9dfcb", 9))
 	progress.add_theme_stylebox_override("fill", Flat.box("69b59e" if current >= target else "f4b736", 9))
 	top_hud.place(row, progress, Rect2(92, 64, 466, 17))
+	return row
 
 func add_feature_button(value: String, callback: Callable, disabled := false,
 		glyph := "", fill := Flat.SOFT, portrait := "") -> Button:

@@ -64,7 +64,18 @@ func _manager() -> void:
 	var earned := GameState.manager_xp() - base
 	_ui.panel_start("manager", "店长设置", "声望 %d    ·    猫咖 %d 级    ·    猫舍 %d 级" % [
 		GameState.reputation, GameState.cafe_level, GameState.house_level])
-	_ui.meter("店长 Lv.%d     ·     经验  %d / %d" % [rank, earned, need], earned, need, "star")
+	var row: Control = _ui.meter("", earned, need, "star")
+	var hud = _ui.top_hud
+	var title: String = GameState.manager.name
+	var width := ceilf(Flat.font().get_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, -1, 28).x)
+	var edit: Button = hud.button(row, "RenameManager", Rect2(76, 0, maxf(134, width + 68), 84), _ui.open_rename)
+	edit.mouse_filter = Control.MOUSE_FILTER_PASS
+	hud.text(edit, title, Rect2(14, 5, width + 4, 51), 28).name = "ManagerName"
+	hud.image(edit, Flat.FEATHER, Rect2(width + 24, 16, 30, 30)).name = "Feather"
+	var level: Label = hud.text(row, "Lv.%d" % rank, Rect2(144 + width, 11, 86, 39), 22, "32634f")
+	level.add_theme_stylebox_override("normal", Flat.box("ddf0e5", 20))
+	var xp: Label = hud.text(row, "经验  %d / %d" % [earned, need], Rect2(398, 5, 160, 51), 23, Flat.MUTED)
+	xp.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	if rank < Guide.FEATURES.size() - 1:
 		_ui.panel_line("再得 %d 经验，解锁%s" % [need-earned, Guide.FEATURES[rank+1]])
 	_ui.add_feature_button("查看解锁等级和经验来源", _milestones, false, "shine", Flat.YELLOW).name = "Milestones"
@@ -98,7 +109,7 @@ func _confirm_delete() -> void:
 
 func _milestones() -> void:
 	var rank := GameState.manager_level()
-	_ui.panel_start("manager", "店长成长", "店长 Lv.%d    ·    累计 %d 经验\n收款每 20 金币 +1 经验，花金币不扣经验" % [rank, GameState.manager_xp()])
+	_ui.panel_start("manager", "店长成长", "%s Lv.%d    ·    累计 %d 经验\n收款每 20 金币 +1 经验，花金币不扣经验" % [GameState.manager.name, rank, GameState.manager_xp()])
 	_ui.add_feature_button("返回店长设置", _manager, false, "back", Flat.MINT)
 	var hud = _ui.top_hud
 	var icons := ["", "cats", "breed", "task", "decor", "event", "dispatch", "market", "menu", "promo", "heart_note"]

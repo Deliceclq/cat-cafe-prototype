@@ -88,6 +88,24 @@ class WebArtTest(unittest.TestCase):
                         self.assertEqual(local.size, full.size)
                         self.assertEqual(local.tobytes(), full.tobytes())
 
+    def test_fixed_mobile_art_covers_display_size(self):
+        ui = self.project / "assets/ui"
+        sizes = {"flat_hud/window.png": (720, 620), "fortune/maneki_cat.png": (130, 146),
+                 "fortune/tutorial_arrow.png": (84, 59)}
+        for asset in sizes:
+            (ui / asset).parent.mkdir(exist_ok=True, parents=True)
+            (ui / asset).write_bytes((web.ROOT / "assets/ui" / asset).read_bytes())
+        meta = ui / "flat_hud/window.png.import"
+        meta.write_text("mipmaps/generate=true\n", encoding="utf8")
+        web.stage_fixed_art(self.project)
+        self.assertIn("mipmaps/generate=false", meta.read_text(encoding="utf8"))
+        for asset, (width, height) in sizes.items():
+            with Image.open(ui / asset) as mobile, Image.open(web.ROOT / "assets/ui" / asset) as full:
+                self.assertEqual(mobile.mode, "RGBA")
+                self.assertGreaterEqual(mobile.width, width)
+                self.assertGreaterEqual(mobile.height, height)
+                self.assertLess(mobile.width, full.width)
+
     def test_lift_parts_use_spare_motion_slots(self):
         ui = self.project / "assets/ui"
         lift = ui / "cat_roster/lift.png"

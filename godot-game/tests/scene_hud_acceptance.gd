@@ -1341,7 +1341,7 @@ func _shop() -> void:
 	var actions: Control = main.feature_actions
 	var grid := actions.get_node("ShopGrid") as GridContainer
 	var bounds := _shop_bounds()
-	var filters: Rect2 = main.feature_tabs.get_node("ShopFilters").get_global_rect()
+	var filters: Rect2 = main.feature_tabs.get_node("ShopFiltersScroll").get_global_rect()
 	var first: Vector2 = grid.get_child(0).global_position
 	_check(grid.columns == 3 and grid.get_child_count() == 9 and grid.has_node("Item_health")
 		and grid.get_child(3).position.x == grid.get_child(0).position.x
@@ -1357,7 +1357,7 @@ func _shop() -> void:
 	await _settle()
 	_check(actions.has_node("ShopGrid") and main._scroll.scroll_vertical > 0 and GameState.coins == 2000,
 		"Dragging a product scrolls the list without activating its detail or buying")
-	_check(main.feature_tabs.get_node("ShopFilters").get_global_rect() == filters, "Keep filters pinned during a swipe")
+	_check(main.feature_tabs.get_node("ShopFiltersScroll").get_global_rect() == filters, "Keep filters pinned during a swipe")
 	main._scroll.scroll_vertical = 0
 	await _settle()
 	await _drag(grid.get_child(1).get_node("Buy_premium").get_global_rect().get_center(), Vector2(0, -146))
@@ -1409,6 +1409,8 @@ func _shop() -> void:
 		and not GameState.buy_boost("breed", -1) and not GameState.buy_boost("clinic", 100000)
 		and not GameState.buy_toys(9223372036854775807) and GameState.coins == balance,
 		"Reject invalid, overflowing and unaffordable orders")
+	main.feature_tabs.get_node("ShopFiltersScroll").scroll_horizontal = 200
+	await _settle()
 	await _tap(main.feature_tabs.find_child("Filter_house", true, false))
 	_check(_shop_bounds() == bounds, "Cattery furniture keeps the shop size")
 	_check(actions.get_node("ShopGrid").get_child_count() == 3 and actions.find_child("Buy_bed", true, false) != null,
@@ -1416,7 +1418,7 @@ func _shop() -> void:
 	await _tap(main.feature_tabs.find_child("Shop_cafe", true, false))
 	_check(_shop_bounds() == bounds and actions.get_node("ShopGrid").get_child(0).global_position == first,
 		"Cafe furniture keeps the same sheet and card positions")
-	_check(actions.get_node("ShopGrid").get_child_count() == 3 and not main.feature_tabs.has_node("ShopFilters")
+	_check(actions.get_node("ShopGrid").get_child_count() == 3 and not main.feature_tabs.has_node("ShopFiltersScroll")
 		and actions.find_child("Buy_plant", true, false) != null, "Switch to cafe furniture without switching scenes")
 	await _tap(main.feature_tabs.find_child("Shop_all", true, false))
 	_check(actions.get_node("ShopGrid").get_child_count() == 9 and main.scene_mode == "cafe", "Return to all cattery supplies")
@@ -1809,7 +1811,8 @@ func _cattery_guide(card: BaseButton) -> void:
 	await _tap(card)
 	await _tap(main.cat_roster.find_child("CloseRoster", true, false))
 	await _tap(card)
-	_check(not GameState.guide_active() and main._page == "manager", "The two-room guide can finish normally")
+	_check(not GameState.guide_active() and main._page == "rescue_story" and actions.has_node("RescueStoryNext")
+		and main._feature_icon.get_child_count() == 1, "Finish the guide and meet the rescue cat")
 	# Prior releases stopped the guide at this point. Re-enable without
 	# replacing the cats, resetting the cafe, or replaying the introduction.
 	GameState.manager = GameState.Manager.restore({"guide": false, "birth": 1, "shift": 1, "collect": 40, "xp": 65}, 0)
@@ -1860,6 +1863,84 @@ func _cattery_guide(card: BaseButton) -> void:
 		"Reveal and staff first, then return to the next unfinished cattery step")
 	await _close()
 	await _tap(card.get_node("Skip"))
+
+
+func _type_name(value: String) -> void:
+	for ch in value:
+		var key := InputEventKey.new()
+		key.pressed = true
+		key.unicode = ch.unicode_at(0)
+		get_viewport().push_input(key, true)
+	await _settle()
+
+
+func _rename() -> void:
+	await _open("manager")
+	var edit := main.feature_actions.find_child("RenameManager", true, false) as Button
+	if not _check(edit != null and edit.size.y >= 84 and edit.get_node("Feather").size == Vector2(30, 30),
+			"Manager name keeps a large touch target around a small feather"):
+		return
+	await _tap(edit)
+	var dialog: Control = main._name_dialog
+	if not _check(is_instance_valid(dialog), "Enter the shared name editor from settings"):
+		return
+	var field := dialog.find_child("NameInput", true, false) as LineEdit
+	var save := dialog.find_child("SaveName", true, false) as Button
+	_check(field.has_focus() and field.get_selected_text() == "店长" and save.disabled, "Preselect the current name")
+	await _tap(dialog.find_child("ClearName", true, false))
+	_check(field.text.is_empty() and save.disabled, "Clearing the field disables save")
+	await _type_name("一二三四五六七")
+	_check(save.disabled and field.text.length() == 7, "A long name is not silently truncated")
+	field.select_all()
+	await _type_name("小满")
+	dialog._commit = func(_value: String) -> bool: return false
+	await _tap(save)
+	_check(dialog.visible and field.text == "小满" and "未能保存" in dialog._hint.text,
+		"A failed write leaves the draft and an explanation for retry")
+	await _tap(dialog.find_child("CancelName", true, false))
+	_check(GameState.manager.name == "店长" and main._page == "manager", "Cancel discards the draft only")
+	await _tap(edit)
+	await _type_name("小满")
+	await _tap(main._name_dialog.find_child("SaveName", true, false))
+	_check(buttons.manager.get_node("ManagerLevel").text == "小满 Lv.1"
+		and main.feature_actions.find_child("ManagerName", true, false).text == "小满",
+		"Settings and HUD update immediately, preserving the manager level")
+	await _close()
+	await _tap(buttons.cats)
+	var roster: Control = main.cat_roster
+	await _tap(roster.find_child("CatRow1", true, false))
+	edit = roster.find_child("RenameCat", true, false)
+	var feather: Control = edit.get_node("Feather")
+	var point := feather.get_global_rect().get_center()
+	await _touch(point, true)
+	await _touch(point, false)
+	await _settle()
+	dialog = main._name_dialog
+	if not _check(is_instance_valid(dialog) and feather.size == Vector2(34, 34) and edit.size.y >= 88,
+			"The cat's feather opens the editor with a comfortable touch target"):
+		return
+	await _drag(Vector2(440, 489), Vector2(-180, 0))
+	_check(roster._current == 1 and dialog.visible, "A swipe inside the modal cannot switch cats")
+	field = dialog.find_child("NameInput", true, false)
+	field.select_all()
+	await _type_name("奶油味小饼干")
+	await _tap(dialog.find_child("SaveName", true, false))
+	_check(roster.find_child("SelectedName", true, false).text == "奶油味小饼干"
+		and roster.find_child("CatRow1", true, false).get_node("CatName").text == "奶油味小饼干"
+		and not edit.get_global_rect().intersects(roster.find_child("ViewRecord", true, false).get_global_rect()),
+		"Six characters fit the title and shelf and leave the record button free")
+	await _tap(roster.find_child("ViewRecord", true, false))
+	_check(roster.find_child("SelectedName", true, false).text == "奶油味小饼干 · 英短", "Record keeps the breed")
+	await _tap(edit)
+	var back := InputEventAction.new()
+	back.action = "ui_cancel"
+	back.pressed = true
+	get_viewport().push_input(back, true)
+	await _settle()
+	_check(not is_instance_valid(main._name_dialog) and roster._profile.visible, "Back closes only the name editor")
+	await _tap(roster.find_child("NextCat", true, false))
+	_check(roster._current == 2 and roster.find_child("SelectedName", true, false).text.begins_with("团子"),
+		"Restore gestures and keep the next cat's own name")
 
 
 func _reset_progress() -> void:
@@ -1919,6 +2000,7 @@ func _run() -> void:
 	await _tap(main.login_panel.find_children("*", "Button", true, false)[0])
 	await _first_steps()
 	await _reset_progress()
+	await _rename()
 	main.free()
 	var file := FileAccess.open(GameState.SAVE_PATH, FileAccess.WRITE)
 	file.store_string(baseline)

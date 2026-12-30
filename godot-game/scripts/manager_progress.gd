@@ -2,6 +2,8 @@ extends RefCounted
 ## Manager experience is independent of reputation, coins on hand and the
 ## two building levels. The store saves each action together with its credit.
 
+const Names := preload("res://scripts/display_name.gd")
+
 # Keep the first menu unlock moving during the opening session.  From Lv.8
 # onward the gaps grow gradually (60 / 90 / 120 XP) so the Lv.9 and Lv.10
 # feature unlocks feel like milestones without creating a sudden waiting wall.
@@ -28,7 +30,7 @@ static func required(key: String) -> int:
 	return UNLOCKS.get(key, 1)
 
 static func fresh() -> Dictionary:
-	return {"xp": 0, "feed": [], "play": 0, "collect": 0, "birth": 0, "shift": 0,
+	return {"name": "店长", "xp": 0, "feed": [], "play": 0, "collect": 0, "birth": 0, "shift": 0,
 		"house_steps": [], "guide_seen": [], "guide": true, "legacy": false}
 
 static func legacy(reputation := 0) -> Dictionary:
@@ -43,6 +45,10 @@ static func restore(saved: Variant, reputation: int) -> Dictionary:
 	if not saved is Dictionary:
 		return legacy(reputation)
 	var data := fresh()
+	if saved.get("name") is String:
+		var display_name := Names.clean(saved.name)
+		if Names.error(display_name).is_empty():
+			data.name = display_name
 	data.legacy = bool(saved.get("legacy", false))
 	data.guide = bool(saved.get("guide", not data.legacy))
 	for key in ["xp", "play", "collect", "birth", "shift"]:

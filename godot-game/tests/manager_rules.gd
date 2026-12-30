@@ -4,6 +4,48 @@ extends RefCounted
 const State = preload("res://scripts/game_state.gd")
 const Manager = preload("res://scripts/manager_progress.gd")
 
+class UnwritableStore extends State:
+	func _save_now() -> bool:
+		return false
+
+static func _names(check: Callable) -> void:
+	var store := State.new()
+	store.reset_for_new_game()
+	check.call(store.manager.name == "店长" and Manager.restore({"xp": 50}, 0).name == "店长"
+		and Manager.restore(null, 25).name == "店长" and Manager.restore({"name": "　"}, 0).name == "店长",
+		"New, legacy and missing manager names share the original title")
+	var original := store.get_cat(2).duplicate(true)
+	var slots := store.cafe_slots.duplicate()
+	for value in ["", "  　", "\u200b", "一二三四五六七", "小\n猫"]:
+		check.call(not store.rename_manager(value) and not store.rename_cat(2, value),
+			"Reject blank, multiline and overlong names before saving")
+	check.call(not store.rename_cat(99, "奶盖") and not store.rename_cat(2, "团子") and not store.rename_manager(" 店长 "),
+		"Require a changed name and an existing target")
+	store.manager.xp = 15
+	store.competition = {"cat_id": 2, "cat_name": "团子", "finished": false}
+	check.call(store.rename_manager("  小满  ") and store.rename_cat(2, "　奶油味小饼干　"),
+		"Trim spaces and accept six Chinese characters")
+	original.name = "奶油味小饼干"
+	check.call(store.get_cat(2) == original and store.competition.cat_name == original.name
+		and store.get_cat(1).name == "奶糖" and store.cafe_slots == slots and store.coins == 320,
+		"Rename only the selected worker without changing its stats, shift or cost")
+	var restored := State.new()
+	check.call(restored.load_game() and restored.manager.name == "小满" and restored.manager_xp() == 15
+		and restored.get_cat(2).name == original.name and restored.get_cat(2).attraction_roll == original.attraction_roll
+		and restored.get_cat(2).traits == original.traits and restored.cafe_slots == slots,
+		"Both names are saved immediately and keep progress and attraction after reload")
+	store.reset_for_new_game()
+	check.call(store.manager.name == "店长" and store.get_cat(2).name == "团子", "Reset restores starter names")
+	restored.free()
+	store.free()
+	var unavailable := UnwritableStore.new()
+	unavailable.reset_for_new_game()
+	unavailable.competition = {"cat_id": 2, "cat_name": "团子", "finished": false}
+	check.call(not unavailable.rename_manager("小满") and not unavailable.rename_cat(2, "奶盖")
+		and unavailable.manager.name == "店长" and unavailable.get_cat(2).name == "团子"
+		and unavailable.competition.cat_name == "团子", "An unsuccessful write keeps the original names")
+	unavailable.free()
+
 static func _house_steps(check: Callable) -> void:
 	var store := State.new()
 	store.reset_for_new_game()
@@ -49,6 +91,7 @@ static func _house_steps(check: Callable) -> void:
 	store.free()
 
 static func run(check: Callable) -> void:
+	_names(check)
 	_house_steps(check)
 	var store := State.new()
 	store.manager = Manager.fresh()

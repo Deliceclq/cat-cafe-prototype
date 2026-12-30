@@ -24,8 +24,11 @@ const TIER_COLORS := [
 const SHEET := preload("res://assets/ui/flat_hud/icons.png")
 const IconMap := preload("res://assets/ui/flat_hud/regions.gd")
 const HEADERS := preload("res://assets/ui/flat_hud/headers.png")
+const FEATHER := preload("res://assets/ui/flat_hud/feather.svg")
 static var _font: Font
 static var _display: Font
+static var _name_font: FontFile
+static var _name_chars := ""
 
 static func display_font() -> Font:
 	if OS.has_feature("web"):
@@ -59,6 +62,42 @@ static func font() -> Font:
 		system.fallbacks = [preload("res://assets/fonts/CatCafeSC.ttf")]
 		_font = system
 	return _font
+
+## The Web engine cannot query system fonts. Supply a small bitmap fallback for
+## custom names so all existing labels (including the HUD and reports) use it.
+static func prepare_name_glyphs(value: String) -> void:
+	if not OS.has_feature("web"):
+		return
+	var missing := ""
+	for ch in value:
+		if not font().has_char(ch.unicode_at(0)) and ch not in _name_chars and ch not in missing:
+			missing += ch
+	if missing.is_empty():
+		return
+	var renderer = JavaScriptBridge.get_interface("catNameGlyphs")
+	if renderer == null:
+		return
+	const PX := 64
+	const SIZE := Vector2i(PX, 0)
+	if not _name_font:
+		_name_font = FontFile.new()
+		_name_font.fixed_size = PX
+		_name_font.fixed_size_scale_mode = TextServer.FIXED_SIZE_SCALE_ENABLED
+		_name_font.set_cache_ascent(0, PX, 54)
+		_name_font.set_cache_descent(0, PX, 10)
+	var data := JavaScriptBridge.js_buffer_to_packed_byte_array(renderer.render(missing, PX))
+	var image := Image.create_from_data(PX * missing.length(), PX, false, Image.FORMAT_RGBA8, data)
+	var index := _name_font.get_texture_count(0, SIZE)
+	_name_font.set_texture_image(0, SIZE, index, image)
+	for i in missing.length():
+		var code := missing.unicode_at(i)
+		_name_font.set_glyph_advance(0, PX, code, Vector2(PX, 0))
+		_name_font.set_glyph_offset(0, SIZE, code, Vector2(0, -54))
+		_name_font.set_glyph_size(0, SIZE, code, Vector2(PX, PX))
+		_name_font.set_glyph_uv_rect(0, SIZE, code, Rect2(i * PX, 0, PX, PX))
+		_name_font.set_glyph_texture_idx(0, SIZE, code, index)
+	_name_chars += missing
+	_font.fallbacks = [_name_font]
 
 static func icon(key: String) -> AtlasTexture:
 	var art := AtlasTexture.new()

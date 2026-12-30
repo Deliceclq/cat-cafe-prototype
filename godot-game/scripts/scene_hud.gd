@@ -379,7 +379,7 @@ func refresh(room: String, care: int, free_market: bool, reward: bool, notices: 
 	var building_name := "猫咖" if room == "cafe" else "猫舍"
 	var building_level := GameState.cafe_level if room == "cafe" else GameState.house_level
 	_fit_number(_level, "%s Lv.%d" % [building_name, building_level], 21)
-	_fit_number(_manager_level, "店长 Lv.%d" % rank, 23)
+	_fit_number(_manager_level, "%s Lv.%d" % [GameState.manager.name, rank], 23)
 	var base := GameState.Manager.threshold(rank)
 	var gap := GameState.Manager.threshold(rank + 1) - base
 	var current := GameState.manager_xp() - base

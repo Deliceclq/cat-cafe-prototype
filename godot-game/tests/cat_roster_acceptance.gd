@@ -577,7 +577,14 @@ func _run() -> void:
 
 	roster.show_profile(8)
 	var before_sale := GameState.coins
-	await _press(sale, "Sell the upgraded cat from its profile")
+	_check(GameState.rename_cat(8, "小海盐"), "A leveled cat can take a new name")
+	roster.refresh()
+	await _press(sale, "Review the upgraded cat's sale")
+	var preview := roster.get_node("CloseTraitTip") as Button
+	_check(preview.find_children("*", "Label", true, false).any(func(line): return line.text.begins_with("小海盐 · "))
+		and GameState.coins == before_sale and GameState.get_cat(8).name == "小海盐",
+		"Show the latest name in the confirmation before selling the selected cat")
+	await _press(preview.get_node("ConfirmSellCat"), "Confirm the quoted sale")
 	var receipt := roster.get_node("CareFeedback") as Label
 	_check(not profile.visible and receipt.is_visible_in_tree() and "到账 134 金币" in receipt.text
 		and "含升级返还 50" in receipt.text and GameState.coins == before_sale + 134 and GameState.get_cat(8).is_empty(),
